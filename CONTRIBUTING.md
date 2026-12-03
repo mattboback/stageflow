@@ -54,7 +54,7 @@ just deps
 just ci
 ```
 
-The gate checks Markdown links, contract generation and fixtures, workflow syntax, secrets, pre-commit hooks, Go build/lint/race tests and vulnerabilities, shell and backup regressions, web and scanner checks, production dead code, and browser end-to-end flows. Its secret scan reads the full Git history, so a shallow checkout cannot run the complete gate.
+The gate checks Markdown links, contract generation and fixtures, secrets, pre-commit hooks, Go build/lint/race tests and vulnerabilities, shell and backup regressions, web and scanner checks, production dead code, and browser end-to-end flows. Its secret scan reads the full Git history, so a shallow checkout cannot run the complete gate.
 
 The live rootless Podman contracts and the full-stack scan-diff regression are separate and need a running stack:
 

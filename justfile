@@ -328,12 +328,7 @@ ci:
     {{go}} install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2
     {{go}} install golang.org/x/vuln/cmd/govulncheck@v1.1.4
     {{go}} install github.com/zricethezav/gitleaks/v8@v8.30.1
-    {{go}} install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
     export PATH="$({{go}} env GOPATH)/bin:$PATH"
-
-    echo "==> Workflow lint..."
-    command -v shellcheck >/dev/null
-    actionlint -color -shellcheck="$(command -v shellcheck)"
 
     echo "==> Full Git history secrets scan..."
     if [[ "$(git rev-parse --is-shallow-repository)" == "true" ]]; then
