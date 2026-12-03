@@ -49,6 +49,11 @@ func TestGenerate_Basic(t *testing.T) {
 		t.Errorf(`written provenance lacks "mode": "static": %s`, written)
 	}
 
+	if !strings.Contains(string(written), `"default_wait_for"`) ||
+		!strings.Contains(string(written), `"domcontentloaded"`) {
+		t.Errorf(`written provenance lacks domcontentloaded default_wait_for: %s`, written)
+	}
+
 	if len(prov.Pages) != 2 {
 		t.Fatalf("Expected 2 pages, got %d", len(prov.Pages))
 	}

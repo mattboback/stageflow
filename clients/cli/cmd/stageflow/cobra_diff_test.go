@@ -339,3 +339,56 @@ func TestDiffIncompatibleIdentityRendersJSONBeforeExit(t *testing.T) {
 		t.Fatalf("exit=%d stdout=%s stderr=%s", code, stdout, stderr)
 	}
 }
+
+func TestDiffMarkdownListsNewAndFixedWithReportLink(t *testing.T) {
+	baselineDoc := testsupport.SampleReport("job-base")
+	currentDoc := testsupport.SampleReport("job-cur")
+
+	// Baseline has issue-critical (fixed in current); current has issue-minor (new in current).
+	baselineDoc.Issues = baselineDoc.Issues[:1]
+	baselineDoc.Summary.TotalIssues = 1
+
+	currentDoc.Issues = currentDoc.Issues[1:]
+	currentDoc.Summary.TotalIssues = 1
+
+	dir := t.TempDir()
+	basePath := filepath.Join(dir, "base.json")
+	curPath := filepath.Join(dir, "cur.json")
+
+	baseEnv := render.ReportEnvelope{
+		Schema: "stageflow-cli/report@v1",
+		API:    render.APIMeta{BaseURL: "https://stageflow.org"},
+		Job:    render.JobMeta{ID: "job-base", State: apiclient.JobStateDone},
+		Report: baselineDoc,
+	}
+	curEnv := render.ReportEnvelope{
+		Schema: "stageflow-cli/report@v1",
+		API:    render.APIMeta{BaseURL: "https://stageflow.org"},
+		Job:    render.JobMeta{ID: "job-cur", State: apiclient.JobStateDone},
+		Report: currentDoc,
+	}
+
+	for path, env := range map[string]render.ReportEnvelope{basePath: baseEnv, curPath: curEnv} {
+		data, err := json.Marshal(env)
+		testsupport.RequireNoErr(t, err)
+		testsupport.RequireNoErr(t, os.WriteFile(path, data, 0o600))
+	}
+
+	stdout, stderr, code := runCLI(t, "stageflow", "diff", basePath, curPath, "--format", "markdown")
+	if code != 0 {
+		t.Fatalf("exit=%d stderr=%s", code, stderr)
+	}
+
+	for _, want := range []string{
+		"<!-- stageflow-diff -->",
+		"### New Issues (Regressions)",
+		"**[Minor] Minor issue**",
+		"### Fixed Issues",
+		"**[Critical] Critical issue**",
+		"[View full report (24h)](https://stageflow.org/scan/job-cur/report)",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("markdown diff stdout missing %q:\n%s", want, stdout)
+		}
+	}
+}

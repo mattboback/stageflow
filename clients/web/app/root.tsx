@@ -16,6 +16,7 @@ import { THEME_INIT_SCRIPT } from './lib/theme';
 
 import './styles/instrument.css';
 import './styles/fault.css';
+import './styles/print.css';
 
 export const links: LinksFunction = () => [
 	{ rel: 'icon', href: '/favicon.svg', type: 'image/svg+xml' },

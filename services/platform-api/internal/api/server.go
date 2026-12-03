@@ -19,6 +19,11 @@ type JobStatusReader interface {
 	GetJob(ctx context.Context, jobID string) (*jobstore.JobRecord, error)
 }
 
+// JobEventSubscriber wakes SSE streams when PostgreSQL emits a job notification.
+type JobEventSubscriber interface {
+	Subscribe(jobID string) (<-chan struct{}, func())
+}
+
 // JobFiles stores a job's files: the uploaded ZIP, stored auth state, and the
 // results the orchestrator writes. Keys are "<job ID>/<path>".
 type JobFiles interface {
@@ -48,6 +53,7 @@ type ServerConfig struct {
 	CheckDisk           func(context.Context) error
 	ValidateZIP         func(context.Context, string) error
 	StatusReader        JobStatusReader
+	JobEvents           JobEventSubscriber
 	AllowPrivateTargets bool
 	MaxPages            int
 	DisableZIPUploads   bool

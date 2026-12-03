@@ -60,7 +60,7 @@ func buildPartialTestReport(t *testing.T, axe *models.ScannerResult) report.Unif
 		job.ScannerResults["axe"] = axe
 	}
 
-	key, err := New(mem).BuildAggregatedReport(ctx, job)
+	key, _, err := New(mem).BuildAggregatedReport(ctx, job)
 	if err != nil {
 		t.Fatalf("BuildAggregatedReport: %v", err)
 	}

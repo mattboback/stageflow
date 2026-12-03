@@ -177,7 +177,7 @@ describe('design fixes', () => {
 		expect(screen.getAllByText('Blind users').length).toBeGreaterThan(0);
 	});
 
-	it('hides Verify this fix without a Verify tab and keeps Save note in the modal footer', () => {
+	it('exposes Verify this fix for any scanner when onVerify is wired and keeps export actions in the modal footer', () => {
 		const { container } = render(
 			<IssueDetailModal
 				issue={finding()}
@@ -188,15 +188,15 @@ describe('design fixes', () => {
 				onVerify={vi.fn()}
 			/>
 		);
-		expect(screen.queryByRole('button', { name: 'Verify this fix' })).toBeNull();
+		expect(screen.getByRole('button', { name: 'Verify this fix' })).toBeTruthy();
+		expect(screen.queryByRole('tab', { name: 'Verify' })).toBeNull();
 		const foot = container.querySelector('.imodal__foot');
 		expect(foot).toBeTruthy();
-		expect(foot?.querySelector('button')?.textContent ?? foot?.textContent).toBeTruthy();
-		expect(screen.getByRole('button', { name: 'Save note' })).toBeTruthy();
-		expect(foot?.contains(screen.getByRole('button', { name: 'Save note' }))).toBe(true);
+		const copyBtn = screen.getByRole('button', { name: /Copy as Markdown/i });
+		expect(foot?.contains(copyBtn)).toBe(true);
 	});
 
-	it('shares a mobile content region with notes and focuses the close action', () => {
+	it('shares a mobile content region with footer actions and focuses the close action', () => {
 		const issue = finding();
 		const { container } = render(
 			<IssueDetailModal
@@ -209,7 +209,7 @@ describe('design fixes', () => {
 		);
 		const content = container.querySelector('.imodal__content');
 		expect(content?.contains(container.querySelector('.imodal__body'))).toBe(true);
-		expect(content?.contains(screen.getByRole('button', { name: 'Save note' }))).toBe(true);
+		expect(content?.contains(screen.getByRole('button', { name: /Copy as Markdown/i }))).toBe(true);
 		expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close modal' }));
 	});
 

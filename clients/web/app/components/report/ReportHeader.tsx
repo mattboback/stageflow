@@ -1,10 +1,12 @@
 import type { ProjectDiff } from '../../lib/projects';
-import type { UnifiedReport } from '../../lib/types/unified-report';
+import type { DomainCategory, UnifiedReport } from '../../lib/types/unified-report';
 import { Delta } from '../Delta';
 import { Gauge } from '../Gauge';
 import { Pill } from '../Pill';
 import {
+	computeCategoryScores,
 	formatScannerStatus,
+	getPassedRulesCount,
 	groupIssuesByRule,
 	getScannerStatusTone,
 	incompleteScanners,
@@ -35,9 +37,11 @@ interface Props {
 	onReviewSeverity?: ((severity: string) => void) | undefined;
 	/** Scanner chips become filters for the findings list. */
 	onSelectScanner?: ((scannerId: string) => void) | undefined;
+	/** Domain sub-score pills filter findings to that domain. */
+	onSelectDomain?: ((domain: DomainCategory) => void) | undefined;
 	/** Human-review progress for the triage pills; omitted hides the progress bar. */
 	reviewProgress?: { reviewed: number; total: number } | undefined;
-	/** Triage pill navigation: actionable → findings, review → review queue. */
+	/** Triage pill navigation: actionable/review/expected → findings filtered by disposition. */
 	onTriageSelect?: ((kind: 'actionable' | 'review' | 'expected') => void) | undefined;
 }
 
@@ -81,11 +85,14 @@ export function ReportHeader({
 	comparison,
 	onReviewSeverity,
 	onSelectScanner,
+	onSelectDomain,
 	reviewProgress,
 	onTriageSelect
 }: Props) {
 	const shownScore = shownSiteScore(report);
 	const band = scoreBandFor(shownScore);
+	const categoryScores = computeCategoryScores(report);
+	const passedRulesCount = getPassedRulesCount(report);
 	const counts = severityCounts(report.summary.bySeverity);
 	const total = report.summary.totalIssues ?? 0;
 	const ruleGroups = groupIssuesByRule(report.issues).length;
@@ -169,6 +176,11 @@ export function ReportHeader({
 						) : (
 							<Pill variant="done">Completed</Pill>
 						)}
+						{passedRulesCount > 0 && (
+							<span className="rhead__passed-pill num">
+								✓ {passedRulesCount.toLocaleString()} checks passed
+							</span>
+						)}
 						{(scannedAt || duration || report.meta.jobId) && (
 							<details className="rhead__details">
 								<summary>Run details</summary>
@@ -184,6 +196,37 @@ export function ReportHeader({
 							</details>
 						)}
 					</div>
+					{categoryScores.length > 0 && (
+						<div className="rhead__domains" role="group" aria-label="Domain sub-scores">
+							{categoryScores.map((item) => {
+								const catBand = scoreBandFor(item.score);
+								const inner = (
+									<>
+										<span className="rhead__domain-label">{item.label}</span>
+										<span className="rhead__domain-score num">{item.score}</span>
+										<span className="rhead__domain-grade" data-tone={catBand?.tone ?? 'watch'}>
+											{item.scoreGrade}
+										</span>
+									</>
+								);
+								return onSelectDomain ? (
+									<button
+										key={item.category}
+										type="button"
+										className="rhead__domain-pill"
+										onClick={() => onSelectDomain(item.category)}
+										title={`Filter findings by ${item.label} (${item.issueCount} ${item.issueCount === 1 ? 'finding' : 'findings'})`}
+									>
+										{inner}
+									</button>
+								) : (
+									<span key={item.category} className="rhead__domain-pill">
+										{inner}
+									</span>
+								);
+							})}
+						</div>
+					)}
 					{assessment && assessment.expected + assessment.needsReview > 0 && (
 						<div className="rhead__triage" aria-label="Triage breakdown">
 							<button

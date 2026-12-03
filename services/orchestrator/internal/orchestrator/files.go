@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -115,21 +116,11 @@ func (o *Orchestrator) readOutcome(id, name string) (*scannerOutcome, error) {
 
 	return &out, nil
 }
-func (o *Orchestrator) readProgress(ctx context.Context, job *models.Job, name string) error {
-	root, err := os.OpenRoot(filepath.Join(o.config.DataDir, "jobs", job.ID))
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-
-	data, err := readBounded(root, name+"/progress.jsonl", maxProgressBytes)
-	if err != nil {
-		return err
-	}
+func parseProgressLines(data []byte) (int, int, error) {
 	// A crash can leave an incomplete final line. Complete lines remain useful.
 	last := bytes.LastIndexByte(data, '\n')
 	if last < 0 {
-		return nil
+		return 0, 0, nil
 	}
 
 	lines := bufio.NewScanner(bytes.NewReader(data[:last+1]))
@@ -159,15 +150,47 @@ func (o *Orchestrator) readProgress(ctx context.Context, job *models.Job, name s
 		}
 	}
 
-	if iterErr := lines.Err(); iterErr != nil {
-		return iterErr
+	return pages, total, lines.Err()
+}
+
+func (o *Orchestrator) readProgress(ctx context.Context, job *models.Job, name string) error {
+	root, err := os.OpenRoot(filepath.Join(o.config.DataDir, "jobs", job.ID))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+
+	data, err := readBounded(root, name+"/progress.jsonl", maxProgressBytes)
+	if err != nil {
+		return err
 	}
 
-	if total == 0 {
+	pages, total, err := parseProgressLines(data)
+	if err != nil || total == 0 {
+		return err
+	}
+
+	if job.ScannerProgress != nil && pages == job.ScannerProgress[name] && total <= job.TotalPages {
 		return nil
 	}
 
-	return o.config.Database.UpdateScannerProgress(ctx, job.ID, name, pages, total)
+	if err = o.config.Database.UpdateScannerProgress(ctx, job.ID, name, pages, total); err != nil {
+		return err
+	}
+
+	if job.ScannerProgress == nil {
+		job.ScannerProgress = make(map[string]int)
+	}
+
+	if pages > job.ScannerProgress[name] {
+		job.ScannerProgress[name] = pages
+	}
+
+	if total > job.TotalPages {
+		job.TotalPages = total
+	}
+
+	return nil
 }
 func (o *Orchestrator) cleanupJob(ctx context.Context, job *models.Job) error {
 	podID := job.PodID
@@ -190,7 +213,7 @@ func (o *Orchestrator) cleanupJob(ctx context.Context, job *models.Job) error {
 
 	defer root.Close()
 
-	for _, name := range []string{"input.zip", "site", "auth.json", "auth", ".provenance"} {
+	for _, name := range []string{"input.zip", "site", "auth.json", "auth", ".provenance", ".shared"} {
 		if removeAllErr := root.RemoveAll(name); removeAllErr != nil {
 			return removeAllErr
 		}
@@ -205,6 +228,20 @@ func (o *Orchestrator) cleanupJob(ctx context.Context, job *models.Job) error {
 	}
 
 	return nil
+}
+
+func (o *Orchestrator) clearScannerTransientFiles(jobID, name string) {
+	root, err := os.OpenRoot(filepath.Join(o.config.DataDir, "jobs", jobID))
+	if err != nil {
+		return
+	}
+	defer root.Close()
+
+	for _, file := range []string{"outcome.json", "progress.jsonl"} {
+		if removeErr := root.RemoveAll(name + "/" + file); removeErr != nil {
+			continue
+		}
+	}
 }
 func (o *Orchestrator) retain(ctx context.Context, now time.Time) error {
 	jobs, err := o.config.Database.TerminalJobsBefore(ctx, now.Add(-24*time.Hour))
@@ -358,7 +395,7 @@ func (o *Orchestrator) validateResults(id, name string, outcome *scannerOutcome)
 		return decodeErr
 	}
 
-	if doc.Version != "2.2.0" || doc.Meta.JobId != id || len(doc.Pages) != outcome.PagesScanned ||
+	if !strings.HasPrefix(doc.Version, "2.") || doc.Meta.JobId != id || len(doc.Pages) != outcome.PagesScanned ||
 		doc.Summary.TotalIssues != outcome.Summary.Total {
 		return errors.New("results disagree with terminal outcome")
 	}

@@ -207,13 +207,14 @@ describe('BrowserManager', () => {
 	});
 
 	describe('navigateToPage', () => {
-		it('should navigate with default wait strategy', async () => {
+		it('should navigate with default wait strategy without registering duplicate page.route', async () => {
 			await browserManager.navigateToPage(mockPage, 'https://example.com');
 
 			expect(validateTargetURLForPolicy).toHaveBeenCalledWith('https://example.com', {
 				allowedOrigins: []
 			});
-			expect(mockPage.route).toHaveBeenCalled();
+			expect(mockContext.route).toHaveBeenCalledTimes(1);
+			expect(mockPage.route).not.toHaveBeenCalled();
 			expect(mockPage.goto).toHaveBeenCalledWith(
 				'https://example.com',
 				expect.objectContaining({
@@ -288,7 +289,7 @@ describe('BrowserManager', () => {
 			expect(mockPage.goto).not.toHaveBeenCalled();
 		});
 
-		it('should validate navigations via Playwright route handler', async () => {
+		it('should validate navigations via Playwright context route handler', async () => {
 			let routeHandler:
 				| ((route: {
 						request: () => {
@@ -301,8 +302,9 @@ describe('BrowserManager', () => {
 				  }) => Promise<void>)
 				| undefined;
 
-			const mockRoute = vi.fn().mockImplementation((_pattern, handler) => {
-				routeHandler = handler;
+			vi.mocked(mockContext.route).mockImplementation((_pattern, handler) => {
+				routeHandler = handler as unknown as typeof routeHandler;
+				return Promise.resolve(registeredRoute);
 			});
 
 			// Make the initial URL pass validation.
@@ -310,13 +312,13 @@ describe('BrowserManager', () => {
 
 			const page = {
 				...mockPage,
-				route: mockRoute,
 				url: vi.fn().mockReturnValue('https://example.com')
 			} as unknown as Page;
 
 			await browserManager.navigateToPage(page, 'https://example.com');
 
 			expect(routeHandler).toBeDefined();
+			expect(mockPage.route).not.toHaveBeenCalled();
 
 			await routeHandler?.({
 				request: () => ({
@@ -333,7 +335,7 @@ describe('BrowserManager', () => {
 			});
 		});
 
-		it('should validate allowed subresource requests via Playwright route handler', async () => {
+		it('should validate allowed subresource requests via Playwright context route handler', async () => {
 			let routeHandler:
 				| ((route: {
 						request: () => {
@@ -346,15 +348,15 @@ describe('BrowserManager', () => {
 				  }) => Promise<void>)
 				| undefined;
 
-			const mockRoute = vi.fn().mockImplementation((_pattern, handler) => {
-				routeHandler = handler;
+			vi.mocked(mockContext.route).mockImplementation((_pattern, handler) => {
+				routeHandler = handler as unknown as typeof routeHandler;
+				return Promise.resolve(registeredRoute);
 			});
 
 			vi.mocked(validateTargetURLForPolicy).mockResolvedValue(undefined);
 
 			const page = {
 				...mockPage,
-				route: mockRoute,
 				url: vi.fn().mockReturnValue('https://example.com')
 			} as unknown as Page;
 
@@ -395,15 +397,15 @@ describe('BrowserManager', () => {
 				  }) => Promise<void>)
 				| undefined;
 
-			const mockRoute = vi.fn().mockImplementation((_pattern, handler) => {
-				routeHandler = handler;
+			vi.mocked(mockContext.route).mockImplementation((_pattern, handler) => {
+				routeHandler = handler as unknown as typeof routeHandler;
+				return Promise.resolve(registeredRoute);
 			});
 
 			vi.mocked(validateTargetURLForPolicy).mockResolvedValue(undefined);
 
 			const page = {
 				...mockPage,
-				route: mockRoute,
 				url: vi.fn().mockReturnValue('https://example.com')
 			} as unknown as Page;
 
@@ -435,7 +437,7 @@ describe('BrowserManager', () => {
 		it('does not abort again or label a continuation error as a policy block', async () => {
 			let handler: (route: unknown) => Promise<void> = () =>
 				Promise.reject(new Error('route handler not registered'));
-			vi.mocked(mockPage.route).mockImplementation((_pattern, callback) => {
+			vi.mocked(mockContext.route).mockImplementation((_pattern, callback) => {
 				handler = callback as typeof handler;
 				return Promise.resolve(registeredRoute);
 			});
@@ -449,6 +451,7 @@ describe('BrowserManager', () => {
 					url: () => 'https://example.com/image.png',
 					resourceType: () => 'image',
 					isNavigationRequest: () => false,
+					frame: () => ({ page: () => mockPage }),
 					failure: () => null
 				}),
 				continue: vi.fn().mockRejectedValue(error),
@@ -464,7 +467,7 @@ describe('BrowserManager', () => {
 		it('does not treat a cancelled request as a failed audit', async () => {
 			let handler: (route: unknown) => Promise<void> = () =>
 				Promise.reject(new Error('route handler not registered'));
-			vi.mocked(mockPage.route).mockImplementation((_pattern, callback) => {
+			vi.mocked(mockContext.route).mockImplementation((_pattern, callback) => {
 				handler = callback as typeof handler;
 				return Promise.resolve(registeredRoute);
 			});
@@ -475,6 +478,7 @@ describe('BrowserManager', () => {
 					url: () => 'https://example.com/image.png',
 					resourceType: () => 'image',
 					isNavigationRequest: () => false,
+					frame: () => ({ page: () => mockPage }),
 					failure: () => ({ errorText: 'net::ERR_ABORTED' })
 				}),
 				continue: vi.fn().mockRejectedValue(new Error('Invalid InterceptionId.')),
@@ -499,8 +503,9 @@ describe('BrowserManager', () => {
 				  }) => Promise<void>)
 				| undefined;
 
-			const mockRoute = vi.fn().mockImplementation((_pattern, handler) => {
-				routeHandler = handler;
+			vi.mocked(mockContext.route).mockImplementation((_pattern, handler) => {
+				routeHandler = handler as unknown as typeof routeHandler;
+				return Promise.resolve(registeredRoute);
 			});
 
 			// First call is for the initial explicit validateTargetURLForPolicy(url) in navigateToPage.
@@ -515,7 +520,6 @@ describe('BrowserManager', () => {
 
 			const page = {
 				...mockPage,
-				route: mockRoute,
 				url: vi.fn().mockReturnValue('https://example.com'),
 				goto: vi.fn().mockReturnValue(gotoPromise)
 			} as unknown as Page;
@@ -546,6 +550,71 @@ describe('BrowserManager', () => {
 
 			await expect(navPromise).rejects.toThrow('Blocked redirect');
 			expect(abort).toHaveBeenCalled();
+		});
+
+		it('captures NavigationResponseInfo (status, url, headers, redirectChain) and supports blockNonVisualAssets', async () => {
+			let routeHandler: ((route: unknown) => Promise<void>) | undefined;
+			vi.mocked(mockContext.route).mockImplementation((_pattern, handler) => {
+				routeHandler = handler as typeof routeHandler;
+				return Promise.resolve(registeredRoute);
+			});
+
+			const manager = new BrowserManager({ blockNonVisualAssets: true });
+			const req1 = {
+				url: () => 'https://example.com/old',
+				redirectedFrom: () => null
+			};
+			const req2 = {
+				url: () => 'https://example.com/new',
+				redirectedFrom: () => req1
+			};
+			const page = {
+				...mockPage,
+				url: vi.fn().mockReturnValue('https://example.com/new'),
+				goto: vi.fn().mockResolvedValue({
+					status: () => 200,
+					url: () => 'https://example.com/new',
+					allHeaders: () => Promise.resolve({ 'x-frame-options': 'DENY' }),
+					request: () => req2
+				})
+			} as unknown as Page;
+
+			await manager.navigateToPage(page, 'https://example.com/old');
+
+			expect(manager.getNavigationResponse(page)).toEqual({
+				status: 200,
+				url: 'https://example.com/new',
+				headers: { 'x-frame-options': 'DENY' },
+				redirectChain: ['https://example.com/new']
+			});
+
+			const abortImg = vi.fn().mockResolvedValue(undefined);
+			const continueImg = vi.fn().mockResolvedValue(undefined);
+			await routeHandler?.({
+				request: () => ({
+					resourceType: () => 'image',
+					isNavigationRequest: () => false,
+					url: () => 'https://example.com/hero.webp'
+				}),
+				abort: abortImg,
+				continue: continueImg
+			});
+			expect(abortImg).toHaveBeenCalledWith('blockedbyclient');
+			expect(continueImg).not.toHaveBeenCalled();
+
+			const abortScript = vi.fn().mockResolvedValue(undefined);
+			const continueScript = vi.fn().mockResolvedValue(undefined);
+			await routeHandler?.({
+				request: () => ({
+					resourceType: () => 'script',
+					isNavigationRequest: () => false,
+					url: () => 'https://example.com/app.js'
+				}),
+				abort: abortScript,
+				continue: continueScript
+			});
+			expect(continueScript).toHaveBeenCalled();
+			expect(abortScript).not.toHaveBeenCalled();
 		});
 	});
 

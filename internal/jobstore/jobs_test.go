@@ -83,8 +83,9 @@ func TestConcurrentAdmissionAndClaimRespectBudgets(t *testing.T) {
 
 	wg.Wait()
 
-	if claimed.Load() != 1 {
-		t.Fatalf("claimed %d concurrent jobs", claimed.Load())
+	// Two 3584 MB dom-suite jobs (7168 MB) fit inside DefaultMemoryBudgetMB (10240 MB); a third (10752 MB) waits.
+	if claimed.Load() != 2 {
+		t.Fatalf("claimed %d concurrent jobs; want 2 within %d MB budget", claimed.Load(), DefaultMemoryBudgetMB)
 	}
 
 	if err := d.AdmitJob(ctx, pendingJob("freed-pending-slot")); err != nil {
@@ -582,5 +583,226 @@ func TestQueuePositionCountsJobsThatStartFirst(t *testing.T) {
 
 	if status := record.ToModel(); status.QueuePosition == nil || *status.QueuePosition != 1 {
 		t.Fatalf("status response lost the queue position: %+v", status)
+	}
+}
+
+func admitModulesJob(t *testing.T, d *Database, id string, scanners []string) {
+	t.Helper()
+
+	job := &models.Job{
+		ID:               id,
+		State:            models.JobStatePending,
+		InputType:        models.JobInputTypeURLs,
+		URLs:             []string{"https://example.com"},
+		Config:           models.JobConfig{Modules: scanners},
+		ExpectedScanners: scanners,
+	}
+	if err := d.AdmitJob(context.Background(), job); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func startAndRunAllScanners(t *testing.T, d *Database, job *models.Job) {
+	t.Helper()
+
+	ctx := context.Background()
+	for _, st := range []models.JobState{models.JobStateReady, models.JobStateScanning} {
+		if err := d.BeginStage(ctx, job.ID, st); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, s := range job.ExpectedScanners {
+		if _, err := d.BeginScannerAttempt(ctx, job.ID, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func settleScannersSuccess(t *testing.T, d *Database, jobID string, scanners []string) {
+	t.Helper()
+
+	ctx := context.Background()
+	for _, s := range scanners {
+		err := d.RecordScannerResult(ctx, jobID, "success", &models.ScannerResult{
+			ScannerType:  s,
+			Success:      true,
+			PagesScanned: 1,
+			ResultsPath:  jobID + "/" + s + "/results.json",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func mustClaimJobWithID(t *testing.T, d *Database, wantID string) *models.Job {
+	t.Helper()
+
+	claimed, err := d.ClaimNextWithBudget(context.Background(), DefaultMemoryBudgetMB)
+	if err != nil || claimed == nil || claimed.ID != wantID {
+		t.Fatalf("claim %s: got %#v (%v)", wantID, claimed, err)
+	}
+
+	return claimed
+}
+
+func TestClaimNextWithBudgetConcurrentLightweightAndFiveScannerOverlap(t *testing.T) {
+	d := setupTestDB(t)
+	ctx := context.Background()
+	allScanners := []string{"axe", "lighthouse", "link-checker", "security-headers", "seo"}
+
+	// (a) Two lightweight SEO-only jobs (640 MB + 640 MB) claim concurrently.
+	admitModulesJob(t, d, "seo-1", []string{"seo"})
+	admitModulesJob(t, d, "seo-2", []string{"seo"})
+
+	mustClaimJobWithID(t, d, "seo-1")
+	mustClaimJobWithID(t, d, "seo-2")
+
+	for _, id := range []string{"seo-1", "seo-2"} {
+		if err := d.MarkTerminal(ctx, id, models.JobStateFailed, "", 0, "done", "", "setup"); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := d.MarkCleaned(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// (b) & (c) Two 5-scanner jobs (5632 MB each): second waits until first's DOM suite settles.
+	admitModulesJob(t, d, "full-1", allScanners)
+	admitModulesJob(t, d, "full-2", allScanners)
+
+	claimed1 := mustClaimJobWithID(t, d, "full-1")
+	startAndRunAllScanners(t, d, claimed1)
+
+	// 5632 + 5632 = 11264 > 10240: full-2 must wait safely in PENDING.
+	overBudget, err := d.ClaimNextWithBudget(ctx, DefaultMemoryBudgetMB)
+	if err != nil || overBudget != nil {
+		t.Fatalf("expected full-2 to wait while 5632 MB is reserved, got %#v (%v)", overBudget, err)
+	}
+
+	// Settle the 4 DOM scanners (3584 MB freed, leaving only lighthouse = 2048 MB).
+	settleScannersSuccess(t, d, "full-1", []string{"axe", "link-checker", "security-headers", "seo"})
+
+	// Now 2048 + 5632 = 7680 <= 10240: full-2 must be immediately claimable!
+	mustClaimJobWithID(t, d, "full-2")
+}
+
+func TestListReconcilableJobsBatchLoadsScannersAndExcludesCleanedTerminalJobs(t *testing.T) {
+	d := setupTestDB(t)
+	ctx := context.Background()
+
+	for _, id := range []string{"done-cleaned", "done-cleanup-pending", "active-pending"} {
+		if err := d.AdmitJob(ctx, pendingJob(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := d.MarkTerminal(ctx, "done-cleaned", models.JobStateFailed, "", 0, "err", "", "queue"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := d.MarkCleaned(ctx, "done-cleaned"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := d.MarkTerminal(
+		ctx,
+		"done-cleanup-pending",
+		models.JobStateFailed,
+		"",
+		0,
+		"err",
+		"",
+		"queue",
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	reconcilable, err := d.ListReconcilableJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(reconcilable) != 2 || reconcilable[0].ID != "done-cleanup-pending" ||
+		reconcilable[1].ID != "active-pending" {
+		t.Fatalf("unexpected reconcilable jobs: %#v", reconcilable)
+	}
+
+	for _, job := range reconcilable {
+		if len(job.ExpectedScanners) != 2 || job.ExpectedScanners[0] != "axe" || job.ExpectedScanners[1] != "seo" {
+			t.Fatalf("batch scanner load missed scanners for %s: %#v", job.ID, job.ExpectedScanners)
+		}
+	}
+}
+
+func TestJobEventListenerPublishesNotificationsAndExitsCleanly(t *testing.T) {
+	d := setupTestDB(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	listener := NewJobEventListener(testDatabaseURL)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+
+		listener.Start(ctx)
+	}()
+
+	allCh, unsubAll := listener.SubscribeAll()
+	defer unsubAll()
+
+	jobCh, unsubJob := listener.Subscribe("notify-job")
+	defer unsubJob()
+
+	// Wait briefly for LISTEN registration before emitting notifications.
+	deadline := time.Now().Add(3 * time.Second)
+
+	for {
+		var listeners int
+
+		_ = d.db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity WHERE query LIKE 'LISTEN %' OR state = 'idle'`).
+			Scan(&listeners)
+		if listeners > 0 {
+			break
+		}
+
+		if time.Now().After(deadline) {
+			break
+		}
+
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	time.Sleep(50 * time.Millisecond)
+
+	if err := d.AdmitJob(ctx, pendingJob("notify-job")); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-jobCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for per-job LISTEN/NOTIFY wakeup")
+	}
+
+	select {
+	case gotID := <-allCh:
+		if gotID != "notify-job" && gotID != "" {
+			t.Fatalf("unexpected SubscribeAll payload %q", gotID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for SubscribeAll LISTEN/NOTIFY wakeup")
+	}
+
+	cancel()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("JobEventListener.Start did not exit cleanly on ctx.Done()")
 	}
 }

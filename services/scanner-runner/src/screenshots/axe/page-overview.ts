@@ -29,41 +29,30 @@ import {
 	waitInPage
 } from './page-preparation';
 
-/* Sibling modules carry the extracted stages; re-export the shared surface so
-   existing importers (and test mocks of this module) keep working. Only what is
-   actually imported through this module is re-exported — PageOverviewConfig and
-   BoundingBox are consumed from their own modules, and re-exporting them here as
-   well left two exports that nothing resolved. */
 export { loadPageOverviewConfig } from './page-overview-config';
 export type { PageOverviewConfigInput } from './page-overview-config';
 
-export function collectPageOverviewTargets(
-	violations: PageOverviewViolation[],
-	maxElements: number,
-	options?: { pageId?: string; scanner?: string }
-): {
+export interface PageOverviewTarget {
 	issueId: string;
 	ruleId: string;
 	severity: IssueSeverity;
 	selector: string;
 	nodeIndex: number;
-}[] {
+}
+
+export function collectPageOverviewTargets(
+	violations: PageOverviewViolation[],
+	maxElements: number,
+	options?: { pageId?: string; scanner?: string }
+): PageOverviewTarget[] {
 	const { pageId = 'page', scanner = 'axe' } = options ?? {};
-	const targets: {
-		issueId: string;
-		ruleId: string;
-		severity: IssueSeverity;
-		selector: string;
-		nodeIndex: number;
-	}[] = [];
+	const targets: PageOverviewTarget[] = [];
 	if (violations.length === 0 || maxElements <= 0) {
 		return targets;
 	}
 
-	const maxNodesPerViolation = 5; // Rich screenshot evidence stays bounded independently of occurrence IDs.
+	const maxNodesPerViolation = 5;
 
-	// Every finding gets its first located node before any finding gets a
-	// second one, so a cap never leaves a finding without an element to crop.
 	const locatedPerViolation = violations.map((violation) => {
 		const ruleId = violation.id || 'unknown';
 		const severity = normalizeSeverity(violation.impact, 'minor');
@@ -72,8 +61,6 @@ export function collectPageOverviewTargets(
 		const primarySelectorRaw = nodes[0]?.target?.[0];
 		const primarySelector = typeof primarySelectorRaw === 'string' ? primarySelectorRaw : '';
 
-		// WebServerFormatter generates issue IDs using the FIRST node selector/target.
-		// Keep all overlay elements for the same rule mapped to that single issue.
 		const issueId = issueFingerprint(scanner, ruleId, pageId, primarySelector);
 
 		return nodes.flatMap((node, nodeIndex) => {
@@ -101,6 +88,246 @@ export function collectPageOverviewTargets(
 	}
 
 	return targets;
+}
+
+async function fallbackLocatorBoundingBox(
+	page: Page,
+	selector: string
+): Promise<BoundingBox | null> {
+	if (typeof page.locator !== 'function') {
+		return null;
+	}
+	try {
+		return await page.locator(selector).first().boundingBox();
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Resolves CSS bounding boxes for all selectors in a single `page.evaluate`,
+ * falling back to `page.locator(selector).first().boundingBox()` when a selector
+ * uses a Playwright-specific engine or in mocked unit tests.
+ */
+export async function resolveElementBoundingBoxes(
+	page: Page,
+	selectors: string[]
+): Promise<(BoundingBox | null)[]> {
+	if (selectors.length === 0) {
+		return [];
+	}
+
+	if (typeof page.evaluate === 'function') {
+		try {
+			const evaluated = await page.evaluate((selectorList: string[]) => {
+				const scrollX = window.scrollX || 0;
+				const scrollY = window.scrollY || 0;
+				return selectorList.map((sel) => {
+					try {
+						const el = document.querySelector(sel);
+						if (!el || el.getClientRects().length === 0) {
+							return { status: 'missing' as const };
+						}
+						const rect = el.getBoundingClientRect();
+						return {
+							status: 'ok' as const,
+							box: {
+								x: rect.left + scrollX,
+								y: rect.top + scrollY,
+								width: rect.width,
+								height: rect.height
+							}
+						};
+					} catch {
+						return { status: 'fallback' as const };
+					}
+				});
+			}, selectors);
+
+			if (Array.isArray(evaluated) && evaluated.length === selectors.length) {
+				const boxes: (BoundingBox | null)[] = [];
+				for (let i = 0; i < selectors.length; i++) {
+					const entry = evaluated[i];
+					const selector = selectors[i];
+					if (!entry || !selector) {
+						boxes.push(null);
+					} else if (entry.status === 'ok') {
+						boxes.push(entry.box);
+					} else if (entry.status === 'fallback') {
+						boxes.push(await fallbackLocatorBoundingBox(page, selector));
+					} else {
+						boxes.push(null);
+					}
+				}
+				return boxes;
+			}
+		} catch {
+			// Fall back to individual locator boundingBox calls below.
+		}
+	}
+
+	const results: (BoundingBox | null)[] = [];
+	for (const selector of selectors) {
+		results.push(await fallbackLocatorBoundingBox(page, selector));
+	}
+	return results;
+}
+
+export function projectTargetsToOverviewElements(params: {
+	targets: PageOverviewTarget[];
+	boxes: (BoundingBox | null)[];
+	cssWidth: number;
+	captureHeight: number;
+	screenshotWidth: number;
+	screenshotHeight: number;
+}): PageOverviewElement[] {
+	const { targets, boxes, cssWidth, captureHeight, screenshotWidth, screenshotHeight } = params;
+	const scaleX = computeScreenshotScaleFactor(screenshotWidth, cssWidth);
+	const scaleY = computeScreenshotScaleFactor(screenshotHeight, captureHeight);
+	const elementsWithBounds: PageOverviewElement[] = [];
+
+	for (const [i, target] of targets.entries()) {
+		const box = boxes[i] ?? null;
+
+		if (!box || box.y > captureHeight) {
+			continue;
+		}
+
+		const scaledBox = {
+			x: box.x * scaleX,
+			y: box.y * scaleY,
+			width: box.width * scaleX,
+			height: box.height * scaleY
+		};
+
+		const clippedBox = clipPageOverviewBounds(scaledBox, screenshotWidth, screenshotHeight);
+		if (!clippedBox) {
+			continue;
+		}
+
+		const xPercent = clampPercent((clippedBox.x / screenshotWidth) * 100);
+		const yPercent = clampPercent((clippedBox.y / screenshotHeight) * 100);
+		const widthPercent = clampPercent((clippedBox.width / screenshotWidth) * 100);
+		const heightPercent = clampPercent((clippedBox.height / screenshotHeight) * 100);
+
+		elementsWithBounds.push({
+			issueId: target.issueId,
+			ruleId: target.ruleId,
+			severity: target.severity,
+			selector: target.selector,
+			nodeIndex: target.nodeIndex,
+			xPercent: roundPercent(xPercent),
+			yPercent: roundPercent(yPercent),
+			widthPercent: roundPercent(widthPercent),
+			heightPercent: roundPercent(heightPercent),
+			x: Math.max(0, Math.round(clippedBox.x)),
+			y: Math.max(0, Math.round(clippedBox.y)),
+			width: Math.max(0, Math.round(clippedBox.width)),
+			height: Math.max(0, Math.round(clippedBox.height))
+		});
+	}
+
+	return elementsWithBounds;
+}
+
+/**
+ * Computes lightweight percentage-based element bounds in a single `page.evaluate`
+ * WITHOUT taking or encoding a full-page screenshot (used by secondary scanners when
+ * `SCAN_HAS_AXE === 'true'` so their pins merge onto axe's screenshot).
+ */
+export async function captureLightweightPageOverview(
+	page: Page,
+	violations: PageOverviewViolation[],
+	pageId: string,
+	scannerId: string,
+	maxElements = 50
+): Promise<PageOverviewResult | null> {
+	const targets = collectPageOverviewTargets(violations, maxElements, {
+		pageId,
+		scanner: scannerId
+	});
+	if (targets.length === 0 || typeof page.evaluate !== 'function') {
+		return null;
+	}
+
+	try {
+		const selectors = targets.map((t) => t.selector);
+		const evaluated = (await page.evaluate((selectorList: string[]) => {
+			const doc = document.documentElement;
+			const body = document.body as HTMLElement | null;
+			const width = Math.max(
+				doc.scrollWidth,
+				doc.clientWidth,
+				body ? body.scrollWidth : 0,
+				body ? body.clientWidth : 0
+			);
+			const height = Math.max(
+				doc.scrollHeight,
+				doc.clientHeight,
+				body ? body.scrollHeight : 0,
+				body ? body.clientHeight : 0
+			);
+			const scrollX = window.scrollX || 0;
+			const scrollY = window.scrollY || 0;
+			const boxes = selectorList.map((sel) => {
+				try {
+					const el = document.querySelector(sel);
+					if (!el || el.getClientRects().length === 0) {
+						return null;
+					}
+					const rect = el.getBoundingClientRect();
+					return {
+						x: rect.left + scrollX,
+						y: rect.top + scrollY,
+						width: rect.width,
+						height: rect.height
+					};
+				} catch {
+					return null;
+				}
+			});
+			return { width, height, boxes };
+		}, selectors)) as
+			| {
+					width?: number;
+					height?: number;
+					boxes?: ({ x: number; y: number; width: number; height: number } | null)[];
+			  }
+			| undefined;
+
+		if (
+			!evaluated ||
+			typeof evaluated !== 'object' ||
+			typeof evaluated.width !== 'number' ||
+			typeof evaluated.height !== 'number' ||
+			!Array.isArray(evaluated.boxes)
+		) {
+			return null;
+		}
+
+		const elements = projectTargetsToOverviewElements({
+			targets,
+			boxes: evaluated.boxes,
+			cssWidth: evaluated.width,
+			captureHeight: evaluated.height,
+			screenshotWidth: evaluated.width,
+			screenshotHeight: evaluated.height
+		});
+
+		if (elements.length === 0) {
+			return null;
+		}
+
+		return {
+			screenshotPath: '',
+			screenshotFilename: '',
+			pageWidth: evaluated.width,
+			pageHeight: evaluated.height,
+			elements
+		};
+	} catch {
+		return null;
+	}
 }
 
 export async function capturePageOverviewRaw(
@@ -157,18 +384,11 @@ export async function capturePageOverviewRaw(
 				: pageInfo.height;
 		const wasClipped = resolvedOverviewCfg.maxHeight > 0 && captureHeight < pageInfo.height;
 
-		// Step 4: CRITICAL - Collect ALL bounding boxes BEFORE taking screenshot
-		// This prevents layout drift between screenshot capture and coordinate collection
-		const rawBoundingBoxes = new Map<number, BoundingBox | null>();
-
-		for (const [i, target] of elementTargets.entries()) {
-			try {
-				const locator = page.locator(target.selector).first();
-				rawBoundingBoxes.set(i, await locator.boundingBox());
-			} catch {
-				rawBoundingBoxes.set(i, null);
-			}
-		}
+		// Step 4: Collect ALL bounding boxes in 1 batched evaluate BEFORE taking screenshot
+		const boxes = await resolveElementBoundingBoxes(
+			page,
+			elementTargets.map((t) => t.selector)
+		);
 
 		// Step 5: Take the screenshot (after bounding boxes are captured)
 		const clip = wasClipped
@@ -184,54 +404,15 @@ export async function capturePageOverviewRaw(
 		const screenshotWidth = metadata.width || pageInfo.width;
 		const screenshotHeight = metadata.height || captureHeight;
 
-		const scaleX = computeScreenshotScaleFactor(screenshotWidth, pageInfo.width);
-		const scaleY = computeScreenshotScaleFactor(screenshotHeight, captureHeight);
-
 		// Step 7: Convert pre-captured bounding boxes to screenshot coordinates
-		const elementsWithBounds: PageOverviewElement[] = [];
-
-		for (const [i, target] of elementTargets.entries()) {
-			const box = rawBoundingBoxes.get(i);
-
-			if (!box || box.y > captureHeight) {
-				continue;
-			}
-
-			// Convert CSS pixel bounding boxes to screenshot pixel coordinates
-			const scaledBox = {
-				x: box.x * scaleX,
-				y: box.y * scaleY,
-				width: box.width * scaleX,
-				height: box.height * scaleY
-			};
-
-			const clippedBox = clipPageOverviewBounds(scaledBox, screenshotWidth, screenshotHeight);
-
-			if (!clippedBox) {
-				continue;
-			}
-
-			const xPercent = clampPercent((clippedBox.x / screenshotWidth) * 100);
-			const yPercent = clampPercent((clippedBox.y / screenshotHeight) * 100);
-			const widthPercent = clampPercent((clippedBox.width / screenshotWidth) * 100);
-			const heightPercent = clampPercent((clippedBox.height / screenshotHeight) * 100);
-
-			elementsWithBounds.push({
-				issueId: target.issueId,
-				ruleId: target.ruleId,
-				severity: target.severity,
-				selector: target.selector,
-				nodeIndex: target.nodeIndex,
-				xPercent: roundPercent(xPercent),
-				yPercent: roundPercent(yPercent),
-				widthPercent: roundPercent(widthPercent),
-				heightPercent: roundPercent(heightPercent),
-				x: Math.max(0, Math.round(clippedBox.x)),
-				y: Math.max(0, Math.round(clippedBox.y)),
-				width: Math.max(0, Math.round(clippedBox.width)),
-				height: Math.max(0, Math.round(clippedBox.height))
-			});
-		}
+		const elementsWithBounds = projectTargetsToOverviewElements({
+			targets: elementTargets,
+			boxes,
+			cssWidth: pageInfo.width,
+			captureHeight,
+			screenshotWidth,
+			screenshotHeight
+		});
 
 		return {
 			screenshotPath,

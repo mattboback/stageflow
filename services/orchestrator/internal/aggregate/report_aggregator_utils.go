@@ -296,15 +296,14 @@ const (
 // of a 22-page scan counted 22 times and drove any multi-page scan to 0.
 //
 // See https://www.w3.org/WAI/WCAG22/Understanding/ for WCAG severity context.
-func calculateAccessibilityScore(counts report.SeverityCounts, pagesScanned int) (score int, grade string) {
-	penalty := float64(counts.Critical)*scorePenaltyCritical +
+func severityPenalty(counts report.SeverityCounts) float64 {
+	return float64(counts.Critical)*scorePenaltyCritical +
 		float64(counts.Serious)*scorePenaltySerious +
 		float64(counts.Moderate)*scorePenaltyModerate +
 		float64(counts.Minor)*scorePenaltyMinor
-	if pagesScanned > 1 {
-		penalty /= float64(pagesScanned)
-	}
+}
 
+func scoreFromNormalizedPenalty(penalty float64) (score int, grade string) {
 	if penalty <= 0 {
 		return 100, "A+"
 	}
@@ -319,9 +318,255 @@ func calculateAccessibilityScore(counts report.SeverityCounts, pagesScanned int)
 		score = 0
 	}
 
-	grade = scoreGrade(score)
+	return score, scoreGrade(score)
+}
 
-	return score, grade
+func calculateAccessibilityScore(counts report.SeverityCounts, pagesScanned int) (score int, grade string) {
+	penalty := severityPenalty(counts)
+	if pagesScanned > 1 {
+		penalty /= float64(pagesScanned)
+	}
+
+	return scoreFromNormalizedPenalty(penalty)
+}
+
+// calculateIssuesScore normalizes page/element issues by pagesScanned and
+// origin-scoped issues by originCount so one server-wide missing header has the
+// same severity on a 1-page scan and a 20-page scan.
+func calculateIssuesScore(
+	issues []report.IssueDetail,
+	pagesScanned int,
+	originCount int,
+) (score int, grade string) {
+	var (
+		pageCounts   report.SeverityCounts
+		originCounts report.SeverityCounts
+		hasOrigin    bool
+	)
+
+	for _, issue := range issues {
+		if issue.Scope != nil && *issue.Scope == report.IssueScopeOrigin {
+			addSeverity(&originCounts, issue.Severity)
+
+			hasOrigin = true
+		} else {
+			addSeverity(&pageCounts, issue.Severity)
+		}
+	}
+
+	if !hasOrigin {
+		return calculateAccessibilityScore(pageCounts, pagesScanned)
+	}
+
+	pagePenalty := severityPenalty(pageCounts)
+	if pagesScanned > 1 {
+		pagePenalty /= float64(pagesScanned)
+	}
+
+	originPenalty := severityPenalty(originCounts)
+	if originCount > 1 {
+		originPenalty /= float64(originCount)
+	}
+
+	return scoreFromNormalizedPenalty(pagePenalty + originPenalty)
+}
+
+func pageOrigin(rawURL string) string {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Host == "" {
+		return ""
+	}
+
+	return strings.ToLower(parsed.Scheme) + "://" + strings.ToLower(parsed.Host)
+}
+
+func distinctOriginsCount(pages []report.PageSummary, issues []report.IssueDetail) int {
+	origins := make(map[string]bool)
+
+	for _, page := range pages {
+		if origin := pageOrigin(page.Url); origin != "" {
+			origins[origin] = true
+		}
+	}
+
+	for _, issue := range issues {
+		if origin := pageOrigin(issue.PageUrl); origin != "" {
+			origins[origin] = true
+		}
+	}
+
+	if len(origins) == 0 {
+		return 1
+	}
+
+	return len(origins)
+}
+
+type domainSpec struct {
+	category report.DomainCategory
+	label    string
+}
+
+var orderedDomains = []domainSpec{
+	{category: report.DomainCategoryAccessibility, label: "Accessibility"},
+	{category: report.DomainCategorySeo, label: "SEO"},
+	{category: report.DomainCategorySecurity, label: "Security"},
+	{category: report.DomainCategoryLinks, label: "Links"},
+	{category: report.DomainCategoryBestPractices, label: "Best Practices"},
+}
+
+func issueDomain(issue report.IssueDetail) (report.DomainCategory, bool) {
+	switch issue.Scanner {
+	case "axe":
+		return report.DomainCategoryAccessibility, true
+	case "seo":
+		return report.DomainCategorySeo, true
+	case "security-headers":
+		return report.DomainCategorySecurity, true
+	case "link-checker":
+		return report.DomainCategoryLinks, true
+	case "lighthouse":
+		switch strings.ToLower(stringValue(issue.Category)) {
+		case "accessibility":
+			return report.DomainCategoryAccessibility, true
+		case "seo":
+			return report.DomainCategorySeo, true
+		case "security":
+			return report.DomainCategorySecurity, true
+		case "links":
+			return report.DomainCategoryLinks, true
+		case "best-practices", "performance", "quality":
+			return report.DomainCategoryBestPractices, true
+		}
+
+		if axeReplacedLighthouseRules[issue.RuleId] {
+			return report.DomainCategoryAccessibility, true
+		}
+
+		if lighthouseSEOAuditsReplacedBySEO[issue.RuleId] ||
+			lighthouseAdditionalSEORules[issue.RuleId] ||
+			strings.Contains(issue.RuleId, "seo") {
+			return report.DomainCategorySeo, true
+		}
+
+		return report.DomainCategoryBestPractices, true
+	}
+
+	return "", false
+}
+
+func ruleDomain(scannerID, ruleID string) (report.DomainCategory, bool) {
+	switch scannerID {
+	case "axe":
+		return report.DomainCategoryAccessibility, true
+	case "seo":
+		return report.DomainCategorySeo, true
+	case "security-headers":
+		return report.DomainCategorySecurity, true
+	case "link-checker":
+		return report.DomainCategoryLinks, true
+	case "lighthouse":
+		if axeReplacedLighthouseRules[ruleID] {
+			return report.DomainCategoryAccessibility, true
+		}
+
+		if lighthouseSEOAuditsReplacedBySEO[ruleID] || lighthouseAdditionalSEORules[ruleID] {
+			return report.DomainCategorySeo, true
+		}
+
+		return report.DomainCategoryBestPractices, true
+	}
+
+	return "", false
+}
+
+func countRulePasses(scanners []report.ScannerSummary) (int, map[report.DomainCategory]int) {
+	totalPasses := 0
+	domainPasses := make(map[report.DomainCategory]int)
+
+	for _, scanner := range scanners {
+		for _, page := range scanner.Pages {
+			for _, rule := range page.Rules {
+				if rule.Outcome != report.RuleEvaluationOutcomePass {
+					continue
+				}
+
+				totalPasses++
+
+				if dom, ok := ruleDomain(scanner.Id, rule.RuleId); ok {
+					domainPasses[dom]++
+				}
+			}
+		}
+	}
+
+	return totalPasses, domainPasses
+}
+
+func buildCategoryScores(
+	scanners []report.ScannerSummary,
+	issues []report.IssueDetail,
+	domainPasses map[report.DomainCategory]int,
+	pagesScanned int,
+	originCount int,
+	alreadyFilteredForScoring bool,
+) []report.CategoryScoreSummary {
+	present := make(map[report.DomainCategory]bool)
+
+	for _, scanner := range scanners {
+		switch scanner.Id {
+		case "axe":
+			present[report.DomainCategoryAccessibility] = true
+		case "seo":
+			present[report.DomainCategorySeo] = true
+		case "security-headers":
+			present[report.DomainCategorySecurity] = true
+		case "link-checker":
+			present[report.DomainCategoryLinks] = true
+		case "lighthouse":
+			present[report.DomainCategoryAccessibility] = true
+			present[report.DomainCategorySeo] = true
+			present[report.DomainCategoryBestPractices] = true
+		}
+	}
+
+	allByDomain := make(map[report.DomainCategory]int)
+	scoredByDomain := make(map[report.DomainCategory][]report.IssueDetail)
+
+	for _, issue := range issues {
+		dom, ok := issueDomain(issue)
+		if !ok {
+			continue
+		}
+
+		present[dom] = true
+		allByDomain[dom]++
+
+		if alreadyFilteredForScoring || !needsHumanReview(issue) {
+			scoredByDomain[dom] = append(scoredByDomain[dom], issue)
+		}
+	}
+
+	var scores []report.CategoryScoreSummary
+
+	for _, spec := range orderedDomains {
+		if !present[spec.category] {
+			continue
+		}
+
+		score, grade := calculateIssuesScore(scoredByDomain[spec.category], pagesScanned, originCount)
+		passCount := domainPasses[spec.category]
+		scores = append(scores, report.CategoryScoreSummary{
+			Category:   spec.category,
+			Label:      spec.label,
+			Score:      score,
+			ScoreGrade: grade,
+			IssueCount: allByDomain[spec.category],
+			PassCount:  intPtr(passCount),
+		})
+	}
+
+	return scores
 }
 
 // needsHumanReview reports whether a finding is an unverified observation

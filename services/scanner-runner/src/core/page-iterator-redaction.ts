@@ -38,6 +38,19 @@ export function redactPageScanResult(
 		safeResult.rawResults = redactDynamicStringValues(result.rawResults, redact);
 	}
 
+	if (safeResult.seo?.ogTags !== undefined) {
+		safeResult.seo.ogTags = redactDynamicStringValues(safeResult.seo.ogTags, redact);
+	}
+	if (safeResult.seo?.twitterTags !== undefined) {
+		safeResult.seo.twitterTags = redactDynamicStringValues(safeResult.seo.twitterTags, redact);
+	}
+	if (safeResult.securityHeaders?.presentHeaders !== undefined) {
+		safeResult.securityHeaders.presentHeaders = redactDynamicStringValues(
+			safeResult.securityHeaders.presentHeaders,
+			redact
+		);
+	}
+
 	return safeResult;
 }
 

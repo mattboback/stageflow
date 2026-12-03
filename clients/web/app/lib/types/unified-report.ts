@@ -2,12 +2,20 @@
 // the app actually consumes — ReportArtifact, ReportMeta, and ReportSummary are
 // deliberately absent, and should be added back here when something needs them.
 import type {
+	CategoryScoreSummary,
+	DomainCategory,
+	FindingDisposition,
 	IssueDetail,
 	IssueOccurrence,
+	IssueRemediation,
 	IssueSeverity,
 	LighthouseCategorySummary,
 	PageOverviewElement,
+	PageSEOHeading,
+	PageSEOSnapshot,
+	PageSecuritySnapshot,
 	PageSummary,
+	RemediationSnippet,
 	ReportError,
 	ScannerStatus,
 	ScannerSummary,
@@ -16,12 +24,20 @@ import type {
 } from '../../../../../libs/contracts/report/generated/typescript/unified-report.v2';
 
 export type {
+	CategoryScoreSummary,
+	DomainCategory,
+	FindingDisposition,
 	IssueSeverity,
 	IssueDetail,
 	IssueOccurrence,
+	IssueRemediation,
 	LighthouseCategorySummary,
 	PageOverviewElement,
+	PageSEOHeading,
+	PageSEOSnapshot,
+	PageSecuritySnapshot,
 	PageSummary,
+	RemediationSnippet,
 	SeverityCounts,
 	ReportError,
 	ScannerStatus,

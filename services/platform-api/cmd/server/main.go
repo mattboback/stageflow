@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -70,6 +71,19 @@ func run() error {
 	}
 	defer statusReader.Close()
 
+	jobEvents := jobstore.NewJobEventListener(cfg.DatabaseURL)
+
+	var eventsWG sync.WaitGroup
+
+	eventsWG.Add(1)
+	go func() {
+		defer eventsWG.Done()
+
+		jobEvents.Start(ctx)
+	}()
+
+	defer eventsWG.Wait()
+
 	server := api.NewServer(&api.ServerConfig{
 		Files:      artifactFiles,
 		JobDeleter: statusReader,
@@ -90,6 +104,7 @@ func run() error {
 			return archive.Validate(file, info.Size())
 		},
 		StatusReader:        jobstore.StatusReader{Database: statusReader},
+		JobEvents:           jobEvents,
 		AllowPrivateTargets: cfg.AllowPrivateTargets,
 		MaxPages:            cfg.MaxPages,
 		DisableZIPUploads:   !cfg.ZIPUploadEnabled,

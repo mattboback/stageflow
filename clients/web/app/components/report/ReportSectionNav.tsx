@@ -1,7 +1,8 @@
 import type { UnifiedReport } from '../../lib/types/unified-report';
 import { useRovingTabList } from '../../lib/hooks/useRovingTabList';
+import { hasSeoPreviewSection } from '../../lib/report';
 
-export type ReportSection = 'review' | 'pages' | 'issues' | 'artifacts';
+export type ReportSection = 'review' | 'pages' | 'seo' | 'issues' | 'artifacts';
 
 interface Props {
 	report: UnifiedReport;
@@ -39,6 +40,9 @@ export function ReportSectionNav({ report, section, onSectionChange }: Props) {
 		   tab that always reads "1" is furniture. */
 		...(report.pages.length > 1
 			? [{ id: 'pages' as const, label: 'Pages', count: String(report.pages.length) }]
+			: []),
+		...(hasSeoPreviewSection(report)
+			? [{ id: 'seo' as const, label: 'SEO & Previews', count: null }]
 			: []),
 		{ id: 'issues', label: 'Findings', count: issues > 0 ? String(issues) : null },
 		{

@@ -426,6 +426,11 @@ export class PageIterator {
 				const pageResultsDir = join(this.config.resultsDir, pageEntry.id);
 				await ensureDir(pageResultsDir);
 
+				const navigationResponse =
+					typeof this.browserManager.getNavigationResponse === 'function'
+						? this.browserManager.getNavigationResponse(page)
+						: undefined;
+
 				const scanContext: ScanContext = {
 					page,
 					context,
@@ -434,7 +439,9 @@ export class PageIterator {
 					config: this.config,
 					logger: createRedactedLogger(this.logger, redact),
 					redact,
-					targetValidationPolicy
+					targetValidationPolicy,
+					...(navigationResponse !== undefined ? { navigationResponse } : {}),
+					...(provenance.mode !== undefined ? { provenanceMode: provenance.mode } : {})
 				};
 
 				result = await scanCallback(scanContext);

@@ -25,7 +25,7 @@ const PAGE_OVERVIEW_DEFAULTS: PageOverviewConfig = {
 	maxHeight: 0,
 	maxScrollSteps: 80,
 	preScroll: true,
-	scrollPauseMs: 75,
+	scrollPauseMs: 30,
 	scrollSettleMs: 150,
 	scrollStepPx: 800
 };

@@ -52,7 +52,7 @@ func newRootCmd(getenv getenvFunc, stdout, stderr io.Writer) *cobra.Command {
 		&opts.outputFormatRaw,
 		"format",
 		string(render.FormatText),
-		"Output format: text, markdown, or json",
+		"Output format: text, markdown, json, or sarif",
 	)
 
 	rootCmd.AddCommand(newScanCmd(opts))

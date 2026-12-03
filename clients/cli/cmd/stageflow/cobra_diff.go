@@ -96,7 +96,14 @@ func runDiffCommand(
 	}
 
 	result := diff.ComputeDiff("", baselineEnv.Report, currentJobID, currentEnv.Report)
-	d := diffrender.FromResult(result, baselinePath, currentFile)
+	reportBaseURL, reportJobID := resolveDiffReportLinkSource(root.apiURL, currentEnv, currentJobID)
+	d := diffrender.WithReportMetadata(
+		diffrender.FromResult(result, baselinePath, currentFile),
+		baselineEnv.Report,
+		currentEnv.Report,
+		reportBaseURL,
+		reportJobID,
+	)
 
 	gatePolicy, policyErr := diffGatePolicy(cmd)
 	if policyErr != nil {
@@ -291,6 +298,8 @@ func diffRenderFormat(format render.Format) (diffrender.Format, error) {
 		return diffrender.FormatText, nil
 	case render.FormatMarkdown:
 		return diffrender.FormatMarkdown, nil
+	case render.FormatSARIF:
+		return 0, fmt.Errorf("unsupported output format %q", format)
 	default:
 		return 0, fmt.Errorf("unsupported output format %q", format)
 	}
@@ -334,6 +343,22 @@ func diffGatePolicy(cmd *cobra.Command) (string, error) {
 	return cmd.Flags().GetString("gate-policy")
 }
 
+func resolveDiffReportLinkSource(
+	cliAPIURL string,
+	currentEnv render.ReportEnvelope,
+	liveJobID string,
+) (string, string) {
+	if liveJobID != "" {
+		return cliAPIURL, liveJobID
+	}
+
+	if currentEnv.Job.ID != "" && currentEnv.API.BaseURL != "" {
+		return currentEnv.API.BaseURL, currentEnv.Job.ID
+	}
+
+	return "", ""
+}
+
 func actionableDiffGate(
 	gatePolicy string,
 	baseline, current report.UnifiedReportV2,
@@ -353,6 +378,10 @@ func actionableDiffGate(
 			current.Assessment.Score != nil {
 			delta := *current.Assessment.Score - *baseline.Assessment.Score
 			gateResult.Delta.ScoreDelta = &delta
+			gateResult.Delta.CategoryDeltas = diffrender.ComputeCategoryDeltas(
+				baseline.Assessment.CategoryScores,
+				current.Assessment.CategoryScores,
+			)
 		}
 	}
 

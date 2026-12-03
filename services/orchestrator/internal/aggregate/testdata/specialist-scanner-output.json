@@ -1,6 +1,6 @@
 {
   "seo": {
-    "version": "2.2.0",
+    "version": "2.3.0",
     "meta": {
       "jobId": "coverage-fixture",
       "profile": "production",
@@ -11,16 +11,16 @@
       "baseUrl": "https://example.com/"
     },
     "summary": {
-      "totalIssues": 11,
+      "totalIssues": 12,
       "bySeverity": {
         "critical": 1,
         "serious": 4,
         "moderate": 4,
-        "minor": 1,
+        "minor": 2,
         "info": 1
       },
       "byScanner": {
-        "seo": 11
+        "seo": 12
       },
       "pagesScanned": 1,
       "pagesWithIssues": 1
@@ -30,12 +30,12 @@
         "id": "seo",
         "name": "seo",
         "status": "success",
-        "issueCount": 11,
+        "issueCount": 12,
         "severity": {
           "critical": 1,
           "serious": 4,
           "moderate": 4,
-          "minor": 1,
+          "minor": 2,
           "info": 1
         },
         "toolVersion": "0.2.0",
@@ -75,19 +75,41 @@
               },
               {
                 "ruleId": "seo-heading-hierarchy",
-                "outcome": "fail"
+                "outcome": "fail",
+                "subjectIds": [
+                  "occ-v2-d6114f1676c78f98"
+                ]
+              },
+              {
+                "ruleId": "seo-empty-headings",
+                "outcome": "pass"
               },
               {
                 "ruleId": "seo-images-missing-alt",
-                "outcome": "fail"
+                "outcome": "fail",
+                "subjectIds": [
+                  "occ-v2-b4ba32906a34c856"
+                ]
               },
               {
                 "ruleId": "seo-missing-og-tags",
                 "outcome": "fail"
               },
               {
+                "ruleId": "seo-invalid-social-image",
+                "outcome": "inapplicable"
+              },
+              {
+                "ruleId": "seo-incomplete-social-meta",
+                "outcome": "fail"
+              },
+              {
                 "ruleId": "seo-missing-canonical",
                 "outcome": "fail"
+              },
+              {
+                "ruleId": "seo-invalid-canonical",
+                "outcome": "inapplicable"
               },
               {
                 "ruleId": "seo-missing-viewport",
@@ -102,8 +124,52 @@
                 "outcome": "fail"
               },
               {
+                "ruleId": "seo-invalid-structured-data",
+                "outcome": "inapplicable"
+              },
+              {
+                "ruleId": "seo-malformed-schema-org",
+                "outcome": "inapplicable"
+              },
+              {
+                "ruleId": "seo-noindex-detected",
+                "outcome": "pass"
+              },
+              {
+                "ruleId": "seo-conflicting-robots",
+                "outcome": "inapplicable"
+              },
+              {
+                "ruleId": "seo-noindex-non-self-canonical",
+                "outcome": "inapplicable"
+              },
+              {
+                "ruleId": "seo-invalid-hreflang",
+                "outcome": "inapplicable"
+              },
+              {
+                "ruleId": "seo-hreflang-missing-self",
+                "outcome": "inapplicable"
+              },
+              {
+                "ruleId": "seo-hreflang-missing-x-default",
+                "outcome": "inapplicable"
+              },
+              {
                 "ruleId": "seo-thin-content",
                 "outcome": "fail"
+              },
+              {
+                "ruleId": "seo-dead-end-page",
+                "outcome": "pass"
+              },
+              {
+                "ruleId": "seo-internal-nofollow",
+                "outcome": "pass"
+              },
+              {
+                "ruleId": "seo-generic-link-text",
+                "outcome": "pass"
               }
             ]
           }
@@ -114,18 +180,36 @@
       {
         "id": "fixture-page",
         "url": "https://example.com/",
-        "issueCount": 11,
+        "issueCount": 12,
         "bySeverity": {
           "critical": 1,
           "serious": 4,
           "moderate": 4,
-          "minor": 1,
+          "minor": 2,
           "info": 1
         },
         "durationMs": 0,
         "startedAt": "2026-09-30T00:00:00.000Z",
         "finishedAt": "2026-09-30T00:00:00.000Z",
-        "path": "/"
+        "path": "/",
+        "seo": {
+          "wordCount": 3,
+          "ogTags": {},
+          "twitterTags": {},
+          "headings": [
+            {
+              "level": 2,
+              "text": "Section"
+            },
+            {
+              "level": 4,
+              "text": "Skipped level"
+            }
+          ],
+          "structuredDataTypes": [],
+          "internalLinks": 1,
+          "externalLinks": 0
+        }
       }
     ],
     "issues": [
@@ -140,11 +224,18 @@
         "pageId": "fixture-page",
         "pageUrl": "https://example.com/",
         "elementCount": 1,
-        "elementsTruncated": true,
+        "elementsTruncated": false,
         "occurrences": [],
         "category": "meta",
         "helpUrl": "https://moz.com/learn/seo/title-tag",
-        "howToFix": "Add <title>Page topic | Site name</title> inside <head>, with a unique title describing this page."
+        "howToFix": "Add <title>Page topic | Site name</title> inside <head>, with a unique title describing this page.",
+        "scope": "page",
+        "remediation": {
+          "summary": "Add <title>Page topic | Site name</title> inside <head>, with a unique title describing this page.",
+          "language": "html",
+          "beforeCode": "<head>\n  <!-- Missing <title> -->\n</head>",
+          "afterCode": "<head>\n  <title>Descriptive Page Title | Site Name</title>\n</head>"
+        }
       },
       {
         "id": "2e9c9555c13fbb74",
@@ -157,11 +248,18 @@
         "pageId": "fixture-page",
         "pageUrl": "https://example.com/",
         "elementCount": 1,
-        "elementsTruncated": true,
+        "elementsTruncated": false,
         "occurrences": [],
         "category": "meta",
         "helpUrl": "https://moz.com/learn/seo/meta-description",
-        "howToFix": "Add <meta name=\"description\" content=\"A concise, accurate summary of this page.\"> inside <head>."
+        "howToFix": "Add <meta name=\"description\" content=\"A concise, accurate summary of this page.\"> inside <head>.",
+        "scope": "page",
+        "remediation": {
+          "summary": "Add <meta name=\"description\" content=\"A concise, accurate summary of this page.\"> inside <head>.",
+          "language": "html",
+          "beforeCode": "<head>\n  <!-- Missing meta description -->\n</head>",
+          "afterCode": "<head>\n  <meta name=\"description\" content=\"Learn about Section and explore key details, features, and resources on this page.\">\n</head>"
+        }
       },
       {
         "id": "5dda4c4a51d00cd1",
@@ -174,14 +272,20 @@
         "pageId": "fixture-page",
         "pageUrl": "https://example.com/",
         "elementCount": 1,
-        "elementsTruncated": true,
+        "elementsTruncated": false,
         "occurrences": [],
         "category": "headings",
         "helpUrl": "https://moz.com/learn/seo/headings",
-        "howToFix": "Add <h1>Main topic of this page</h1> as the visible primary heading."
+        "howToFix": "Add <h1>Main topic of this page</h1> as the visible primary heading.",
+        "scope": "page",
+        "remediation": {
+          "summary": "Add <h1>Main topic of this page</h1> as the visible primary heading.",
+          "language": "html",
+          "afterCode": "<h1>Primary Page Heading</h1>"
+        }
       },
       {
-        "id": "8a19d60c140a5636",
+        "id": "4f068a5e9244e07c",
         "scanner": "seo",
         "ruleId": "seo-heading-hierarchy",
         "severity": "minor",
@@ -191,10 +295,28 @@
         "pageId": "fixture-page",
         "pageUrl": "https://example.com/",
         "elementCount": 1,
-        "elementsTruncated": true,
-        "occurrences": [],
+        "elementsTruncated": false,
+        "occurrences": [
+          {
+            "elementId": "occ-v2-d6114f1676c78f98",
+            "target": [
+              "body > main > h4"
+            ],
+            "selector": "body > main > h4",
+            "html": "<h4>Skipped level</h4>",
+            "failureSummary": "Nest sections in order: <h1>Page</h1>, <h2>Section</h2>, <h3>Subsection</h3>. Choose heading levels for structure rather than size."
+          }
+        ],
         "category": "headings",
+        "helpUrl": "https://moz.com/learn/seo/headings",
         "howToFix": "Nest sections in order: <h1>Page</h1>, <h2>Section</h2>, <h3>Subsection</h3>. Choose heading levels for structure rather than size.",
+        "scope": "element",
+        "remediation": {
+          "summary": "Nest sections in order: <h1>Page</h1>, <h2>Section</h2>, <h3>Subsection</h3>. Choose heading levels for structure rather than size.",
+          "language": "html",
+          "beforeCode": "<h2>Section</h2>\n<h4>Subsection</h4>",
+          "afterCode": "<h2>Section</h2>\n<h3>Subsection</h3>"
+        },
         "scannerData": {
           "headings": [
             {
@@ -209,7 +331,7 @@
         }
       },
       {
-        "id": "4a83ae04531390f2",
+        "id": "ffb8b4190b05583f",
         "scanner": "seo",
         "ruleId": "seo-images-missing-alt",
         "severity": "serious",
@@ -219,11 +341,28 @@
         "pageId": "fixture-page",
         "pageUrl": "https://example.com/",
         "elementCount": 1,
-        "elementsTruncated": true,
-        "occurrences": [],
+        "elementsTruncated": false,
+        "occurrences": [
+          {
+            "elementId": "occ-v2-b4ba32906a34c856",
+            "target": [
+              "body > main > img"
+            ],
+            "selector": "body > main > img",
+            "html": "<img src=\"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\">",
+            "failureSummary": "Add <img src=\"…\" alt=\"Describe the information in this image\">. Use alt=\"\" for decorative images."
+          }
+        ],
         "category": "images",
         "helpUrl": "https://moz.com/learn/seo/alt-text",
         "howToFix": "Add <img src=\"…\" alt=\"Describe the information in this image\">. Use alt=\"\" for decorative images.",
+        "scope": "element",
+        "remediation": {
+          "summary": "Add <img src=\"…\" alt=\"Describe the information in this image\">. Use alt=\"\" for decorative images.",
+          "language": "html",
+          "beforeCode": "<img src=\"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\">",
+          "afterCode": "<img src=\"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\" alt=\"Concise description of the image\">"
+        },
         "scannerData": {
           "images": [
             "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
@@ -241,11 +380,17 @@
         "pageId": "fixture-page",
         "pageUrl": "https://example.com/",
         "elementCount": 1,
-        "elementsTruncated": true,
+        "elementsTruncated": false,
         "occurrences": [],
         "category": "social",
         "helpUrl": "https://ogp.me/",
         "howToFix": "Add <meta property=\"og:title\" content=\"Page title\">, <meta property=\"og:description\" content=\"Page summary\"> and <meta property=\"og:image\" content=\"https://your-site.example/share.jpg\"> inside <head>.",
+        "scope": "page",
+        "remediation": {
+          "summary": "Add <meta property=\"og:title\" content=\"Page title\">, <meta property=\"og:description\" content=\"Page summary\"> and <meta property=\"og:image\" content=\"https://your-site.example/share.jpg\"> inside <head>.",
+          "language": "html",
+          "afterCode": "<meta property=\"og:title\" content=\"Page Title\">\n<meta property=\"og:description\" content=\"Concise summary of this page.\">\n<meta property=\"og:image\" content=\"https://example.com/og-image.png\">"
+        },
         "scannerData": {
           "missing": [
             "og:title",
@@ -253,6 +398,36 @@
             "og:image"
           ],
           "present": []
+        }
+      },
+      {
+        "id": "44c5c2220a891b8d",
+        "scanner": "seo",
+        "ruleId": "seo-incomplete-social-meta",
+        "severity": "minor",
+        "title": "Incomplete Social Sharing Metadata",
+        "description": "Incomplete social metadata: missing og:url, missing og:type, missing twitter:card.",
+        "wcagTags": [],
+        "pageId": "fixture-page",
+        "pageUrl": "https://example.com/",
+        "elementCount": 1,
+        "elementsTruncated": false,
+        "occurrences": [],
+        "category": "social",
+        "helpUrl": "https://ogp.me/",
+        "howToFix": "Include <meta property=\"og:url\" content=\"…\"> matching the canonical URL, <meta property=\"og:type\" content=\"website\"> (or \"article\"), and <meta name=\"twitter:card\" content=\"summary_large_image\"> inside <head>.",
+        "scope": "page",
+        "remediation": {
+          "summary": "Include <meta property=\"og:url\" content=\"…\"> matching the canonical URL, <meta property=\"og:type\" content=\"website\"> (or \"article\"), and <meta name=\"twitter:card\" content=\"summary_large_image\"> inside <head>.",
+          "language": "html",
+          "afterCode": "<meta property=\"og:url\" content=\"https://example.com/\">\n<meta property=\"og:type\" content=\"website\">\n<meta name=\"twitter:card\" content=\"summary_large_image\">"
+        },
+        "scannerData": {
+          "issues": [
+            "missing og:url",
+            "missing og:type",
+            "missing twitter:card"
+          ]
         }
       },
       {
@@ -266,11 +441,17 @@
         "pageId": "fixture-page",
         "pageUrl": "https://example.com/",
         "elementCount": 1,
-        "elementsTruncated": true,
+        "elementsTruncated": false,
         "occurrences": [],
         "category": "technical",
         "helpUrl": "https://moz.com/learn/seo/canonicalization",
-        "howToFix": "Add <link rel=\"canonical\" href=\"https://your-site.example/this-page\"> inside <head>, using the preferred public URL of this page."
+        "howToFix": "Add <link rel=\"canonical\" href=\"https://your-site.example/this-page\"> inside <head>, using the preferred public URL of this page.",
+        "scope": "page",
+        "remediation": {
+          "summary": "Add <link rel=\"canonical\" href=\"https://your-site.example/this-page\"> inside <head>, using the preferred public URL of this page.",
+          "language": "html",
+          "afterCode": "<link rel=\"canonical\" href=\"https://example.com/\">"
+        }
       },
       {
         "id": "ef054270696f4719",
@@ -283,10 +464,16 @@
         "pageId": "fixture-page",
         "pageUrl": "https://example.com/",
         "elementCount": 1,
-        "elementsTruncated": true,
+        "elementsTruncated": false,
         "occurrences": [],
         "category": "technical",
-        "howToFix": "Add <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"> inside <head>. Do not disable zoom."
+        "howToFix": "Add <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"> inside <head>. Do not disable zoom.",
+        "scope": "page",
+        "remediation": {
+          "summary": "Add <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"> inside <head>. Do not disable zoom.",
+          "language": "html",
+          "afterCode": "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+        }
       },
       {
         "id": "d040646b4b9c4dd4",
@@ -299,10 +486,17 @@
         "pageId": "fixture-page",
         "pageUrl": "https://example.com/",
         "elementCount": 1,
-        "elementsTruncated": true,
+        "elementsTruncated": false,
         "occurrences": [],
         "category": "technical",
-        "howToFix": "Set <html lang=\"en\"> to the language actually used by this page; use the correct language code."
+        "howToFix": "Set <html lang=\"en\"> to the language actually used by this page; use the correct language code.",
+        "scope": "page",
+        "remediation": {
+          "summary": "Set <html lang=\"en\"> to the language actually used by this page; use the correct language code.",
+          "language": "html",
+          "beforeCode": "<html>",
+          "afterCode": "<html lang=\"en\">"
+        }
       },
       {
         "id": "404252d59682eb58",
@@ -315,11 +509,17 @@
         "pageId": "fixture-page",
         "pageUrl": "https://example.com/",
         "elementCount": 1,
-        "elementsTruncated": true,
+        "elementsTruncated": false,
         "occurrences": [],
         "category": "technical",
         "helpUrl": "https://developers.google.com/search/docs/appearance/structured-data/intro-structured-data",
-        "howToFix": "When the page represents a supported entity, add <script type=\"application/ld+json\"> with valid schema.org data describing its actual content. Validate it before publishing."
+        "howToFix": "When the page represents a supported entity, add <script type=\"application/ld+json\"> with valid schema.org data describing its actual content. Validate it before publishing.",
+        "scope": "page",
+        "remediation": {
+          "summary": "When the page represents a supported entity, add <script type=\"application/ld+json\"> with valid schema.org data describing its actual content. Validate it before publishing.",
+          "language": "html",
+          "afterCode": "<script type=\"application/ld+json\">\n{\n  \"@context\": \"https://schema.org\",\n  \"@type\": \"WebPage\",\n  \"name\": \"Page Title\",\n  \"url\": \"https://example.com/\"\n}\n</script>"
+        }
       },
       {
         "id": "33601a338caf8ae1",
@@ -332,10 +532,11 @@
         "pageId": "fixture-page",
         "pageUrl": "https://example.com/",
         "elementCount": 1,
-        "elementsTruncated": true,
+        "elementsTruncated": false,
         "occurrences": [],
         "category": "content",
         "howToFix": "Add the information visitors need to complete this page’s purpose. Remove empty placeholder sections; a useful contact or utility page does not need filler text.",
+        "scope": "page",
         "scannerData": {
           "wordCount": 3,
           "recommended": "100+"
@@ -346,7 +547,7 @@
     "errors": []
   },
   "link-checker": {
-    "version": "2.2.0",
+    "version": "2.3.0",
     "meta": {
       "jobId": "coverage-fixture",
       "profile": "production",

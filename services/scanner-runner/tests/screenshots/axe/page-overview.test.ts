@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PageOverviewViolation } from '../../../src/screenshots/axe/types';
 
 import {
+	captureLightweightPageOverview,
 	collectPageOverviewTargets,
-	loadPageOverviewConfig
+	loadPageOverviewConfig,
+	resolveElementBoundingBoxes
 } from '../../../src/screenshots/axe/page-overview';
 
 import {
@@ -166,7 +168,7 @@ describe('loadPageOverviewConfig', () => {
 		expect(config.maxHeight).toBe(0);
 		expect(config.maxScrollSteps).toBe(80);
 		expect(config.preScroll).toBe(true);
-		expect(config.scrollPauseMs).toBe(75);
+		expect(config.scrollPauseMs).toBe(30);
 		expect(config.scrollSettleMs).toBe(150);
 		expect(config.scrollStepPx).toBe(800);
 	});
@@ -190,5 +192,87 @@ describe('loadPageOverviewConfig', () => {
 		expect(config.enabled).toBe(true); // default
 		expect(config.maxElements).toBe(10); // override
 		expect(config.maxHeight).toBe(0); // default
+	});
+});
+
+describe('resolveElementBoundingBoxes and captureLightweightPageOverview', () => {
+	it('batches CSS selector bounding boxes in 1 page.evaluate and falls back to locator only on non-CSS selectors', async () => {
+		const locatorBox = vi.fn().mockResolvedValue({ x: 5, y: 10, width: 20, height: 15 });
+		const mockPage = {
+			evaluate: vi
+				.fn()
+				.mockResolvedValue([
+					{ status: 'ok', box: { x: 100, y: 200, width: 50, height: 30 } },
+					{ status: 'fallback' },
+					{ status: 'missing' }
+				]),
+			locator: vi.fn().mockReturnValue({
+				first: () => ({ boundingBox: locatorBox })
+			})
+		};
+
+		const boxes = await resolveElementBoundingBoxes(mockPage as never, [
+			'#hero',
+			'text=Sign in',
+			'#missing'
+		]);
+
+		expect(mockPage.evaluate).toHaveBeenCalledTimes(1);
+		expect(mockPage.locator).toHaveBeenCalledTimes(1);
+		expect(mockPage.locator).toHaveBeenCalledWith('text=Sign in');
+		expect(boxes).toEqual([
+			{ x: 100, y: 200, width: 50, height: 30 },
+			{ x: 5, y: 10, width: 20, height: 15 },
+			null
+		]);
+	});
+
+	it('falls back cleanly when page.evaluate is not mocked', async () => {
+		const mockPage = {
+			locator: vi.fn().mockReturnValue({
+				first: () => ({
+					boundingBox: () => Promise.resolve({ x: 10, y: 20, width: 30, height: 40 })
+				})
+			})
+		};
+
+		const boxes = await resolveElementBoundingBoxes(mockPage as never, ['#a']);
+		expect(boxes).toEqual([{ x: 10, y: 20, width: 30, height: 40 }]);
+	});
+
+	it('computes lightweight percentage overview without taking a screenshot', async () => {
+		const mockPage = {
+			evaluate: vi.fn().mockResolvedValue({
+				width: 1000,
+				height: 2000,
+				boxes: [{ x: 100, y: 500, width: 200, height: 100 }]
+			}),
+			screenshot: vi.fn()
+		};
+
+		const overview = await captureLightweightPageOverview(
+			mockPage as never,
+			[{ id: 'link-checker-broken', impact: 'serious', nodes: [{ target: ['#broken-link'] }] }],
+			'page-1',
+			'link-checker'
+		);
+
+		expect(mockPage.screenshot).not.toHaveBeenCalled();
+		expect(overview).toMatchObject({
+			screenshotFilename: '',
+			screenshotPath: '',
+			pageWidth: 1000,
+			pageHeight: 2000,
+			elements: [
+				{
+					ruleId: 'link-checker-broken',
+					selector: '#broken-link',
+					xPercent: 10,
+					yPercent: 25,
+					widthPercent: 20,
+					heightPercent: 5
+				}
+			]
+		});
 	});
 });

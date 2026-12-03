@@ -7,10 +7,15 @@ import { buildVerificationRequest, evaluateVerification } from './verification';
 
 type Scanner = UnifiedReport['scanners'][number];
 type Page = NonNullable<Scanner['pages']>[number];
+type ScanContext = NonNullable<UnifiedReport['meta']['scanContext']>;
 const fixture = JSON.parse(
 	fs.readFileSync(path.resolve('../../qa/fixtures/comparison-certainty.json'), 'utf8')
 ) as {
 	baseline: UnifiedReport;
+	scoreCases: (Pick<ScanContext, 'viewport' | 'expectedPages'> & {
+		name: string;
+		comparable: boolean;
+	})[];
 	cases: {
 		name: string;
 		rules: NonNullable<Page['rules']>;
@@ -64,5 +69,42 @@ describe('shared comparison certainty fixtures', () => {
 		current.meta.scanContext!.purpose = 'verification';
 		const request = buildVerificationRequest(baseline, baseline.issues[0]!, 'current-job');
 		expect(evaluateVerification(request, current).status).toBe(scenario.expected.verification);
+	});
+
+	it.each(fixture.scoreCases)('$name', ({ viewport, expectedPages, comparable }) => {
+		const baseline = structuredClone(fixture.baseline);
+		const current = structuredClone(baseline);
+		const context = current.meta.scanContext!;
+		if (viewport) context.viewport = viewport;
+		else delete context.viewport;
+		context.expectedPages = [...expectedPages];
+		current.summary.score = 82;
+
+		const originals = structuredClone([baseline, current]);
+		for (const [before, after] of [
+			[baseline, current],
+			[current, baseline]
+		] as const) {
+			const diff = computeProjectDiff('before', before, 'after', after);
+			const beforeScore = before.summary.score!;
+			const afterScore = after.summary.score!;
+			expect(diff.baseline).toStrictEqual({
+				jobId: 'before',
+				totalIssues: before.summary.totalIssues,
+				...(comparable && { score: beforeScore })
+			});
+			expect(diff.current).toStrictEqual({
+				jobId: 'after',
+				totalIssues: after.summary.totalIssues,
+				...(comparable && { score: afterScore })
+			});
+			expect(diff.delta).toStrictEqual({
+				newIssues: 0,
+				fixedIssues: 0,
+				unchangedIssues: 1,
+				...(comparable && { scoreDelta: afterScore - beforeScore })
+			});
+		}
+		expect([baseline, current]).toStrictEqual(originals);
 	});
 });

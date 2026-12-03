@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -99,6 +100,8 @@ func TestDiscoverCrawlsWhenSitemapIsSoft200HTML(t *testing.T) {
 }
 
 func TestDiscoverCapsResults(t *testing.T) {
+	var htmlFetches atomic.Int32
+
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/robots.txt" {
 			http.NotFound(w, r)
@@ -106,6 +109,7 @@ func TestDiscoverCapsResults(t *testing.T) {
 		}
 
 		if r.URL.Path != "/sitemap.xml" {
+			htmlFetches.Add(1)
 			w.Header().Set("Content-Type", "text/html")
 			fmt.Fprint(w, "<html></html>")
 
@@ -123,13 +127,17 @@ func TestDiscoverCapsResults(t *testing.T) {
 	t.Cleanup(site.Close)
 
 	result := discoverViaHandler(t, site.URL)
-	if len(result.URLs) != discoveryMaxCrawlPages || !result.Truncated {
+	if len(result.URLs) != maxURLCount || !result.Truncated {
 		t.Fatalf(
 			"got %d urls, truncated = %v; want %d and true",
 			len(result.URLs),
 			result.Truncated,
-			discoveryMaxCrawlPages,
+			maxURLCount,
 		)
+	}
+
+	if got := int(htmlFetches.Load()); got > discoveryMaxCrawlPages {
+		t.Fatalf("htmlFetches = %d, want <= %d", got, discoveryMaxCrawlPages)
 	}
 }
 
@@ -286,14 +294,14 @@ func TestDiscoveryOriginIncludesSchemeAndEffectivePort(t *testing.T) {
 }
 
 func TestDiscoverSitemapFetchCapIsGlobal(t *testing.T) {
-	sitemapFetches := 0
+	var sitemapFetches atomic.Int32
 
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/robots.txt":
 			http.NotFound(w, r)
 		case r.URL.Path == "/sitemap.xml":
-			sitemapFetches++
+			sitemapFetches.Add(1)
 
 			fmt.Fprint(w, "<sitemapindex>")
 
@@ -303,7 +311,7 @@ func TestDiscoverSitemapFetchCapIsGlobal(t *testing.T) {
 
 			fmt.Fprint(w, "</sitemapindex>")
 		case strings.HasPrefix(r.URL.Path, "/map-"):
-			sitemapFetches++
+			sitemapFetches.Add(1)
 
 			fmt.Fprint(w, "<urlset></urlset>")
 		default:
@@ -314,8 +322,8 @@ func TestDiscoverSitemapFetchCapIsGlobal(t *testing.T) {
 	defer site.Close()
 
 	result := discoverViaHandler(t, site.URL)
-	if sitemapFetches != discoveryMaxSitemaps || !slices.Contains(result.StopReasons, "sitemap_limit") {
-		t.Fatalf("fetches=%d result=%+v", sitemapFetches, result)
+	if int(sitemapFetches.Load()) != discoveryMaxSitemaps || !slices.Contains(result.StopReasons, "sitemap_limit") {
+		t.Fatalf("fetches=%d result=%+v", sitemapFetches.Load(), result)
 	}
 }
 

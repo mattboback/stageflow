@@ -682,6 +682,8 @@ test('project review edits from two tabs preserve both notes', async ({ page, co
 	await mockProjectApi(other);
 	await page.goto(`${reportPath}&section=issues&issue=${encodeURIComponent(templateIssue.id)}`);
 	await other.goto(`${reportPath}&section=issues&issue=${encodeURIComponent(secondIssue.id)}`);
+	await page.getByRole('button', { name: '+ Add review note' }).click();
+	await other.getByRole('button', { name: '+ Add review note' }).click();
 	await expect(page.getByLabel('Review note (optional)')).toBeVisible();
 	await expect(other.getByLabel('Review note (optional)')).toBeVisible();
 	await page.getByLabel('Review note (optional)').fill('First tab note');

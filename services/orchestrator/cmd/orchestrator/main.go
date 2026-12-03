@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -82,11 +83,26 @@ func run() int {
 		return 1
 	}
 
+	jobEvents := jobstore.NewJobEventListener(cfg.DatabaseURL)
+
+	var eventsWG sync.WaitGroup
+
+	eventsWG.Add(1)
+	go func() {
+		defer eventsWG.Done()
+
+		jobEvents.Start(backgroundCtx)
+	}()
+
+	defer eventsWG.Wait()
+
 	orch := orchestrator.NewOrchestrator(&orchestrator.Config{
 		DataDir:         cfg.DataDir,
 		DataVolume:      cfg.DataVolume,
 		PodmanClient:    podmanClient,
 		Database:        database,
+		JobEvents:       jobEvents,
+		MemoryBudgetMB:  cfg.MemoryBudgetMB,
 		ExtractionImage: cfg.ExtractionImage,
 		ScannerImage:    cfg.ScannerImage,
 		// Timeouts use defaults (5min extraction, 30min scan)

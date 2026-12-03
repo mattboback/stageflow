@@ -20,8 +20,11 @@ type ReportFlags struct {
 	MaxOccurrences int
 	RawSeverities  string
 	RawCategories  string
+	Scanners       []string
+	Page           string
 	FailSeverity   string
 	SummaryOnly    bool
+	NoColor        bool
 }
 
 func (o ReportFlags) RenderOptions(format Format) Options {
@@ -32,8 +35,11 @@ func (o ReportFlags) RenderOptions(format Format) Options {
 		MaxOccurrences: o.MaxOccurrences,
 		Severities:     splitCSV(o.RawSeverities),
 		Categories:     splitCSV(o.RawCategories),
+		Scanners:       o.Scanners,
+		Page:           o.Page,
 		FailSeverity:   o.FailSeverity,
 		SummaryOnly:    o.SummaryOnly,
+		NoColor:        o.NoColor,
 	}
 }
 
@@ -57,7 +63,23 @@ func BindReportFlags(cmd *cobra.Command, opts *ReportFlags, hideAdvanced bool) {
 		&opts.RawCategories,
 		"category",
 		"",
-		"Filter displayed findings by category (comma-separated: accessibility,seo,security,best-practices)",
+		"Filter displayed findings by category (comma-separated: accessibility,seo,security,links,best-practices)",
+	)
+
+	if cmd.Flags().Lookup("scanner") == nil {
+		cmd.Flags().StringSliceVar(
+			&opts.Scanners,
+			"scanner",
+			nil,
+			"Filter displayed findings by scanner (repeatable or comma-separated)",
+		)
+	}
+
+	cmd.Flags().StringVar(
+		&opts.Page,
+		"page",
+		"",
+		"Filter displayed findings by page URL or path",
 	)
 	cmd.Flags().StringVar(
 		&opts.FailSeverity,
@@ -66,15 +88,13 @@ func BindReportFlags(cmd *cobra.Command, opts *ReportFlags, hideAdvanced bool) {
 		"Exit 1 if any displayed issue is at or above this severity (critical,serious,moderate,minor,info)",
 	)
 	cmd.Flags().BoolVar(&opts.SummaryOnly, "summary-only", false, "Only show summary, skip detailed findings")
+	cmd.Flags().BoolVar(&opts.NoColor, "no-color", false, "Disable ANSI color output")
 
 	if !hideAdvanced {
 		return
 	}
 
 	cobra.CheckErr(cmd.Flags().MarkHidden("max-occurrences"))
-	cobra.CheckErr(cmd.Flags().MarkHidden("severity"))
-	cobra.CheckErr(cmd.Flags().MarkHidden("category"))
-	cobra.CheckErr(cmd.Flags().MarkHidden("summary-only"))
 }
 
 func WrapError(err error) error {

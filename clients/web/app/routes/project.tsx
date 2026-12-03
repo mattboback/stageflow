@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, type MetaFunction } from 'react-router';
 import { SiteHeader } from '../components/SiteHeader';
 import { SiteFooter } from '../components/SiteFooter';
+import { ScoreHistory } from '../components/ScoreHistory';
 import { BaselineDiffSummary } from '../components/report/BaselineDiffSummary';
 import {
 	getLocalProject,
@@ -145,6 +146,14 @@ function ProjectSession({ projectId }: { projectId: string }) {
 		compatible && baseline && latest && report
 			? computeProjectDiff(baseline.jobId, baseline.report, latest.jobId, report)
 			: null;
+	const scoreHistory = (workspace?.runs ?? [])
+		.flatMap((run) => {
+			if (run.verification || run.report?.meta.scanContext?.purpose === 'verification') return [];
+			const score = run.report ? shownSiteScore(run.report) : run.score;
+			return score == null ? [] : [{ id: run.jobId, score, at: run.completedAt ?? run.createdAt }];
+		})
+		.reverse();
+	const baselineScore = baseline ? (shownSiteScore(baseline.report) ?? undefined) : undefined;
 	return (
 		<>
 			<SiteHeader current="projects" />
@@ -351,6 +360,25 @@ function ProjectSession({ projectId }: { projectId: string }) {
 									<span className="muted">Up to 10 runs</span>
 								</div>
 								<div className="panel__body">
+									{scoreHistory.length >= 2 && (
+										<div className="project-card__trend" style={{ marginBottom: '1rem' }}>
+											<ScoreHistory
+												points={scoreHistory}
+												baselineId={baseline?.jobId}
+												baselineScore={baselineScore}
+											/>
+											<div>
+												<p className="project-card__score">
+													Score trend across <strong className="num">{scoreHistory.length}</strong>{' '}
+													full scans
+												</p>
+												<p className="project-card__meta">
+													Latest score <b className="num">{scoreHistory.at(-1)?.score}</b>
+													{baselineScore !== undefined ? ` · Baseline ${baselineScore}` : ''}
+												</p>
+											</div>
+										</div>
+									)}
 									{workspace.runs.length === 0 ? (
 										<p>No runs yet. Your first scan starts the history.</p>
 									) : (

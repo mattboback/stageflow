@@ -139,6 +139,10 @@ export function useReviewReportContext() {
 	return useContext(ProviderContext)?.context;
 }
 
+export function useHasReviewVerdictProvider(): boolean {
+	return useContext(ProviderContext) !== null;
+}
+
 export function getBrowserReviewStore() {
 	return store;
 }

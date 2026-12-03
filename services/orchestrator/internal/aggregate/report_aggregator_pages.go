@@ -1,19 +1,45 @@
 package aggregate
 
-import report "github.com/mattboback/stageflow/libs/contracts/report/generated/go"
+import (
+	"fmt"
+	"math"
+
+	report "github.com/mattboback/stageflow/libs/contracts/report/generated/go"
+)
 
 const scannerIDAxe = "axe"
 
-type aggregatedPage struct {
-	page            report.PageSummary
-	overviewScanner string
+type overviewElementSource struct {
+	scannerID string
+	element   report.PageOverviewElement
 }
 
-// recomputePageCounts rebuilds each page's IssueCount and BySeverity from the
-// deduplicated issue list. This ensures page-level counts stay consistent with
-// the report-level summary after cross-scanner deduplication.
+type aggregatedPage struct {
+	page             report.PageSummary
+	overviewScanner  string
+	overviewElements []overviewElementSource
+}
+
+func filterPageOverviewElements(overview *report.PageOverview, keptIssueIDs map[string]bool) {
+	if overview == nil {
+		return
+	}
+
+	filtered := make([]report.PageOverviewElement, 0, len(overview.Elements))
+	for _, elem := range overview.Elements {
+		if keptIssueIDs[elem.IssueId] {
+			filtered = append(filtered, elem)
+		}
+	}
+
+	overview.Elements = filtered
+}
+
+// recomputePageCounts rebuilds each page's IssueCount, BySeverity, and active
+// PageOverview.Elements from the deduplicated issue list. This ensures
+// page-level counts and screenshot pins stay consistent with the report-level
+// summary after cross-scanner and origin-scope deduplication.
 func recomputePageCounts(pages []report.PageSummary, issues []report.IssueDetail) {
-	// Build per-page severity counts from the deduplicated issues.
 	type pageCounts struct {
 		issueCount int
 		severity   report.SeverityCounts
@@ -24,7 +50,12 @@ func recomputePageCounts(pages []report.PageSummary, issues []report.IssueDetail
 		byPage[pages[i].Id] = &pageCounts{}
 	}
 
+	keptIssueIDs := make(map[string]bool, len(issues))
 	for _, issue := range issues {
+		if issue.Id != "" {
+			keptIssueIDs[issue.Id] = true
+		}
+
 		pc, ok := byPage[issue.PageId]
 		if !ok {
 			continue
@@ -35,18 +66,65 @@ func recomputePageCounts(pages []report.PageSummary, issues []report.IssueDetail
 	}
 
 	for i := range pages {
-		pc, ok := byPage[pages[i].Id]
-		if !ok {
-			continue
+		if pc, ok := byPage[pages[i].Id]; ok {
+			pages[i].IssueCount = pc.issueCount
+			if pc.issueCount > 0 {
+				pages[i].BySeverity = &pc.severity
+			} else {
+				pages[i].BySeverity = nil
+			}
 		}
 
-		pages[i].IssueCount = pc.issueCount
+		filterPageOverviewElements(pages[i].PageOverview, keptIssueIDs)
+	}
+}
 
-		if pc.issueCount > 0 {
-			pages[i].BySeverity = &pc.severity
-		} else {
-			pages[i].BySeverity = nil
+func mergePageSnapshots(agg *aggregatedPage, scannerID string, page report.PageSummary) {
+	if page.Seo != nil && (agg.page.Seo == nil || scannerID == "seo") {
+		seoCopy := *page.Seo
+		agg.page.Seo = &seoCopy
+	}
+
+	if page.SecurityHeaders != nil && (agg.page.SecurityHeaders == nil || scannerID == "security-headers") {
+		secCopy := *page.SecurityHeaders
+		agg.page.SecurityHeaders = &secCopy
+	}
+
+	if len(page.LighthouseCategories) > 0 && (len(agg.page.LighthouseCategories) == 0 || scannerID == "lighthouse") {
+		agg.page.LighthouseCategories = append([]report.LighthouseCategorySummary{}, page.LighthouseCategories...)
+	}
+}
+
+func mergePageOverview(agg *aggregatedPage, scannerID string, overview *report.PageOverview) {
+	if overview == nil {
+		return
+	}
+
+	for _, elem := range overview.Elements {
+		agg.overviewElements = append(agg.overviewElements, overviewElementSource{
+			scannerID: scannerID,
+			element:   elem,
+		})
+	}
+
+	if overview.ScreenshotFilename != "" &&
+		(agg.page.PageOverview == nil || (scannerID == scannerIDAxe && agg.overviewScanner != scannerIDAxe)) {
+		agg.page.PageOverview = &report.PageOverview{
+			ScreenshotFilename: overview.ScreenshotFilename,
+			PageWidth:          overview.PageWidth,
+			PageHeight:         overview.PageHeight,
+			Elements:           []report.PageOverviewElement{},
 		}
+		agg.overviewScanner = scannerID
+	}
+
+	if agg.page.PageOverview != nil {
+		agg.page.PageOverview.Elements = buildMergedOverviewElements(
+			agg.overviewScanner,
+			agg.page.PageOverview.PageWidth,
+			agg.page.PageOverview.PageHeight,
+			agg.overviewElements,
+		)
 	}
 }
 
@@ -86,10 +164,46 @@ func mergeAggregatedPage(
 	agg.page.StartedAt = pickEarlierTime(agg.page.StartedAt, page.StartedAt)
 	agg.page.FinishedAt = pickLaterTime(agg.page.FinishedAt, page.FinishedAt)
 
-	if page.PageOverview != nil {
-		if agg.page.PageOverview == nil || scannerID == scannerIDAxe && agg.overviewScanner != scannerIDAxe {
-			agg.page.PageOverview = page.PageOverview
-			agg.overviewScanner = scannerID
+	mergePageSnapshots(agg, scannerID, page)
+	mergePageOverview(agg, scannerID, page.PageOverview)
+}
+
+func buildMergedOverviewElements(
+	primaryScanner string,
+	pageWidth, pageHeight float64,
+	sources []overviewElementSource,
+) []report.PageOverviewElement {
+	merged := make([]report.PageOverviewElement, 0, len(sources))
+	seen := make(map[string]bool, len(sources))
+
+	appendFrom := func(matchPrimary bool) {
+		for _, src := range sources {
+			if (src.scannerID == primaryScanner) != matchPrimary {
+				continue
+			}
+
+			elem := src.element
+
+			dedupKey := fmt.Sprintf("%s\x00%s\x00%d", elem.IssueId, elem.Selector, elem.NodeIndex)
+			if seen[dedupKey] {
+				continue
+			}
+
+			seen[dedupKey] = true
+
+			if src.scannerID != primaryScanner && pageWidth > 0 && pageHeight > 0 {
+				elem.X = math.Max(0, (elem.XPercent/100.0)*pageWidth)
+				elem.Y = math.Max(0, (elem.YPercent/100.0)*pageHeight)
+				elem.Width = math.Max(0, (elem.WidthPercent/100.0)*pageWidth)
+				elem.Height = math.Max(0, (elem.HeightPercent/100.0)*pageHeight)
+			}
+
+			merged = append(merged, elem)
 		}
 	}
+
+	appendFrom(true)
+	appendFrom(false)
+
+	return merged
 }

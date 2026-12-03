@@ -10,7 +10,7 @@ import (
 func TestBuildAggregatedReportRejectsNilJob(t *testing.T) {
 	aggregator := New(newMemoryFiles())
 
-	if _, err := aggregator.BuildAggregatedReport(context.Background(), nil); err == nil {
+	if _, _, err := aggregator.BuildAggregatedReport(context.Background(), nil); err == nil {
 		t.Fatal("expected error for nil job")
 	}
 }
@@ -23,7 +23,7 @@ func TestBuildAggregatedReportRejectsNilFiles(t *testing.T) {
 		ScannerResults: map[string]*models.ScannerResult{"axe": {ScannerType: "axe"}},
 	}
 
-	if _, err := aggregator.BuildAggregatedReport(context.Background(), job); err == nil {
+	if _, _, err := aggregator.BuildAggregatedReport(context.Background(), job); err == nil {
 		t.Fatal("expected error for nil job files")
 	}
 }
@@ -33,7 +33,7 @@ func TestBuildAggregatedReportRejectsEmptyScannerResults(t *testing.T) {
 
 	job := &models.Job{ID: "job-no-results"}
 
-	if _, err := aggregator.BuildAggregatedReport(context.Background(), job); err == nil {
+	if _, _, err := aggregator.BuildAggregatedReport(context.Background(), job); err == nil {
 		t.Fatal("expected error when no scanner results are present")
 	}
 }

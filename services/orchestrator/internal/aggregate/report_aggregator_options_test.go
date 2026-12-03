@@ -186,7 +186,7 @@ func TestBuildAggregatedReportFilteredAxePreservesFindingsAndCounts(t *testing.T
 				job.ScannerResults[scannerID] = &models.ScannerResult{Success: true, ResultsPath: key}
 			}
 
-			key, err := New(mem).BuildAggregatedReport(context.Background(), job)
+			key, _, err := New(mem).BuildAggregatedReport(context.Background(), job)
 			if err != nil {
 				t.Fatal(err)
 			}

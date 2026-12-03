@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	reportVersion = "2.2.0"
+	reportVersion = "2.3.0"
 )
 
 // JobFiles reads and writes job files. Keys are "<job ID>/<path>".
@@ -27,17 +27,17 @@ func New(files JobFiles) *Aggregator {
 	return &Aggregator{files: files}
 }
 
-func (a *Aggregator) BuildAggregatedReport(ctx context.Context, job *models.Job) (string, error) {
+func (a *Aggregator) BuildAggregatedReport(ctx context.Context, job *models.Job) (string, int, error) {
 	if job == nil {
-		return "", errors.New("job is required")
+		return "", 0, errors.New("job is required")
 	}
 
 	if a.files == nil {
-		return "", errors.New("job files are required for report aggregation")
+		return "", 0, errors.New("job files are required for report aggregation")
 	}
 
 	if len(job.ScannerResults) == 0 {
-		return "", errors.New("no scanner results found for aggregation")
+		return "", 0, errors.New("no scanner results found for aggregation")
 	}
 
 	agg := newReportAggregation(a, job)
@@ -57,15 +57,15 @@ func (a *Aggregator) BuildAggregatedReport(ctx context.Context, job *models.Job)
 	agg.finalizeExpectedScanners()
 
 	if !agg.hadSuccess {
-		return "", errors.New("no successful scanner results to aggregate")
+		return "", 0, errors.New("no successful scanner results to aggregate")
 	}
 
 	report := agg.buildReport()
 	reportKey := job.ID + "/report.json"
 
 	if err := a.writeAggregatedReport(ctx, reportKey, report); err != nil {
-		return "", err
+		return "", 0, err
 	}
 
-	return reportKey, nil
+	return reportKey, report.Summary.TotalIssues, nil
 }

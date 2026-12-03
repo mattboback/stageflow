@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net"
+	"sync/atomic"
 	"testing"
 )
 
@@ -139,5 +141,37 @@ func TestIsDisallowedIP_Comprehensive(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type countingResolver struct {
+	inner ipAddrResolver
+	calls atomic.Int32
+}
+
+func (r *countingResolver) LookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, error) {
+	r.calls.Add(1)
+	return r.inner.LookupIPAddr(ctx, host)
+}
+
+func TestValidateTargetURLsDeduplicatesSameHostDNSLookups(t *testing.T) {
+	resolver := &countingResolver{inner: defaultSecurityTestResolver(t)}
+
+	urls := make([]string, 50)
+	for i := range urls {
+		urls[i] = fmt.Sprintf("https://example.com/page-%d", i)
+	}
+
+	if err := validateTargetURLsWithResolver(
+		context.Background(),
+		resolver,
+		urls,
+		targetValidationModePublic,
+	); err != nil {
+		t.Fatalf("validateTargetURLsWithResolver: %v", err)
+	}
+
+	if got := resolver.calls.Load(); got != 1 {
+		t.Fatalf("LookupIPAddr calls = %d, want 1 for 50 same-host URLs", got)
 	}
 }

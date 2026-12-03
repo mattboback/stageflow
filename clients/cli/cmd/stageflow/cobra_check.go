@@ -117,18 +117,25 @@ func runProjectCheck(cmd *cobra.Command, root *rootOptions, projectPath, output 
 		return nil
 	}
 
-	return writeCheckComparison(cmd, project, projectPath, output, result, len(incomplete) > 0)
+	return writeCheckComparison(cmd, root.apiURL, project, projectPath, output, result, len(incomplete) > 0)
 }
 
 func writeCheckComparison(
 	cmd *cobra.Command,
+	apiBaseURL string,
 	project checkProject,
 	projectPath, output string,
 	result scanflow.Result,
 	partial bool,
 ) error {
 	comparison := diff.ComputeDiff(project.Baseline.JobID, project.Baseline.Report, result.Status.ID, result.Report)
-	envelope := diffrender.FromResult(comparison, projectPath, filepath.Join(output, "report.json"))
+	envelope := diffrender.WithReportMetadata(
+		diffrender.FromResult(comparison, projectPath, filepath.Join(output, "report.json")),
+		project.Baseline.Report,
+		result.Report,
+		apiBaseURL,
+		result.Status.ID,
+	)
 
 	gate, err := actionableDiffGate("actionable", project.Baseline.Report, result.Report, envelope)
 	if err != nil {

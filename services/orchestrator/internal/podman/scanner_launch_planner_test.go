@@ -194,3 +194,92 @@ func TestScannerLaunchPlannerRejectsNonCatalogScanners(t *testing.T) {
 		}
 	}
 }
+
+func assertDOMSuiteLaunchPlan(t *testing.T, suite *ScannerLaunchPlan) {
+	t.Helper()
+
+	wantDOM := []string{"axe", "link-checker", "security-headers", "seo"}
+	if suite.Name != "scanner-dom-suite-job-suite" || !reflect.DeepEqual(suite.Scanners, wantDOM) {
+		t.Fatalf("unexpected dom-suite plan: %+v", suite)
+	}
+
+	if suite.Labels["scanner_type"] != "dom-suite" ||
+		suite.Labels["scanner_types"] != "axe,link-checker,security-headers,seo" {
+		t.Fatalf("unexpected dom-suite labels: %#v", suite.Labels)
+	}
+
+	if suite.Env["SCANNER_TYPE"] != "dom-suite" ||
+		suite.Env["DOM_SUITE_SCANNERS"] != "axe,link-checker,security-headers,seo" ||
+		suite.Env["SCAN_HAS_AXE"] != "true" ||
+		suite.Env["RESULTS_DIR"] != "/out" {
+		t.Fatalf("unexpected dom-suite env: %#v", suite.Env)
+	}
+
+	if suite.ResourceLimits.MemoryLimitMB != DomSuiteMemoryMB ||
+		suite.ResourceLimits.CPUQuota != cpuQuota(DomSuiteCPUs) ||
+		suite.ResourceLimits.CPUShares != 1024 {
+		t.Fatalf("unexpected dom-suite limits: %+v", suite.ResourceLimits)
+	}
+
+	if len(suite.Volumes) != 6 {
+		t.Fatalf("len(suite.Volumes) = %d, want 6 (/job, /out/.shared + 4 scanner dirs)", len(suite.Volumes))
+	}
+}
+
+func TestPlanExecutionUnitsGroupsDOMSuiteAndFallsBackOnRetry(t *testing.T) {
+	t.Parallel()
+
+	planner := NewScannerLaunchPlanner(ScannerLaunchPlannerConfig{
+		ScannerImage:       "localhost/stageflow/scanner-runner:latest",
+		PageLoadTimeout:    15000,
+		DefaultScannerUser: "65532",
+	})
+
+	all := scannercatalog.IDs()
+	job := &models.Job{
+		ID:               "job-suite",
+		InputType:        models.JobInputTypeURLs,
+		URLs:             []string{"https://example.com"},
+		ExpectedScanners: all,
+		Config: models.JobConfig{
+			Modules:    all,
+			Screenshot: true,
+			ScannerConfigs: map[string]map[string]any{
+				"axe": {"dynamicContentWaitMs": 100},
+			},
+		},
+	}
+
+	plans, err := planner.PlanExecutionUnits(context.Background(), job, all, map[string]int{})
+	if err != nil {
+		t.Fatalf("PlanExecutionUnits() error = %v", err)
+	}
+
+	if len(plans) != 2 {
+		t.Fatalf("len(plans) = %d, want 2 (dom-suite + lighthouse)", len(plans))
+	}
+
+	assertDOMSuiteLaunchPlan(t, plans[0])
+
+	lh := plans[1]
+	if lh.Name != "scanner-lighthouse-job-suite" || lh.Env["SCAN_HAS_AXE"] != "true" ||
+		lh.ResourceLimits.CPUShares != 512 {
+		t.Fatalf("unexpected lighthouse plan: %+v", lh)
+	}
+
+	// On Attempt 2 (attempts > 0), scanners fall back to isolated per-scanner containers.
+	retryPlans, err := planner.PlanExecutionUnits(
+		context.Background(),
+		job,
+		[]string{"axe", "seo"},
+		map[string]int{"axe": 1, "seo": 1},
+	)
+	if err != nil {
+		t.Fatalf("PlanExecutionUnits(retry) error = %v", err)
+	}
+
+	if len(retryPlans) != 2 || retryPlans[0].Name != "scanner-axe-job-suite" ||
+		retryPlans[1].Name != "scanner-seo-job-suite" {
+		t.Fatalf("expected isolated retry plans, got %+v", retryPlans)
+	}
+}

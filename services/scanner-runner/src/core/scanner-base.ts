@@ -32,7 +32,7 @@ export abstract class ScannerBase {
 	protected config!: ScannerConfig;
 	protected browserManager: BrowserManager | null = null;
 	protected pageIterator!: PageIterator;
-	private files!: ScannerFiles;
+	protected files!: ScannerFiles;
 	protected logger: ScannerLogger;
 	protected hooks: ScannerLifecycleHooks;
 	protected scanStartedAt!: string;
@@ -71,7 +71,7 @@ export abstract class ScannerBase {
 
 			const { pageResults, pageIterationMs } = await this.iteratePages(provenance);
 
-			const results = this.buildResults(provenance, pageResults);
+			const results = await this.buildResults(provenance, pageResults);
 
 			const { durationMs: writeResultsMs } = await this.runPhase('writeResults', () =>
 				this.writeResults(provenance, results)
@@ -104,13 +104,13 @@ export abstract class ScannerBase {
 		}
 	}
 
-	private async iteratePages(
+	protected async iteratePages(
 		provenance: Provenance
 	): Promise<{ pageResults: PageScanResult[]; pageIterationMs: number }> {
 		const hooks = this.hooks;
 		const pageIteratorCallbacks = {
 			onPageComplete: async (result: PageScanResult, index: number, total: number) => {
-				await enforceOutputBudget(this.config.resultsDir);
+				await enforceOutputBudget(this.config.resultsDir, { minIntervalMs: 1_000 });
 				await this.files.recordPage(result, index + 1, total);
 				await hooks.onPageEnd?.(result);
 			},
@@ -196,7 +196,10 @@ export abstract class ScannerBase {
 		}
 	}
 
-	protected buildResults(provenance: Provenance, pageResults: PageScanResult[]): ScanResults {
+	protected buildResults(
+		provenance: Provenance,
+		pageResults: PageScanResult[]
+	): Promise<ScanResults> | ScanResults {
 		const completedAt = new Date().toISOString();
 		const startTime = new Date(this.scanStartedAt).getTime();
 		const endTime = new Date(completedAt).getTime();

@@ -150,6 +150,14 @@ export interface BrowserConfig {
 	defaultTimeout: number;
 	pageLoadTimeout: number;
 	bypassCSP?: boolean;
+	blockNonVisualAssets?: boolean;
+}
+
+export interface NavigationResponseInfo {
+	status: number;
+	url: string;
+	headers: Record<string, string>;
+	redirectChain: string[];
 }
 
 export interface ScannerConfig {
@@ -184,6 +192,8 @@ export interface Issue {
 	description: string;
 	helpUrl?: string;
 	howToFix?: string;
+	scope?: import('@stageflow/contracts-report').IssueScope;
+	remediation?: import('@stageflow/contracts-report').IssueRemediation;
 	location?: IssueLocation;
 	metadata?: Record<string, unknown>;
 }
@@ -203,6 +213,9 @@ export interface PageScanResult {
 	retryable?: boolean;
 	artifacts?: string[];
 	rawResults?: unknown;
+	seo?: import('@stageflow/contracts-report').PageSEOSnapshot;
+	securityHeaders?: import('@stageflow/contracts-report').PageSecuritySnapshot;
+	lighthouseCategories?: LighthouseCategorySummary[];
 }
 
 export interface LighthouseCategorySummary {
@@ -245,6 +258,8 @@ export interface ScanContext {
 	/** Execution-only masking; never serialized in reports or recipes. */
 	redact?: (value: string) => string;
 	targetValidationPolicy?: TargetValidationPolicy;
+	navigationResponse?: NavigationResponseInfo;
+	provenanceMode?: ProvenanceMode;
 }
 
 export interface ScannerLifecycleHooks {

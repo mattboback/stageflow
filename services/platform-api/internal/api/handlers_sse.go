@@ -376,11 +376,39 @@ func (s *Server) streamSnapshotUpdates(
 		return
 	}
 
-	ticker := time.NewTicker(time.Second)
+	var notifyCh <-chan struct{}
+
+	pollInterval := time.Second
+
+	if s.config != nil && s.config.JobEvents != nil {
+		ch, unsubscribe := s.config.JobEvents.Subscribe(id)
+		defer unsubscribe()
+
+		notifyCh = ch
+		pollInterval = 2 * time.Second
+	}
+
+	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
+
+	refresh := func() bool {
+		next, readErr := s.statusReader.GetJob(ctx, id)
+		if readErr != nil {
+			logging.Warn(ctx, "Failed to refresh SSE snapshot", "error", readErr)
+			return false
+		}
+
+		if !s.sendSnapshotUpdates(ctx, w, flusher, snapshotUpdates(rec, next, &readySent)) {
+			return false
+		}
+
+		rec = next
+
+		return true
+	}
 
 	for {
 		select {
@@ -390,18 +418,14 @@ func (s *Server) streamSnapshotUpdates(
 			if writeSSEKeepalive(w, flusher) != nil {
 				return
 			}
+		case <-notifyCh:
+			if !refresh() {
+				return
+			}
 		case <-ticker.C:
-			next, readErr := s.statusReader.GetJob(ctx, id)
-			if readErr != nil {
-				logging.Warn(ctx, "Failed to refresh SSE snapshot", "error", readErr)
+			if !refresh() {
 				return
 			}
-
-			if !s.sendSnapshotUpdates(ctx, w, flusher, snapshotUpdates(rec, next, &readySent)) {
-				return
-			}
-
-			rec = next
 		}
 	}
 }

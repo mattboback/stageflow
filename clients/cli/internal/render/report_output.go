@@ -11,6 +11,7 @@ import (
 	"github.com/mattboback/stageflow/clients/cli/internal/apiclient"
 	"github.com/mattboback/stageflow/clients/cli/internal/exitcode"
 	report "github.com/mattboback/stageflow/libs/contracts/report/generated/go"
+	"github.com/mattboback/stageflow/libs/go/diff"
 )
 
 type Options struct {
@@ -20,8 +21,11 @@ type Options struct {
 	MaxOccurrences int
 	Severities     []string
 	Categories     []string
+	Scanners       []string
+	Page           string
 	FailSeverity   string
 	SummaryOnly    bool
+	NoColor        bool
 }
 
 func UnifiedReport(
@@ -35,7 +39,7 @@ func UnifiedReport(
 		return errors.New("--gate-policy must be raw or actionable")
 	}
 
-	selectedIssues, filters, err := ValidatedIssueSelection(doc.Issues, opts)
+	selectedIssues, filters, err := ValidatedIssueSelection(doc, opts)
 	if err != nil {
 		return err
 	}
@@ -48,8 +52,13 @@ func UnifiedReport(
 	}
 
 	gateIssues := selectedIssues
+
 	if opts.GatePolicy == "actionable" {
-		gateIssues = ActionableIssues(doc, doc.Issues)
+		if hasDisplayFilters(opts) {
+			gateIssues = ActionableIssues(doc, selectedIssues)
+		} else {
+			gateIssues = ActionableIssues(doc, doc.Issues)
+		}
 	}
 
 	fail, err := ShouldFailForSeverity(gateIssues, opts.FailSeverity)
@@ -64,6 +73,13 @@ func UnifiedReport(
 	return nil
 }
 
+func hasDisplayFilters(opts Options) bool {
+	return len(opts.Severities) > 0 ||
+		len(opts.Categories) > 0 ||
+		len(opts.Scanners) > 0 ||
+		strings.TrimSpace(opts.Page) != ""
+}
+
 func writeRenderedReport(
 	out io.Writer,
 	apiBaseURL string,
@@ -74,13 +90,27 @@ func writeRenderedReport(
 ) error {
 	switch opts.Format {
 	case FormatText:
-		return writeSummaryReport(out, apiBaseURL, status, doc, filters, opts.MaxOccurrences, opts.SummaryOnly)
+		styler := newANSIStyler(shouldEnableColor(out, opts.NoColor))
+
+		return writeSummaryReportWithStyler(
+			out,
+			apiBaseURL,
+			status,
+			doc,
+			filters,
+			opts.MaxOccurrences,
+			opts.SummaryOnly,
+			styler,
+		)
 	case FormatJSON:
 		return writeJSONReport(out, apiBaseURL, status, doc, filters, opts.SummaryOnly)
 	case FormatMarkdown:
 		return writeMarkdownReport(out, apiBaseURL, status, doc, filters, markdownRenderOptions{
-			SummaryOnly: opts.SummaryOnly,
+			SummaryOnly:    opts.SummaryOnly,
+			MaxOccurrences: opts.MaxOccurrences,
 		})
+	case FormatSARIF:
+		return writeSARIFReport(out, status, doc, opts.MaxOccurrences, opts.SummaryOnly)
 	default:
 		return fmt.Errorf("unsupported output format %q", opts.Format)
 	}
@@ -110,7 +140,7 @@ func writeJSONReport(
 	return encoder.Encode(payload)
 }
 
-func writeSummaryReport(
+func writeSummaryReportWithStyler(
 	out io.Writer,
 	apiBaseURL string,
 	status apiclient.JobStatus,
@@ -118,8 +148,9 @@ func writeSummaryReport(
 	filters IssueFilters,
 	maxOccurrences int,
 	summaryOnly bool,
+	styler ansiStyler,
 ) error {
-	lines := buildSummaryLines(apiBaseURL, status, doc, filters)
+	lines := buildSummaryLines(apiBaseURL, status, doc, filters, styler)
 
 	for _, line := range lines {
 		if _, writeErr := fmt.Fprintln(out, line); writeErr != nil {
@@ -131,29 +162,30 @@ func writeSummaryReport(
 		return nil
 	}
 
-	return writeSummaryIssues(out, doc, maxOccurrences)
+	return writeSummaryIssues(out, doc, maxOccurrences, styler)
 }
 
-//nolint:gocyclo
 func buildSummaryLines(
 	_ string,
 	status apiclient.JobStatus,
 	doc report.UnifiedReportV2,
 	filters IssueFilters,
+	styler ansiStyler,
 ) []string {
 	lines := []string{
-		"Job: " + status.ID,
+		styler.bold("Job:") + " " + status.ID,
 	}
 
 	if status.State != apiclient.JobStateDone {
-		lines = append(lines, "State: "+status.State)
+		lines = append(lines, styler.bold("State:")+" "+status.State)
 	}
 
 	if doc.Assessment != nil {
 		lines = append(
 			lines,
 			fmt.Sprintf(
-				"Profile: %s · %d actionable · %d expected · %d need review",
+				"%s %s · %d actionable · %d expected · %d need review",
+				styler.bold("Profile:"),
 				doc.Assessment.Profile,
 				doc.Assessment.Actionable,
 				doc.Assessment.Expected,
@@ -164,27 +196,53 @@ func buildSummaryLines(
 
 	urls := collectReportURLs(doc)
 	if len(urls) > 0 {
-		lines = append(lines, "URLs: "+strings.Join(urls, ", "))
+		lines = append(lines, styler.bold("URLs:")+" "+strings.Join(urls, ", "))
 	}
 
 	duration := formatDuration(doc)
 	if duration != "" {
-		lines = append(lines, "Duration: "+duration)
+		lines = append(lines, styler.bold("Duration:")+" "+duration)
 	}
 
 	score := formatScore(doc)
-	if score != "" {
-		lines = append(lines, "Score: "+score)
+	if score != "" && doc.Summary.Score != nil {
+		lines = append(lines, styler.bold("Score:")+" "+styler.scoreValue(*doc.Summary.Score, score))
+	}
+
+	if domainLine := formatDomainScoresLine(doc, styler); domainLine != "" {
+		lines = append(lines, styler.bold("Domain scores:")+" "+domainLine)
+	}
+
+	if passed := passedChecksCount(doc); passed > 0 {
+		lines = append(lines, styler.bold("Passed checks:")+" "+styler.green(strconv.Itoa(passed)))
 	}
 
 	lines = append(lines, fmt.Sprintf(
-		"Pages: %d scanned, %d with issues",
+		"%s %d scanned, %d with issues",
+		styler.bold("Pages:"),
 		doc.Summary.PagesScanned,
 		doc.Summary.PagesWithIssues,
 	))
 
-	bySev := doc.Summary.BySeverity
+	if sevLine := formatSeveritySummary(doc.Summary.BySeverity, doc.Summary.TotalIssues); sevLine != "" {
+		lines = append(lines, styler.bold("Severity:")+" "+sevLine)
+	}
 
+	if lh := doc.Summary.LighthouseCategories; len(lh) > 0 {
+		var parts []string
+		for _, cat := range lh {
+			parts = append(parts, fmt.Sprintf("%s=%.2f", string(cat.Id), cat.AvgScore))
+		}
+
+		lines = append(lines, styler.bold("Lighthouse:")+" "+strings.Join(parts, " "))
+	}
+
+	lines = appendFilterSummaryLines(lines, doc, filters, styler)
+
+	return lines
+}
+
+func formatSeveritySummary(bySev report.SeverityCounts, totalIssues int) string {
 	var severityParts []string
 
 	if bySev.Critical > 0 {
@@ -207,62 +265,322 @@ func buildSummaryLines(
 		severityParts = append(severityParts, fmt.Sprintf("info=%d", infoCount(bySev)))
 	}
 
-	if len(severityParts) > 0 {
-		severityParts = append(severityParts, fmt.Sprintf("total=%d", doc.Summary.TotalIssues))
-		lines = append(lines, "Severity: "+strings.Join(severityParts, " "))
+	if len(severityParts) == 0 {
+		return ""
 	}
 
-	if lh := doc.Summary.LighthouseCategories; len(lh) > 0 {
-		var parts []string
-		for _, cat := range lh {
-			parts = append(parts, fmt.Sprintf("%s=%.2f", string(cat.Id), cat.AvgScore))
-		}
+	severityParts = append(severityParts, fmt.Sprintf("total=%d", totalIssues))
 
-		lines = append(lines, "Lighthouse: "+strings.Join(parts, " "))
-	}
+	return strings.Join(severityParts, " ")
+}
 
+func appendFilterSummaryLines(
+	lines []string,
+	doc report.UnifiedReportV2,
+	filters IssueFilters,
+	styler ansiStyler,
+) []string {
 	if filters.Truncated {
 		lines = append(lines, fmt.Sprintf(
-			"Issues: %d returned (truncated from %d; max=%d)",
+			"%s %d returned (truncated from %d; max=%d)",
+			styler.bold("Issues:"),
 			filters.IssuesReturned,
 			filters.IssuesTotal,
 			filters.MaxIssues,
 		))
 	} else {
-		lines = append(lines, fmt.Sprintf("Issues: %d", filters.IssuesReturned))
+		lines = append(lines, fmt.Sprintf("%s %d", styler.bold("Issues:"), filters.IssuesReturned))
 	}
 
 	if len(filters.Severities) > 0 {
-		lines = append(lines, "Severity filter: "+strings.Join(filters.Severities, ", "))
+		lines = append(lines, styler.bold("Severity filter:")+" "+strings.Join(filters.Severities, ", "))
 	}
 
 	if len(filters.Categories) > 0 {
-		lines = append(lines, "Category filter: "+strings.Join(filters.Categories, ", "))
+		lines = append(lines, styler.bold("Category filter:")+" "+strings.Join(filters.Categories, ", "))
+	}
+
+	if len(filters.Scanners) > 0 {
+		lines = append(lines, styler.bold("Scanner filter:")+" "+strings.Join(filters.Scanners, ", "))
+	}
+
+	if filters.Page != "" {
+		lines = append(lines, styler.bold("Page filter:")+" "+filters.Page)
 	}
 
 	if len(doc.Errors) > 0 {
-		lines = append(lines, fmt.Sprintf("Report Errors: %d", len(doc.Errors)))
+		lines = append(lines, fmt.Sprintf("%s %d", styler.bold("Report Errors:"), len(doc.Errors)))
 	}
 
 	return lines
 }
 
-func writeSummaryIssues(out io.Writer, doc report.UnifiedReportV2, maxOccurrences int) error {
+func formatDomainScoresLine(doc report.UnifiedReportV2, styler ansiStyler) string {
+	scores := resolveCategoryScores(doc)
+	if len(scores) == 0 {
+		return ""
+	}
+
+	parts := make([]string, 0, len(scores))
+	for _, cat := range scores {
+		label := strings.TrimSpace(cat.Label)
+		if label == "" {
+			label = domainCategoryLabel(cat.Category)
+		}
+
+		val := strconv.Itoa(cat.Score)
+		if cat.ScoreGrade != "" {
+			val = fmt.Sprintf("%d (%s)", cat.Score, cat.ScoreGrade)
+		}
+
+		parts = append(parts, fmt.Sprintf("%s %s", label, styler.scoreValue(cat.Score, val)))
+	}
+
+	return strings.Join(parts, " · ")
+}
+
+func resolveCategoryScores(doc report.UnifiedReportV2) []report.CategoryScoreSummary {
+	if len(diff.IncompleteScanners(doc.Scanners)) > 0 {
+		return nil
+	}
+
+	if doc.Assessment != nil && len(doc.Assessment.CategoryScores) > 0 {
+		return doc.Assessment.CategoryScores
+	}
+
+	if len(doc.Summary.CategoryScores) > 0 {
+		return doc.Summary.CategoryScores
+	}
+
+	return computeFallbackCategoryScores(doc)
+}
+
+func computeFallbackCategoryScores(doc report.UnifiedReportV2) []report.CategoryScoreSummary {
+	active := activeReportDomains(doc)
+	if len(active) == 0 {
+		return nil
+	}
+
+	order := []report.DomainCategory{
+		report.DomainCategoryAccessibility,
+		report.DomainCategorySeo,
+		report.DomainCategorySecurity,
+		report.DomainCategoryLinks,
+		report.DomainCategoryBestPractices,
+	}
+
+	penalties := make(map[report.DomainCategory]int)
+	counts := make(map[report.DomainCategory]int)
+
+	for _, issue := range doc.Issues {
+		domain, ok := issuePrimaryDomain(issue)
+		if !ok {
+			continue
+		}
+
+		active[domain] = true
+		counts[domain]++
+		penalties[domain] += severityPenalty(issue.Severity)
+	}
+
+	result := make([]report.CategoryScoreSummary, 0, len(active))
+	for _, cat := range order {
+		if !active[cat] {
+			continue
+		}
+
+		score := 100 - penalties[cat]
+		if score < 0 {
+			score = 0
+		}
+
+		result = append(result, report.CategoryScoreSummary{
+			Category:   cat,
+			Label:      domainCategoryLabel(cat),
+			Score:      score,
+			ScoreGrade: scoreGradeFor(score),
+			IssueCount: counts[cat],
+		})
+	}
+
+	return result
+}
+
+func activeReportDomains(doc report.UnifiedReportV2) map[report.DomainCategory]bool {
+	active := make(map[report.DomainCategory]bool)
+
+	for _, scanner := range doc.Scanners {
+		switch strings.ToLower(scanner.Id) {
+		case "axe":
+			active[report.DomainCategoryAccessibility] = true
+		case "seo":
+			active[report.DomainCategorySeo] = true
+		case "security-headers":
+			active[report.DomainCategorySecurity] = true
+		case "link-checker":
+			active[report.DomainCategoryLinks] = true
+		case "lighthouse":
+			active[report.DomainCategoryAccessibility] = true
+			active[report.DomainCategorySeo] = true
+		}
+	}
+
+	for _, lh := range doc.Summary.LighthouseCategories {
+		if lh.Id == report.LighthouseCategorySummaryIdBestPractices {
+			active[report.DomainCategoryBestPractices] = true
+		}
+	}
+
+	return active
+}
+
+func severityPenalty(sev report.IssueSeverity) int {
+	switch sev {
+	case report.IssueSeverityCritical:
+		return 15
+	case report.IssueSeveritySerious:
+		return 8
+	case report.IssueSeverityModerate:
+		return 4
+	case report.IssueSeverityMinor:
+		return 1
+	case report.IssueSeverityInfo:
+		return 0
+	default:
+		return 0
+	}
+}
+
+func scoreGradeFor(score int) string {
+	switch {
+	case score >= 90:
+		return "A"
+	case score >= 80:
+		return "B"
+	case score >= 70:
+		return "C"
+	case score >= 60:
+		return "D"
+	default:
+		return "F"
+	}
+}
+
+func domainCategoryLabel(cat report.DomainCategory) string {
+	switch cat {
+	case report.DomainCategoryAccessibility:
+		return "Accessibility"
+	case report.DomainCategorySeo:
+		return "SEO"
+	case report.DomainCategorySecurity:
+		return "Security"
+	case report.DomainCategoryLinks:
+		return "Links"
+	case report.DomainCategoryBestPractices:
+		return "Best Practices"
+	default:
+		return string(cat)
+	}
+}
+
+func passedChecksCount(doc report.UnifiedReportV2) int {
+	if doc.Summary.PassedRulesCount != nil {
+		return *doc.Summary.PassedRulesCount
+	}
+
+	passed := make(map[string]bool)
+	failed := make(map[string]bool)
+
+	for _, scanner := range doc.Scanners {
+		for _, page := range scanner.Pages {
+			for _, rule := range page.Rules {
+				key := scanner.Id + "/" + rule.RuleId
+				switch rule.Outcome {
+				case report.RuleEvaluationOutcomeFail, report.RuleEvaluationOutcomeError:
+					failed[key] = true
+				case report.RuleEvaluationOutcomePass:
+					passed[key] = true
+				case report.RuleEvaluationOutcomeIncomplete, report.RuleEvaluationOutcomeInapplicable:
+				}
+			}
+		}
+	}
+
+	count := 0
+
+	for key := range passed {
+		if !failed[key] {
+			count++
+		}
+	}
+
+	return count
+}
+
+type terminalRuleGroup struct {
+	key    string
+	issues []report.IssueDetail
+	pages  []string
+}
+
+func groupTerminalIssues(issues []report.IssueDetail) []terminalRuleGroup {
+	indexByKey := make(map[string]int)
+	groups := make([]terminalRuleGroup, 0, len(issues))
+	seenPage := make(map[string]map[string]bool)
+
+	for _, issue := range issues {
+		key := issue.Scanner + "/" + issue.RuleId
+		idx, exists := indexByKey[key]
+
+		if !exists {
+			idx = len(groups)
+			indexByKey[key] = idx
+			seenPage[key] = make(map[string]bool)
+			groups = append(groups, terminalRuleGroup{key: key})
+		}
+
+		groups[idx].issues = append(groups[idx].issues, issue)
+		if issue.PageUrl != "" && !seenPage[key][issue.PageUrl] {
+			seenPage[key][issue.PageUrl] = true
+			groups[idx].pages = append(groups[idx].pages, issue.PageUrl)
+		}
+	}
+
+	return groups
+}
+
+func writeSummaryIssues(
+	out io.Writer,
+	doc report.UnifiedReportV2,
+	maxOccurrences int,
+	styler ansiStyler,
+) error {
 	if len(doc.Issues) == 0 {
 		_, err := fmt.Fprintln(out, "\nNo issues found.")
 		return err
 	}
 
-	if _, err := fmt.Fprintln(out, "\nIssues:"); err != nil {
+	if _, err := fmt.Fprintln(out, "\n"+styler.bold("Issues:")); err != nil {
 		return err
 	}
 
-	for i, issue := range doc.Issues {
+	groups := groupTerminalIssues(doc.Issues)
+	for i, group := range groups {
 		if i > 0 {
-			fmt.Fprintln(out)
+			if _, err := fmt.Fprintln(out); err != nil {
+				return err
+			}
 		}
 
-		if err := writeSummaryIssue(out, issue, maxOccurrences); err != nil {
+		if len(group.issues) == 1 {
+			if err := writeSummaryIssue(out, group.issues[0], maxOccurrences, styler); err != nil {
+				return err
+			}
+
+			continue
+		}
+
+		if err := writeGroupedSummaryIssue(out, group, maxOccurrences, styler); err != nil {
 			return err
 		}
 	}
@@ -270,28 +588,97 @@ func writeSummaryIssues(out io.Writer, doc report.UnifiedReportV2, maxOccurrence
 	return nil
 }
 
-func writeSummaryIssue(out io.Writer, issue report.IssueDetail, maxOccurrences int) error {
+func writeSummaryIssue(
+	out io.Writer,
+	issue report.IssueDetail,
+	maxOccurrences int,
+	styler ansiStyler,
+) error {
+	scopeTag := formatIssueScopeTag(issue)
+
 	if _, err := fmt.Fprintf(
 		out,
-		"- [%s] %s (%s/%s)\n  %s\n  %s\n",
-		issue.Severity,
-		issue.Title,
-		issue.Scanner,
-		issue.RuleId,
+		"- %s %s %s%s\n  %s\n",
+		styler.severityBadge(issue.Severity),
+		styler.bold(issue.Title),
+		styler.dim(fmt.Sprintf("(%s/%s)", issue.Scanner, issue.RuleId)),
+		scopeTag,
 		issue.PageUrl,
-		issue.Description,
 	); err != nil {
 		return err
 	}
 
+	if issue.Description != "" {
+		if _, err := fmt.Fprintf(out, "  %s\n", issue.Description); err != nil {
+			return err
+		}
+	}
+
+	if err := writeIssueMetadataLines(out, issue, false); err != nil {
+		return err
+	}
+
+	return writeTextOccurrences(out, issue.Occurrences, maxOccurrences, stringValue(issue.HowToFix))
+}
+
+func writeGroupedSummaryIssue(
+	out io.Writer,
+	group terminalRuleGroup,
+	maxOccurrences int,
+	styler ansiStyler,
+) error {
+	lead := group.issues[0]
+	scopeTag := formatGroupScopeTag(group.issues)
+	pageCount := len(group.pages)
+
+	if pageCount == 0 {
+		pageCount = len(group.issues)
+	}
+
+	if _, err := fmt.Fprintf(
+		out,
+		"- %s %s %s%s — %d issues across %d pages\n",
+		styler.severityBadge(lead.Severity),
+		styler.bold(lead.Title),
+		styler.dim(fmt.Sprintf("(%s/%s)", lead.Scanner, lead.RuleId)),
+		scopeTag,
+		len(group.issues),
+		pageCount,
+	); err != nil {
+		return err
+	}
+
+	if lead.Description != "" {
+		if _, err := fmt.Fprintf(out, "  %s\n", lead.Description); err != nil {
+			return err
+		}
+	}
+
+	if err := writeIssueMetadataLines(out, lead, true); err != nil {
+		return err
+	}
+
+	return writeGroupedAffectedPages(out, group, maxOccurrences)
+}
+
+func writeIssueMetadataLines(out io.Writer, issue report.IssueDetail, conciseFix bool) error {
 	if issue.Category != nil && *issue.Category != "" {
 		if _, err := fmt.Fprintf(out, "  Category: %s\n", *issue.Category); err != nil {
 			return err
 		}
 	}
 
-	if issue.HowToFix != nil && *issue.HowToFix != "" {
-		if _, err := fmt.Fprintf(out, "  How to fix: %s\n", *issue.HowToFix); err != nil {
+	fixText := resolveIssueFixSummary(issue)
+	if fixText != "" {
+		label := "How to fix"
+		val := fixText
+
+		if conciseFix {
+			label = "Fix"
+			val = truncateInline(fixText)
+		}
+
+		if _, err := fmt.Fprintf(out, "  %s: %s\n", label, val); err != nil {
 			return err
 		}
 	}
@@ -302,16 +689,86 @@ func writeSummaryIssue(out io.Writer, issue report.IssueDetail, maxOccurrences i
 		}
 	}
 
-	if len(issue.ScannerData) > 0 {
-		if dataBytes, err := json.MarshalIndent(issue.ScannerData, "    ", "  "); err == nil &&
-			string(dataBytes) != "{}" {
-			if _, printErr := fmt.Fprintf(out, "  Details:\n    %s\n", string(dataBytes)); printErr != nil {
-				return printErr
-			}
+	if highlights := formatScannerDataHighlights(issue); highlights != "" {
+		if _, err := fmt.Fprintf(out, "  Details: %s\n", highlights); err != nil {
+			return err
 		}
 	}
 
-	return writeTextOccurrences(out, issue.Occurrences, maxOccurrences, stringValue(issue.HowToFix))
+	return nil
+}
+
+func resolveIssueFixSummary(issue report.IssueDetail) string {
+	if issue.HowToFix != nil && strings.TrimSpace(*issue.HowToFix) != "" {
+		return strings.TrimSpace(*issue.HowToFix)
+	}
+
+	if issue.Remediation != nil && issue.Remediation.Summary != nil &&
+		strings.TrimSpace(*issue.Remediation.Summary) != "" {
+		return strings.TrimSpace(*issue.Remediation.Summary)
+	}
+
+	return ""
+}
+
+func writeGroupedAffectedPages(out io.Writer, group terminalRuleGroup, maxOccurrences int) error {
+	limit := len(group.issues)
+
+	if maxOccurrences > 0 {
+		capLimit := maxOccurrences
+		if capLimit < 3 {
+			capLimit = 3
+		}
+
+		if limit > capLimit {
+			limit = capLimit
+		}
+	}
+
+	if _, err := fmt.Fprintf(out, "  Affected pages (%d of %d):\n", limit, len(group.issues)); err != nil {
+		return err
+	}
+
+	for i := range limit {
+		item := group.issues[i]
+		line := "    - " + item.PageUrl
+
+		if len(item.Occurrences) > 0 {
+			if sel := stringValue(item.Occurrences[0].Selector); sel != "" {
+				line += fmt.Sprintf(" (`%s`)", sel)
+			}
+		}
+
+		if _, err := fmt.Fprintln(out, line); err != nil {
+			return err
+		}
+	}
+
+	if len(group.issues) > limit {
+		if _, err := fmt.Fprintf(out, "    ... and %d more page(s)\n", len(group.issues)-limit); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func formatIssueScopeTag(issue report.IssueDetail) string {
+	if issue.Scope != nil && *issue.Scope == report.IssueScopeOrigin {
+		return " [origin-wide]"
+	}
+
+	return ""
+}
+
+func formatGroupScopeTag(issues []report.IssueDetail) string {
+	for _, issue := range issues {
+		if issue.Scope != nil && *issue.Scope == report.IssueScopeOrigin {
+			return " [origin-wide]"
+		}
+	}
+
+	return ""
 }
 
 func writeTextOccurrences(

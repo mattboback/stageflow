@@ -151,6 +151,16 @@
           "items": {
             "$ref": "#/definitions/LighthouseCategorySummary"
           }
+        },
+        "categoryScores": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CategoryScoreSummary"
+          }
+        },
+        "passedRulesCount": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     },
@@ -324,6 +334,18 @@
         },
         "pageOverview": {
           "$ref": "#/definitions/PageOverview"
+        },
+        "seo": {
+          "$ref": "#/definitions/PageSEOSnapshot"
+        },
+        "securityHeaders": {
+          "$ref": "#/definitions/PageSecuritySnapshot"
+        },
+        "lighthouseCategories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/LighthouseCategorySummary"
+          }
         }
       }
     },
@@ -338,8 +360,7 @@
       "additionalProperties": false,
       "properties": {
         "screenshotFilename": {
-          "type": "string",
-          "minLength": 1
+          "type": "string"
         },
         "pageWidth": {
           "type": "number",
@@ -518,6 +539,12 @@
         },
         "howToFix": {
           "type": "string"
+        },
+        "scope": {
+          "$ref": "#/definitions/IssueScope"
+        },
+        "remediation": {
+          "$ref": "#/definitions/IssueRemediation"
         },
         "scannerData": {
           "type": "object",
@@ -1013,6 +1040,211 @@
         },
         "scoreGrade": {
           "type": "string"
+        },
+        "categoryScores": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CategoryScoreSummary"
+          }
+        }
+      }
+    },
+    "DomainCategory": {
+      "type": "string",
+      "enum": [
+        "accessibility",
+        "seo",
+        "security",
+        "links",
+        "best-practices"
+      ]
+    },
+    "CategoryScoreSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "category",
+        "label",
+        "score",
+        "scoreGrade",
+        "issueCount"
+      ],
+      "properties": {
+        "category": {
+          "$ref": "#/definitions/DomainCategory"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "score": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "scoreGrade": {
+          "type": "string",
+          "pattern": "^[A-F][+-]?$"
+        },
+        "issueCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "passCount": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "PageSEOHeading": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "level",
+        "text"
+      ],
+      "properties": {
+        "level": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    "PageSEOSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "canonical": {
+          "type": "string"
+        },
+        "robots": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "wordCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ogTags": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "twitterTags": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "headings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PageSEOHeading"
+          }
+        },
+        "structuredDataTypes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "internalLinks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "externalLinks": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "PageSecuritySnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "presentHeaders": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "missingHeaders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "IssueScope": {
+      "type": "string",
+      "enum": [
+        "element",
+        "page",
+        "origin"
+      ]
+    },
+    "RemediationSnippet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "language",
+        "code"
+      ],
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "language": {
+          "type": "string",
+          "minLength": 1
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "IssueRemediation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "summary": {
+          "type": "string"
+        },
+        "beforeCode": {
+          "type": "string"
+        },
+        "afterCode": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "snippets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RemediationSnippet"
+          }
         }
       }
     }

@@ -1,33 +1,41 @@
 import { useEffect, useMemo, useState, useRef } from 'react';
-import { ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Copy, X } from 'lucide-react';
 import { useRovingTabList } from '../../lib/hooks/useRovingTabList';
 import { useScrollLock } from '../../lib/hooks/useScrollLock';
 
-import type { IssueDetail, PageSummary } from '../../lib/types/unified-report';
+import type { IssueDetail, IssueRemediation, PageSummary } from '../../lib/types/unified-report';
 import type { ScreenshotArtifact } from '../../lib/types/scan';
 import { cycleTabFocus, focusableWithin } from '../../lib/utils/focus-trap';
 import {
+	domainForIssue,
+	formatIssueMarkdown,
 	generateContextualFix,
+	getContrastData,
 	getIssueKind,
 	getIssueKindLabel,
 	getPageOverviewUrl,
 	getSeverityDotClass,
-	normalizeSeverity,
+	hasScannerDataEvidence,
 	isAxeIncompleteIssue,
 	isColorContrastIssue,
 	isManualReviewIssue,
+	isOriginScopedIssue,
 	needsHumanReview,
+	normalizeSeverity,
+	resolveIssueRemediation,
 	rewriteIssueTitle
 } from '../../lib/report';
 import { useReviewVerdicts } from '../../lib/hooks/useReviewVerdicts';
 
 import { Pill } from '../Pill';
+import { CopyButton } from './EvidenceCode';
 import { GuidanceText } from './GuidanceText';
 import { ReviewNotesPanel } from './ReviewNotesPanel';
 import { TruncatedEvidence } from './TruncatedEvidence';
 import { IssueEvidenceSection } from './IssueEvidenceSection';
 import { IssueOccurrenceCard } from './IssueOccurrenceCard';
 import { ScannerText } from './ScannerText';
+import { ContrastSuggestionSwatches } from './verify/ContrastResult';
 import { ManualReviewTab } from './verify/ManualReviewTab';
 import { VerifyContrastTab } from './verify/VerifyContrastTab';
 
@@ -61,6 +69,103 @@ function userGroupLabel(group: string): string {
 	return USER_GROUP_LABELS[group] ?? words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+function getDomainStandardMeta(issue: IssueDetail): { heading: string; value: string } {
+	const domain = domainForIssue(issue);
+	if (issue.wcagTags && issue.wcagTags.length > 0) {
+		return { heading: 'WCAG standard', value: issue.wcagTags.join(' · ') };
+	}
+	if (domain === 'accessibility') {
+		return { heading: 'WCAG standard', value: 'Best practice (not WCAG-mapped)' };
+	}
+	if (domain === 'seo') {
+		const rule = issue.ruleId.toLowerCase();
+		if (rule.includes('og') || issue.category === 'social') {
+			return { heading: 'Standard', value: 'Open Graph / Social Preview' };
+		}
+		if (rule.includes('structured')) {
+			return { heading: 'Standard', value: 'Schema.org / JSON-LD' };
+		}
+		return { heading: 'Standard', value: 'Google Search / Open Graph / Schema.org' };
+	}
+	if (domain === 'security') {
+		return { heading: 'Standard', value: 'OWASP / MDN HTTP Header' };
+	}
+	if (domain === 'links') {
+		return { heading: 'Check', value: 'HTTP & Crawlability' };
+	}
+	return { heading: 'Check', value: 'Web Best Practices' };
+}
+
+function getIssueScopeLabel(issue: IssueDetail): string {
+	if (isOriginScopedIssue(issue)) return 'Origin-wide';
+	const kind = getIssueKind(issue);
+	if (kind === 'element') return 'Element';
+	if (kind === 'url') return 'URL / Link';
+	return 'Page-level';
+}
+
+function RemediationPanel({ remediation }: { remediation: IssueRemediation }) {
+	const snippets = remediation.snippets ?? [];
+	const [snippetIdx, setSnippetIdx] = useState(0);
+	const activeSnippet = snippets[snippetIdx] ?? snippets[0] ?? null;
+
+	return (
+		<div className="remediation">
+			{(remediation.beforeCode || remediation.afterCode) && (
+				<div className="remediation__diff">
+					{remediation.beforeCode && (
+						<div className="remediation__pane remediation__pane--before">
+							<span className="remediation__label">Before</span>
+							<pre className="code-well">
+								<code>{remediation.beforeCode}</code>
+							</pre>
+						</div>
+					)}
+					{remediation.afterCode && (
+						<div className="remediation__pane remediation__pane--after">
+							<span className="remediation__label">After</span>
+							<div className="codebox">
+								<pre className="code-well">
+									<code>{remediation.afterCode}</code>
+								</pre>
+								<CopyButton value={remediation.afterCode} label="Copy fix snippet" />
+							</div>
+						</div>
+					)}
+				</div>
+			)}
+
+			{snippets.length > 0 && activeSnippet && (
+				<div className="remediation__snippets">
+					<div className="remediation__tabs" role="tablist" aria-label="Server configuration">
+						{snippets.map((snippet, index) => (
+							<button
+								key={snippet.label}
+								type="button"
+								role="tab"
+								aria-selected={activeSnippet.label === snippet.label}
+								className={`remediation__tab${activeSnippet.label === snippet.label ? ' remediation__tab--active' : ''}`}
+								onClick={() => setSnippetIdx(index)}
+							>
+								{snippet.label}
+							</button>
+						))}
+					</div>
+					<div className="codebox">
+						<pre className="code-well">
+							<code>{activeSnippet.code}</code>
+						</pre>
+						<CopyButton
+							value={activeSnippet.code}
+							label={`Copy ${activeSnippet.label} configuration`}
+						/>
+					</div>
+				</div>
+			)}
+		</div>
+	);
+}
+
 export function IssueDetailModal({
 	issue,
 	jobId = '',
@@ -87,6 +192,14 @@ export function IssueDetailModal({
 		() => generateContextualFix(issue, primaryOccurrence),
 		[issue, primaryOccurrence]
 	);
+	const remediation = useMemo(
+		() => resolveIssueRemediation(issue, primaryOccurrence),
+		[issue, primaryOccurrence]
+	);
+	const contrastData = useMemo(
+		() => (isColorContrastIssue(issue) ? getContrastData(issue) : null),
+		[issue]
+	);
 	const pageOverviewUrl = useMemo(
 		() =>
 			page
@@ -106,7 +219,7 @@ export function IssueDetailModal({
 		primaryOccurrence?.contextHtml ||
 		primaryOccurrence?.html ||
 		primaryOccurrence?.failureSummary ||
-		(issue.scanner === 'lighthouse' && issue.scannerData?.details)
+		hasScannerDataEvidence(issue)
 	);
 
 	const canVerifyContrast = isColorContrastIssue(issue);
@@ -119,7 +232,7 @@ export function IssueDetailModal({
 		const tabs: TabId[] = isManual ? ['review', 'fix'] : ['fix'];
 		if (hasEvidence) tabs.push('evidence');
 		if (canVerifyContrast) tabs.push('verify');
-		if (occurrenceCount > 0) tabs.push('occurrences');
+		if (occurrenceCount > 1) tabs.push('occurrences');
 		return tabs;
 	}, [isManual, hasEvidence, canVerifyContrast, occurrenceCount]);
 
@@ -132,6 +245,24 @@ export function IssueDetailModal({
 	});
 	const selectedTab = tabState.issueId === issue.id ? tabState.tab : defaultTab;
 	const activeTab = availableTabs.includes(selectedTab) ? selectedTab : (availableTabs[0] ?? 'fix');
+
+	const [copiedMarkdownIssueId, setCopiedMarkdownIssueId] = useState<string | null>(null);
+	const copiedMarkdown = copiedMarkdownIssueId === issue.id;
+
+	const handleCopyMarkdown = () => {
+		const markdown = formatIssueMarkdown(issue, page?.url ?? issue.pageUrl);
+		void navigator.clipboard
+			?.writeText(markdown)
+			.then(() => {
+				setCopiedMarkdownIssueId(issue.id);
+				window.setTimeout(() => {
+					setCopiedMarkdownIssueId((prev) => (prev === issue.id ? null : prev));
+				}, 1800);
+			})
+			.catch(() => {
+				setCopiedMarkdownIssueId(null);
+			});
+	};
 
 	const navigate = (delta: number) => {
 		if (!onNavigate || currentIndex < 0) return;
@@ -224,6 +355,11 @@ export function IssueDetailModal({
 
 	const pageLabel = page?.path ?? page?.url ?? null;
 	const severity = normalizeSeverity(issue.severity) ?? 'info';
+	const standardMeta = getDomainStandardMeta(issue);
+	const domain = domainForIssue(issue);
+	const hasAffectedGroups = Boolean(
+		issue.userImpact?.affectedGroups && issue.userImpact.affectedGroups.length > 0
+	);
 	const moveTabFocus = useRovingTabList(availableTabs.length, (index) => {
 		const nextTab = availableTabs[index];
 		if (nextTab) setTabState({ issueId: issue.id, tab: nextTab });
@@ -309,8 +445,8 @@ export function IssueDetailModal({
 							verification — no concrete DOM target was reported.
 						</p>
 					)}
-					{onVerify && canVerifyContrast && (
-						<div>
+					{onVerify && (
+						<div className="imodal__verify-bar">
 							<button
 								type="button"
 								className="btn btn--ghost btn--sm"
@@ -342,8 +478,7 @@ export function IssueDetailModal({
 							{tab === 'fix' && 'Fix'}
 							{tab === 'evidence' && 'Evidence'}
 							{tab === 'verify' && 'Verify'}
-							{tab === 'occurrences' &&
-								(occurrenceCount > 1 ? `Occurrences (${occurrenceCount})` : 'Occurrence')}
+							{tab === 'occurrences' && `Occurrences (${occurrenceCount})`}
 						</button>
 					))}
 				</nav>
@@ -375,12 +510,14 @@ export function IssueDetailModal({
 										</dd>
 									</div>
 									<div className="imodal__meta-cell">
-										<dt>WCAG standard</dt>
+										<dt>{standardMeta.heading}</dt>
 										<dd>
 											{issue.wcagTags && issue.wcagTags.length > 0 ? (
-												issue.wcagTags.join(' · ')
+												standardMeta.value
+											) : domain === 'accessibility' ? (
+												<span className="imodal__meta-muted">{standardMeta.value}</span>
 											) : (
-												<span className="imodal__meta-muted">Not WCAG-mapped</span>
+												standardMeta.value
 											)}
 											{issue.helpUrl && (
 												<>
@@ -393,13 +530,22 @@ export function IssueDetailModal({
 										</dd>
 									</div>
 									<div className="imodal__meta-cell">
-										<dt>Affected users</dt>
-										<dd>
-											{issue.userImpact?.affectedGroups &&
-											issue.userImpact.affectedGroups.length > 0
-												? issue.userImpact.affectedGroups.map(userGroupLabel).join(', ')
-												: 'All users'}
-										</dd>
+										{hasAffectedGroups || domain === 'accessibility' ? (
+											<>
+												<dt>Affected users</dt>
+												<dd>
+													{issue.userImpact?.affectedGroups &&
+													issue.userImpact.affectedGroups.length > 0
+														? issue.userImpact.affectedGroups.map(userGroupLabel).join(', ')
+														: 'All users'}
+												</dd>
+											</>
+										) : (
+											<>
+												<dt>Scope</dt>
+												<dd>{getIssueScopeLabel(issue)}</dd>
+											</>
+										)}
 									</div>
 								</dl>
 								<section className="imodal__fix-callout">
@@ -410,6 +556,14 @@ export function IssueDetailModal({
 										<p className="imodal__fix imodal__fix--muted">
 											No fix guidance available for this rule yet.
 										</p>
+									)}
+									{remediation && <RemediationPanel key={issue.id} remediation={remediation} />}
+									{contrastData?.fgColor && contrastData.bgColor && (
+										<ContrastSuggestionSwatches
+											fg={contrastData.fgColor}
+											bg={contrastData.bgColor}
+											targetRatio={Number(contrastData.expectedContrastRatio) || 4.5}
+										/>
 									)}
 								</section>
 								{issue.userImpact &&
@@ -502,9 +656,7 @@ export function IssueDetailModal({
 								<h3 className="imodal__pane-h">
 									{issueKind !== 'element'
 										? 'Reported locations'
-										: occurrenceCount === 1
-											? 'Affected element'
-											: `Affected elements (${occurrenceCount})`}
+										: `Affected elements (${occurrenceCount})`}
 								</h3>
 								<TruncatedEvidence issue={issue} />
 								<div className="imodal__occs">
@@ -523,7 +675,24 @@ export function IssueDetailModal({
 						)}
 					</div>
 					<footer className="imodal__foot">
-						<ReviewNotesPanel key={issue.id} jobId={jobId} issueId={issue.id} />
+						<div className="imodal__foot-bar">
+							<ReviewNotesPanel key={issue.id} jobId={jobId} issueId={issue.id} />
+							<button
+								type="button"
+								className="btn btn--ghost btn--sm imodal__copy-md"
+								onClick={handleCopyMarkdown}
+							>
+								{copiedMarkdown ? (
+									<>
+										<Check size={14} aria-hidden="true" /> Copied!
+									</>
+								) : (
+									<>
+										<Copy size={14} aria-hidden="true" /> Copy as Markdown
+									</>
+								)}
+							</button>
+						</div>
 					</footer>
 				</div>
 			</div>

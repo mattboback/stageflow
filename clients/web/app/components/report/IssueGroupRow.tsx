@@ -63,8 +63,12 @@ export function IssueGroupRow({
 						)}
 						{pageCount} page{pageCount === 1 ? '' : 's'}
 					</span>
-					{totalPages !== undefined && totalPages > 1 && pageCount === totalPages && (
+					{totalPages !== undefined && totalPages > 1 && pageCount === totalPages ? (
 						<span className="igroup__sitewide">Site-wide (all {totalPages} pages)</span>
+					) : (
+						group.occurrences.some((occ) => occ.scope === 'origin') && (
+							<span className="igroup__sitewide">Origin-wide</span>
+						)
 					)}
 					<span className="igroup__scanner">{scannerLabel}</span>
 				</span>

@@ -44,15 +44,24 @@ func validateTargetURLsWithResolver(
 		resolver = net.DefaultResolver
 	}
 
+	validatedHosts := make(map[string]bool, len(urls))
+
 	for _, raw := range urls {
 		target, parseErr := parseTargetURL(raw)
 		if parseErr != nil {
 			return parseErr
 		}
 
+		hostKey := strings.ToLower(target.host)
+		if validatedHosts[hostKey] {
+			continue
+		}
+
 		if hostErr := validateHost(ctx, resolver, target, mode); hostErr != nil {
 			return hostErr
 		}
+
+		validatedHosts[hostKey] = true
 	}
 
 	return nil

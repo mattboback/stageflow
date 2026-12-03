@@ -271,3 +271,157 @@ export function describeMessageKey(messageKey: string | null | undefined): strin
 	}
 	return 'axe-core could not automatically determine the contrast for this element.';
 }
+
+export interface ColorSuggestion {
+	hex: string;
+	ratio: number;
+}
+
+export interface AccessibleColorSuggestions {
+	target: ColorSuggestion | null;
+	aa: ColorSuggestion | null;
+	aaa: ColorSuggestion | null;
+}
+
+function rgbToOklch({ r, g, b }: Pick<Rgba, 'r' | 'g' | 'b'>): { l: number; c: number; h: number } {
+	const toLinear = (channel: number): number => {
+		const normalized = channel / 255;
+		return normalized <= 0.04045 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
+	};
+	const lr = toLinear(r);
+	const lg = toLinear(g);
+	const lb = toLinear(b);
+	const lCube = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
+	const mCube = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
+	const sCube = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
+
+	const l = Math.min(
+		1,
+		Math.max(0, 0.2104542553 * lCube + 0.793617785 * mCube - 0.0040720468 * sCube)
+	);
+	const labA = 1.9779984951 * lCube - 2.428592205 * mCube + 0.4505937099 * sCube;
+	const labB = 0.0259040371 * lCube + 0.7827717662 * mCube - 0.808675766 * sCube;
+	const c = Math.hypot(labA, labB);
+	const h = c < 1e-6 ? 0 : ((Math.atan2(labB, labA) * 180) / Math.PI + 360) % 360;
+	return { l, c, h };
+}
+
+function oklchComponentsToHex(lightness: number, chroma: number, hue: number): string {
+	const clampedL = Math.min(1, Math.max(0, lightness));
+	let lowC = 0;
+	let highC = Math.max(0, chroma);
+	let best = oklchToRgb(`oklch(${clampedL.toFixed(6)} 0 ${hue.toFixed(4)})`);
+	const full = oklchToRgb(`oklch(${clampedL.toFixed(6)} ${highC.toFixed(6)} ${hue.toFixed(4)})`);
+	if (full?.inGamut) {
+		return rgbToHex(full);
+	}
+	for (let step = 0; step < 18; step += 1) {
+		const midC = (lowC + highC) / 2;
+		const candidate = oklchToRgb(
+			`oklch(${clampedL.toFixed(6)} ${midC.toFixed(6)} ${hue.toFixed(4)})`
+		);
+		if (candidate?.inGamut) {
+			best = candidate;
+			lowC = midC;
+		} else {
+			highC = midC;
+		}
+	}
+	return best ? rgbToHex(best) : '#000000';
+}
+
+function findNearestPassingForThreshold(
+	fg: Rgba,
+	bg: Rgba,
+	threshold: number
+): ColorSuggestion | null {
+	const currentHex = rgbToHex(fg);
+	const quantizedFg = parseColor(currentHex) ?? fg;
+	const currentRatio = contrastRatio(quantizedFg, bg);
+	if (currentRatio >= threshold) {
+		return { hex: currentHex, ratio: currentRatio };
+	}
+
+	const { l: baseL, c: baseC, h: baseH } = rgbToOklch(fg);
+	const candidates: { hex: string; ratio: number; deltaL: number }[] = [];
+
+	// Search darker foregrounds (L in [0, baseL])
+	const blackRatio = contrastRatio({ r: 0, g: 0, b: 0, a: 1 }, bg);
+	if (blackRatio >= threshold) {
+		let lo = 0;
+		let hi = baseL;
+		let bestHex = '#000000';
+		let bestRatio = blackRatio;
+		let bestL = 0;
+		for (let i = 0; i < 26; i += 1) {
+			const mid = (lo + hi) / 2;
+			const hex = oklchComponentsToHex(mid, baseC, baseH);
+			const parsed = parseColor(hex);
+			const ratio = parsed ? contrastRatio(parsed, bg) : 1;
+			if (ratio >= threshold) {
+				bestHex = hex;
+				bestRatio = ratio;
+				bestL = mid;
+				lo = mid;
+			} else {
+				hi = mid;
+			}
+		}
+		candidates.push({ hex: bestHex, ratio: bestRatio, deltaL: Math.abs(baseL - bestL) });
+	}
+
+	// Search lighter foregrounds (L in [baseL, 1])
+	const whiteRatio = contrastRatio({ r: 255, g: 255, b: 255, a: 1 }, bg);
+	if (whiteRatio >= threshold) {
+		let lo = baseL;
+		let hi = 1;
+		let bestHex = '#ffffff';
+		let bestRatio = whiteRatio;
+		let bestL = 1;
+		for (let i = 0; i < 26; i += 1) {
+			const mid = (lo + hi) / 2;
+			const hex = oklchComponentsToHex(mid, baseC, baseH);
+			const parsed = parseColor(hex);
+			const ratio = parsed ? contrastRatio(parsed, bg) : 1;
+			if (ratio >= threshold) {
+				bestHex = hex;
+				bestRatio = ratio;
+				bestL = mid;
+				hi = mid;
+			} else {
+				lo = mid;
+			}
+		}
+		candidates.push({ hex: bestHex, ratio: bestRatio, deltaL: Math.abs(bestL - baseL) });
+	}
+
+	if (candidates.length === 0) return null;
+	candidates.sort((a, b) => a.deltaL - b.deltaL || a.ratio - b.ratio);
+	const winner = candidates[0];
+	return winner ? { hex: winner.hex, ratio: winner.ratio } : null;
+}
+
+/**
+ * Suggests the nearest passing foreground hex colors (preserving hue & chroma
+ * in OKLCH space) for the requested target ratio, WCAG AA, and WCAG AAA.
+ */
+export function suggestAccessibleColors(
+	fgInput: string | null | undefined,
+	bgInput: string | null | undefined,
+	targetRatio = 4.5
+): AccessibleColorSuggestions | null {
+	const rawFg = parseColor(fgInput);
+	const rawBg = parseColor(bgInput);
+	if (!rawFg || !rawBg) return null;
+	const bg: Rgba = { ...rawBg, a: 1 };
+	const fg = rawFg.a < 1 ? compositeOver(rawFg, bg) : rawFg;
+
+	const aaThreshold = targetRatio <= 3.0 ? 3.0 : 4.5;
+	const aaaThreshold = targetRatio <= 3.0 ? 4.5 : 7.0;
+
+	return {
+		target: findNearestPassingForThreshold(fg, bg, targetRatio),
+		aa: findNearestPassingForThreshold(fg, bg, aaThreshold),
+		aaa: findNearestPassingForThreshold(fg, bg, aaaThreshold)
+	};
+}

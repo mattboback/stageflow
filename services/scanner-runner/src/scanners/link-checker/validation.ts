@@ -10,7 +10,7 @@ import type { LinkCheckResult } from './types';
 import { followValidatedRedirects } from '../../core/redirect-guard';
 import { BlockedTargetError, type TargetValidationPolicy } from '../../core/target-validation';
 
-const REQUEST_TIMEOUT = 10000;
+export const LINK_REQUEST_TIMEOUT_MS = 5_000;
 const USER_AGENT = 'Stageflow-LinkChecker/1.0';
 
 export type CookieProvider = (url: string) => Promise<string>;
@@ -22,15 +22,12 @@ async function fetchWithValidatedRedirects(
 	targetValidationPolicy: TargetValidationPolicy,
 	cookiesForURL?: CookieProvider
 ): Promise<{ response: Response; redirects: string[] }> {
-	// A 303 downgrades the method to GET for the remainder of the chain, per
-	// RFC 9110. That is specific to this scanner, which may start with HEAD.
 	let currentMethod: 'HEAD' | 'GET' = method;
 
 	const { response, redirects } = await followValidatedRedirects<Response>(
 		url,
 		targetValidationPolicy,
 		async (currentURL) => {
-			// Ask the browser cookie jar for each destination, including redirect hops.
 			const cookie = await cookiesForURL?.(currentURL);
 			const hopResponse = await fetch(currentURL, {
 				method: currentMethod,
@@ -79,24 +76,47 @@ export function getSeverityForStatus(status: number, isInternal = true): IssueSe
 	return 'minor';
 }
 
-/**
- * Statuses a HEAD request gets from servers that simply don't serve HEAD (or
- * gate it behind a bot wall); only a GET says whether the link works.
- */
 const HEAD_RETRY_STATUSES = new Set([403, 405, 501]);
 
-/**
- * True when the response says "I won't tell a scanner", not "this is broken":
- * auth walls, rate limits, and non-standard bot-wall codes such as LinkedIn's
- * 999. A person clicking the link usually gets the page. A 401/403 from the
- * scanned site itself is not excused: the scan already carries that site's
- * session, so its own link refusing it is a real finding.
- */
 export function isUnverifiableStatus(status: number, isInternal = false): boolean {
 	if (status === 401 || status === 403) {
 		return !isInternal;
 	}
 	return status === 429 || status >= 600;
+}
+
+function isNonRetryableHeadError(err: unknown): boolean {
+	const inspect = (item: unknown): boolean => {
+		if (!item || typeof item !== 'object') {
+			return false;
+		}
+		const candidate = item as { name?: unknown; code?: unknown; message?: unknown };
+		if (candidate.name === 'AbortError' || candidate.name === 'TimeoutError') {
+			return true;
+		}
+		if (
+			candidate.code === 'ENOTFOUND' ||
+			candidate.code === 'EAI_AGAIN' ||
+			candidate.code === 'ABORT_ERR'
+		) {
+			return true;
+		}
+		if (
+			typeof candidate.message === 'string' &&
+			/\b(?:ENOTFOUND|EAI_AGAIN|Failed to resolve host|The operation was aborted)\b/i.test(
+				candidate.message
+			)
+		) {
+			return true;
+		}
+		return false;
+	};
+
+	if (inspect(err)) {
+		return true;
+	}
+	const cause = err && typeof err === 'object' ? (err as { cause?: unknown }).cause : undefined;
+	return inspect(cause);
 }
 
 async function requestLink(
@@ -108,7 +128,7 @@ async function requestLink(
 	const controller = new AbortController();
 	const timeoutId = setTimeout(() => {
 		controller.abort();
-	}, REQUEST_TIMEOUT);
+	}, LINK_REQUEST_TIMEOUT_MS);
 	try {
 		const { response, redirects } = await fetchWithValidatedRedirects(
 			url,
@@ -117,7 +137,6 @@ async function requestLink(
 			targetValidationPolicy,
 			cookiesForURL
 		);
-		// Only the status matters; don't download GET bodies.
 		void response.body?.cancel();
 		return { status: response.status, redirects };
 	} finally {
@@ -126,7 +145,8 @@ async function requestLink(
 }
 
 /**
- * Checks a single URL for availability, using HEAD with GET fallback.
+ * Checks a single URL for availability, using HEAD with GET fallback (except on
+ * blocked targets, DNS failures, or AbortError timeouts).
  */
 export async function checkSingleLink(
 	url: string,
@@ -160,15 +180,16 @@ export async function checkSingleLink(
 		if (headError instanceof BlockedTargetError) {
 			return done(null, headError.message, []);
 		}
-		// HEAD failed outright; some servers only answer GET.
+		if (isNonRetryableHeadError(headError)) {
+			return done(null, headError instanceof Error ? headError.message : 'Connection failed', []);
+		}
+		// HEAD failed for another protocol reason; some servers only answer GET.
 	}
 
 	try {
 		const get = await requestLink(url, 'GET', targetValidationPolicy, cookiesForURL);
 		return done(get.status, null, get.redirects);
 	} catch (getError) {
-		// Bot walls often answer HEAD with 403 and then stall the GET. The server
-		// did respond, so report its status rather than a connection error.
 		if (refusedHead) {
 			return done(refusedHead.status, null, refusedHead.redirects);
 		}

@@ -3,6 +3,7 @@ package provenance
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -58,9 +59,36 @@ func (g *Generator) Generate(
 	return provenance, nil
 }
 
+// WaitStrategy configures the page readiness event in Provenance.
+type WaitStrategy struct {
+	Type string `json:"type"`
+}
+
+type provenanceDocument struct {
+	*models.Provenance
+	DefaultWaitFor *WaitStrategy `json:"default_wait_for,omitempty"`
+}
+
 // WriteToFile persists provenance as indented JSON for readable debugging.
 func (g *Generator) WriteToFile(provenance *models.Provenance, path string) error {
-	data, err := json.MarshalIndent(provenance, "", "  ")
+	if provenance == nil {
+		return errors.New("failed to marshal provenance: nil provenance")
+	}
+
+	if len(provenance.Pages) > 0 {
+		if err := provenance.Validate(); err != nil {
+			return fmt.Errorf("invalid provenance: %w", err)
+		}
+	}
+
+	doc := provenanceDocument{
+		Provenance: provenance,
+	}
+	if provenance.Mode == models.ProvenanceModeStatic {
+		doc.DefaultWaitFor = &WaitStrategy{Type: "domcontentloaded"}
+	}
+
+	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal provenance: %w", err)
 	}

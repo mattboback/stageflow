@@ -123,7 +123,10 @@ export function VisualReviewPanel({
 
 	const [activeIssueId, setActiveIssueId] = useState<string | null>(null);
 	const [hoveredIssueId, setHoveredIssueId] = useState<string | null>(null);
-	const [rightTab, setRightTab] = useState<'pinned' | 'pagelevel'>('pinned');
+	const [tabOverride, setTabOverride] = useState<{
+		pageId: string;
+		tab: 'pinned' | 'pagelevel';
+	} | null>(null);
 	// Both load states are keyed by URL so switching pages needs no reset.
 	const [loadedOverviewUrl, setLoadedOverviewUrl] = useState<string | null>(null);
 	const [failedOverviewUrl, setFailedOverviewUrl] = useState<string | null>(null);
@@ -190,6 +193,13 @@ export function VisualReviewPanel({
 			pinByIssue: pins
 		};
 	}, [issueGroups, overlayElements]);
+
+	const defaultRightTab: 'pinned' | 'pagelevel' =
+		locatedGroups.length === 0 && pageLevelGroups.length > 0 ? 'pagelevel' : 'pinned';
+	const rightTab: 'pinned' | 'pagelevel' =
+		tabOverride && selectedPage && tabOverride.pageId === selectedPage.id
+			? tabOverride.tab
+			: defaultRightTab;
 
 	const activeElement = walkOrder.find((el) => el.issueId === activeIssueId) ?? null;
 	const {
@@ -583,7 +593,7 @@ export function VisualReviewPanel({
 								role="tab"
 								aria-selected={rightTab === 'pinned'}
 								className={`vrev__issues-tab${rightTab === 'pinned' ? ' vrev__issues-tab--active' : ''}`}
-								onClick={() => setRightTab('pinned')}
+								onClick={() => setTabOverride({ pageId: selectedPage.id, tab: 'pinned' })}
 							>
 								Pinned on page ({locatedGroups.reduce((s, g) => s + g.issues.length, 0)})
 							</button>
@@ -592,44 +602,57 @@ export function VisualReviewPanel({
 								role="tab"
 								aria-selected={rightTab === 'pagelevel'}
 								className={`vrev__issues-tab${rightTab === 'pagelevel' ? ' vrev__issues-tab--active' : ''}`}
-								onClick={() => setRightTab('pagelevel')}
+								onClick={() => setTabOverride({ pageId: selectedPage.id, tab: 'pagelevel' })}
 							>
 								Page-level ({pageLevelGroups.reduce((s, g) => s + g.issues.length, 0)})
 							</button>
 						</div>
-						{[
-							{
-								key: 'pinned' as const,
-								label: 'On the screenshot',
-								groups: locatedGroups,
-								numbered: true
-							},
-							{
-								key: 'pagelevel' as const,
-								label: 'Page-level',
-								groups: pageLevelGroups,
-								numbered: false
-							}
-						]
-							.filter(({ key }) => key === rightTab)
-							.map(
-								({ label, groups, numbered }) =>
-									groups.length > 0 && (
-										<section key={label} className="vrev__issues-part">
-											<h3 className="vrev__issues-sub">
-												{label}{' '}
-												<span className="num">
-													{groups.reduce((sum, group) => sum + group.issues.length, 0)}
-												</span>
-											</h3>
-											<ul className="vrev__issues-list">
-												{groups.map((group, index) =>
-													renderGroup(group, numbered ? index + 1 : null)
-												)}
-											</ul>
-										</section>
-									)
-							)}
+						{rightTab === 'pinned' && locatedGroups.length === 0 ? (
+							<p className="blankslate vrev__empty-msg">
+								No findings have visual coordinates on this screenshot.{' '}
+								{pageLevelGroups.length > 0
+									? 'Switch to Page-level to inspect document and header findings.'
+									: ''}
+							</p>
+						) : rightTab === 'pagelevel' && pageLevelGroups.length === 0 ? (
+							<p className="blankslate vrev__empty-msg">
+								No page-level findings on this page. All findings are pinned on the screenshot.
+							</p>
+						) : (
+							[
+								{
+									key: 'pinned' as const,
+									label: 'On the screenshot',
+									groups: locatedGroups,
+									numbered: true
+								},
+								{
+									key: 'pagelevel' as const,
+									label: 'Page-level',
+									groups: pageLevelGroups,
+									numbered: false
+								}
+							]
+								.filter(({ key }) => key === rightTab)
+								.map(
+									({ label, groups, numbered }) =>
+										groups.length > 0 && (
+											<section key={label} className="vrev__issues-part">
+												<h3 className="vrev__issues-sub">
+													{label}{' '}
+													<span className="num">
+														{groups.reduce((sum, group) => sum + group.issues.length, 0)}
+													</span>
+												</h3>
+												<ul className="vrev__issues-list">
+													{groups.map((group, index) =>
+														renderGroup(group, numbered ? index + 1 : null)
+													)}
+												</ul>
+											</section>
+										)
+								)
+						)}
 					</div>
 				)}
 			</aside>

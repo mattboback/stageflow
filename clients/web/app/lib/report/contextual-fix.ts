@@ -1,4 +1,10 @@
-import type { IssueDetail, IssueOccurrence } from '../types/unified-report';
+import type {
+	IssueDetail,
+	IssueOccurrence,
+	IssueRemediation,
+	RemediationSnippet
+} from '../types/unified-report';
+import { suggestAccessibleColors } from '../utils/contrast';
 
 import { getContrastData } from './contrast-verify';
 
@@ -226,4 +232,288 @@ function fromCharacterReference(codePoint: number): string {
 function truncate(value: string, max: number): string {
 	if (value.length <= max) return value;
 	return `${value.slice(0, max - 1)}…`;
+}
+
+const SECURITY_HEADER_DEFAULTS: Record<string, { header: string; value: string; summary: string }> =
+	{
+		'content-security-policy': {
+			header: 'Content-Security-Policy',
+			value: "default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+			summary: 'Send a strict baseline Content-Security-Policy response header.'
+		},
+		'strict-transport-security': {
+			header: 'Strict-Transport-Security',
+			value: 'max-age=31536000; includeSubDomains',
+			summary: 'Enforce HTTPS connections with Strict-Transport-Security.'
+		},
+		'x-frame-options': {
+			header: 'X-Frame-Options',
+			value: 'SAMEORIGIN',
+			summary: 'Prevent clickjacking by restricting iframe embedding.'
+		},
+		'x-content-type-options': {
+			header: 'X-Content-Type-Options',
+			value: 'nosniff',
+			summary: 'Disable MIME-type sniffing on responses.'
+		},
+		'referrer-policy': {
+			header: 'Referrer-Policy',
+			value: 'strict-origin-when-cross-origin',
+			summary: 'Control cross-origin referrer leakage.'
+		},
+		'permissions-policy': {
+			header: 'Permissions-Policy',
+			value: 'camera=(), microphone=(), geolocation=()',
+			summary: 'Disable unused sensitive browser APIs.'
+		}
+	};
+
+function buildServerHeaderSnippets(header: string, value: string): RemediationSnippet[] {
+	const escaped = value.replace(/"/g, '\\"');
+	return [
+		{
+			label: 'Nginx',
+			language: 'nginx',
+			code: `add_header ${header} "${escaped}" always;`
+		},
+		{
+			label: 'Caddy',
+			language: 'caddyfile',
+			code: `header ${header} "${escaped}"`
+		},
+		{
+			label: 'Cloudflare',
+			language: 'text',
+			code: `/*\n  ${header}: ${value}`
+		},
+		{
+			label: 'Next.js',
+			language: 'javascript',
+			code: `// next.config.js -> headers()\n{\n  key: '${header}',\n  value: "${escaped}"\n}`
+		}
+	];
+}
+
+function injectAttributeInOpeningTag(html: string, attrName: string, attrValue: string): string {
+	const match = /^\s*<([a-z][\w-]*)([^>]*?)(\/?)>/i.exec(html);
+	if (!match?.[1]) return html;
+	const [, tag, rest = '', selfClose = ''] = match;
+	const tail = html.slice(match[0].length);
+	return `<${tag}${rest} ${attrName}="${attrValue}"${selfClose}>${tail}`;
+}
+
+/**
+ * Returns `issue.remediation` when populated (`v2.3.0+`), or synthesizes
+ * Before/After HTML/CSS snippets and tabbed server config snippets for
+ * backward compatibility with `v2.2.0` reports.
+ */
+export function resolveIssueRemediation(
+	issue: IssueDetail,
+	occurrence: IssueOccurrence | null
+): IssueRemediation | null {
+	if (
+		issue.remediation &&
+		(issue.remediation.beforeCode ||
+			issue.remediation.afterCode ||
+			(issue.remediation.snippets?.length ?? 0) > 0)
+	) {
+		return issue.remediation;
+	}
+
+	const ruleId = (issue.ruleId ?? '').toLowerCase();
+	const html = occurrence?.html?.trim() ?? '';
+
+	if (issue.scanner === 'security-headers') {
+		const rawHeader =
+			typeof issue.scannerData?.headerName === 'string'
+				? issue.scannerData.headerName.toLowerCase()
+				: ruleId.replace(/^security-headers-(?:missing|invalid)-/, '');
+		const preset = SECURITY_HEADER_DEFAULTS[rawHeader];
+		if (preset) {
+			return {
+				summary: preset.summary,
+				snippets: buildServerHeaderSnippets(preset.header, preset.value)
+			};
+		}
+		if (ruleId.includes('insecure-cookies')) {
+			return {
+				summary: 'Mark session cookies Secure, HttpOnly, and SameSite.',
+				beforeCode: 'Set-Cookie: session=abc123; Path=/',
+				afterCode: 'Set-Cookie: session=abc123; Path=/; Secure; HttpOnly; SameSite=Lax',
+				language: 'http'
+			};
+		}
+	}
+
+	if (ruleId.includes('color-contrast') || ruleId === 'contrast') {
+		const data = getContrastData(issue);
+		const target = Number(data?.expectedContrastRatio) || 4.5;
+		if (data?.fgColor && data.bgColor) {
+			const suggested = suggestAccessibleColors(data.fgColor, data.bgColor, target);
+			const nextHex = suggested?.target?.hex ?? suggested?.aa?.hex;
+			if (nextHex && nextHex.toLowerCase() !== data.fgColor.toLowerCase()) {
+				const sel = occurrence?.selector?.trim() || '.element';
+				return {
+					summary: `Update foreground color to meet ${target}:1 against ${data.bgColor}.`,
+					beforeCode: `${sel} {\n  color: ${data.fgColor};\n  background-color: ${data.bgColor};\n}`,
+					afterCode: `${sel} {\n  color: ${nextHex};\n  background-color: ${data.bgColor};\n}`,
+					language: 'css'
+				};
+			}
+		}
+	}
+
+	if (ruleId === 'button-name') {
+		const before =
+			html || '<button type="button" class="icon-button"><svg aria-hidden="true">…</svg></button>';
+		const after = html
+			? injectAttributeInOpeningTag(
+					before.endsWith('</button>') ? before : `${before}…</button>`,
+					'aria-label',
+					'Describe button action'
+				)
+			: '<button type="button" class="icon-button" aria-label="Describe button action"><svg aria-hidden="true">…</svg></button>';
+		return {
+			summary: 'Add an accessible name via visible text or aria-label.',
+			beforeCode: before,
+			afterCode: after,
+			language: 'html'
+		};
+	}
+
+	if (ruleId === 'label' || ruleId === 'select-name') {
+		const field = parseFirstElement(html);
+		const tag = field?.tag ?? (ruleId === 'select-name' ? 'select' : 'input');
+		const id = field?.attr('id') ?? 'field-id';
+		const before = html || `<${tag} id="${id}" name="${id}">`;
+		const withId = field?.attr('id') ? before : injectAttributeInOpeningTag(before, 'id', id);
+		return {
+			summary: `Associate the <${tag}> control with an explicit <label for="${id}">.`,
+			beforeCode: before,
+			afterCode: `<label for="${id}">Field label</label>\n${withId}`,
+			language: 'html'
+		};
+	}
+
+	if (ruleId === 'image-alt' || ruleId === 'seo-images-missing-alt') {
+		const before = html || '<img src="/hero.jpg">';
+		return {
+			summary: 'Provide descriptive alt text (or alt="" when purely decorative).',
+			beforeCode: before,
+			afterCode: injectAttributeInOpeningTag(before, 'alt', 'Concise description of the image'),
+			language: 'html'
+		};
+	}
+
+	if (ruleId === 'link-name') {
+		const before = html || '<a href="/pricing"><svg aria-hidden="true">…</svg></a>';
+		return {
+			summary: 'Add visible link text or an aria-label describing the destination.',
+			beforeCode: before,
+			afterCode: injectAttributeInOpeningTag(before, 'aria-label', 'View pricing plans'),
+			language: 'html'
+		};
+	}
+
+	if (
+		ruleId === 'html-has-lang' ||
+		ruleId === 'html-lang-valid' ||
+		ruleId === 'seo-missing-language'
+	) {
+		return {
+			summary: 'Declare the primary document language on the root <html> element.',
+			beforeCode: html || '<html>',
+			afterCode: '<html lang="en">',
+			language: 'html'
+		};
+	}
+
+	if (ruleId === 'document-title' || ruleId === 'seo-missing-title') {
+		return {
+			summary: 'Include a descriptive, unique <title> inside <head>.',
+			beforeCode: '<head>\n  <meta charset="utf-8">\n</head>',
+			afterCode:
+				'<head>\n  <meta charset="utf-8">\n  <title>Page Topic | Site Name</title>\n</head>',
+			language: 'html'
+		};
+	}
+
+	if (ruleId === 'seo-missing-description' || ruleId === 'meta-description') {
+		return {
+			summary: 'Add a concise <meta name="description"> summarizing the page.',
+			beforeCode: '<head>\n  <title>Page Title</title>\n</head>',
+			afterCode:
+				'<head>\n  <title>Page Title</title>\n  <meta name="description" content="Concise 120–160 character summary of what visitors will find on this page.">\n</head>',
+			language: 'html'
+		};
+	}
+
+	if (ruleId === 'seo-missing-canonical' || ruleId === 'canonical') {
+		const url = issue.pageUrl || 'https://example.com/page';
+		return {
+			summary: 'Specify the preferred canonical URL in <head>.',
+			beforeCode: '<head>\n  <title>Page Title</title>\n</head>',
+			afterCode: `<head>\n  <title>Page Title</title>\n  <link rel="canonical" href="${url}">\n</head>`,
+			language: 'html'
+		};
+	}
+
+	if (ruleId === 'seo-missing-og-tags') {
+		const url = issue.pageUrl || 'https://example.com/';
+		return {
+			summary: 'Add Open Graph tags so shared links render rich social cards.',
+			afterCode: `<meta property="og:title" content="Page Title">\n<meta property="og:description" content="Concise summary for social previews.">\n<meta property="og:image" content="https://example.com/social-card.png">\n<meta property="og:url" content="${url}">`,
+			language: 'html'
+		};
+	}
+
+	if (ruleId === 'seo-missing-h1') {
+		return {
+			summary: 'Provide a single visible <h1> for the primary page topic.',
+			afterCode: '<main>\n  <h1>Primary topic of this page</h1>\n</main>',
+			language: 'html'
+		};
+	}
+
+	return null;
+}
+
+/**
+ * Formats an issue into a clean GitHub/Linear-ready Markdown bug report.
+ */
+export function formatIssueMarkdown(issue: IssueDetail, pageUrlOverride?: string | null): string {
+	const occ = issue.occurrences?.[0] ?? null;
+	const fix = generateContextualFix(issue, occ);
+	const remediation = resolveIssueRemediation(issue, occ);
+	const lines: string[] = [
+		`## [${issue.severity.toUpperCase()}] ${issue.title}`,
+		'',
+		`- **Rule:** \`${issue.ruleId}\` (${issue.scanner})`,
+		`- **Page:** ${pageUrlOverride || issue.pageUrl || issue.pageId}`
+	];
+	if (occ?.selector) {
+		lines.push(`- **Selector:** \`${occ.selector}\``);
+	}
+	if (issue.wcagTags && issue.wcagTags.length > 0) {
+		lines.push(`- **Standard:** ${issue.wcagTags.join(', ')}`);
+	}
+	lines.push('', '### Description', '', issue.description);
+
+	const htmlSnippet = occ?.html?.trim() || occ?.contextHtml?.trim();
+	if (htmlSnippet) {
+		lines.push('', '### Evidence', '', '```html', htmlSnippet, '```');
+	}
+
+	if (fix) {
+		lines.push('', '### Recommended Fix', '', fix);
+	}
+	const codeSnippet = remediation?.afterCode ?? remediation?.snippets?.[0]?.code;
+	const codeLang = remediation?.language ?? remediation?.snippets?.[0]?.language ?? '';
+	if (codeSnippet) {
+		lines.push('', `\`\`\`${codeLang}`, codeSnippet, '```');
+	}
+	if (issue.helpUrl) {
+		lines.push('', `[Rule documentation](${issue.helpUrl})`);
+	}
+	return lines.join('\n');
 }

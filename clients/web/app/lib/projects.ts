@@ -254,8 +254,33 @@ export async function fingerprintProjectConfiguration(
 	return `identity-v2:${bytesToHex(new Uint8Array(digest))}`;
 }
 
-function reportScore(report: UnifiedReport): number | undefined {
-	return report.summary.score ?? undefined;
+function sameScoreContext(
+	baseline: UnifiedReport['meta'],
+	current: UnifiedReport['meta']
+): boolean {
+	if (
+		(baseline.profile ?? 'production') !== (current.profile ?? 'production') ||
+		baseline.policyVersion !== current.policyVersion
+	)
+		return false;
+
+	const left = baseline.scanContext;
+	const right = current.scanContext;
+	if (!left || !right) return left === right;
+
+	const leftPages = [...left.expectedPages].sort();
+	const rightPages = [...right.expectedPages].sort();
+	return (
+		left.identityScope === right.identityScope &&
+		left.authenticated === right.authenticated &&
+		left.inputType === right.inputType &&
+		left.purpose === right.purpose &&
+		left.purpose !== 'verification' &&
+		left.viewport?.width === right.viewport?.width &&
+		left.viewport?.height === right.viewport?.height &&
+		leftPages.length === rightPages.length &&
+		leftPages.every((id, index) => id === rightPages[index])
+	);
 }
 
 function coverageLocation(report: UnifiedReport, location: string): string {
@@ -333,22 +358,6 @@ export function computeProjectDiff(
 				notComparedPages.add(id);
 			}
 	}
-	const completeCoverage =
-		incompleteScanners(baselineReport.scanners).length === 0 &&
-		incompleteScanners(currentReport.scanners).length === 0;
-	const sameContext =
-		Boolean(leftContext) === Boolean(rightContext) &&
-		(baselineReport.meta.profile ?? 'production') ===
-			(currentReport.meta.profile ?? 'production') &&
-		baselineReport.meta.policyVersion === currentReport.meta.policyVersion &&
-		(!leftContext ||
-			!rightContext ||
-			(leftContext.identityScope === rightContext.identityScope &&
-				leftContext.authenticated === rightContext.authenticated &&
-				leftContext.inputType === rightContext.inputType &&
-				leftContext.purpose === rightContext.purpose &&
-				leftContext.purpose !== 'verification' &&
-				JSON.stringify(leftContext.viewport) === JSON.stringify(rightContext.viewport)));
 	const evaluated = (report: UnifiedReport, issue: IssueDetail) => {
 		const scanner = report.scanners.find((scanner) => scanner.id === issue.scanner);
 		const hasRuleCoverage = [baselineReport, currentReport].some((source) =>
@@ -426,28 +435,15 @@ export function computeProjectDiff(
 	const unchangedIssues = [...currentById.keys()].filter((issueId) =>
 		baselineById.has(issueId)
 	).length;
-	const baselineScore =
-		completeCoverage &&
-		skipped.size === 0 &&
+	const scoresComparable =
 		!incompatibleIdentity &&
+		skipped.size === 0 &&
 		notComparedPages.size === 0 &&
-		sameContext
-			? reportScore(baselineReport)
-			: undefined;
-	const currentScore =
-		completeCoverage &&
-		skipped.size === 0 &&
-		!incompatibleIdentity &&
-		notComparedPages.size === 0 &&
-		sameContext
-			? reportScore(currentReport)
-			: undefined;
-	// A score covers every scanner, so it cannot be compared across a skip.
-	const scoreComparable =
-		!incompatibleIdentity &&
-		skipped.size === 0 &&
-		baselineScore !== undefined &&
-		currentScore !== undefined;
+		incompleteScanners(baselineReport.scanners).length === 0 &&
+		incompleteScanners(currentReport.scanners).length === 0 &&
+		sameScoreContext(baselineReport.meta, currentReport.meta);
+	const baselineScore = scoresComparable ? (baselineReport.summary.score ?? undefined) : undefined;
+	const currentScore = scoresComparable ? (currentReport.summary.score ?? undefined) : undefined;
 
 	return {
 		schema: LOCAL_PROJECT_DIFF_SCHEMA,
@@ -462,7 +458,9 @@ export function computeProjectDiff(
 			totalIssues: currentReport.summary.totalIssues
 		},
 		delta: {
-			...(scoreComparable ? { scoreDelta: currentScore - baselineScore } : {}),
+			...(baselineScore !== undefined && currentScore !== undefined
+				? { scoreDelta: currentScore - baselineScore }
+				: {}),
 			newIssues: newIssues.length,
 			fixedIssues: fixedIssues.length,
 			unchangedIssues

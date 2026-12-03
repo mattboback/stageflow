@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -41,6 +42,8 @@ func TestMain(m *testing.M) {
 }
 
 type fakeRuntime struct {
+	mu            sync.Mutex
+	dataDir       string
 	createEntered chan struct{}
 	releaseCreate chan struct{}
 	inspectErr    error
@@ -55,10 +58,15 @@ type fakeRuntime struct {
 }
 
 func (f *fakeRuntime) CreatePod(context.Context, *podman.PodCreateRequest) (*podman.PodCreateResponse, error) {
+	f.mu.Lock()
 	f.pods++
-	if f.createEntered != nil {
-		close(f.createEntered)
-		<-f.releaseCreate
+	entered := f.createEntered
+	release := f.releaseCreate
+	f.mu.Unlock()
+
+	if entered != nil {
+		close(entered)
+		<-release
 	}
 
 	return &podman.PodCreateResponse{ID: "pod"}, nil
@@ -68,6 +76,9 @@ func (f *fakeRuntime) InspectPod(context.Context, string) (*podman.PodInfo, erro
 }
 func (f *fakeRuntime) StopPod(context.Context, string) error { return nil }
 func (f *fakeRuntime) RemovePod(context.Context, string, bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
 	if f.removeErr == nil {
 		f.containers = nil
 	}
@@ -75,35 +86,56 @@ func (f *fakeRuntime) RemovePod(context.Context, string, bool) error {
 	return f.removeErr
 }
 func (f *fakeRuntime) CreateVolume(context.Context, string) error { return nil }
-func (f *fakeRuntime) InspectVolume(context.Context, string) (*podman.VolumeInfo, error) {
-	return nil, errors.New("unused")
+func (f *fakeRuntime) InspectVolume(_ context.Context, name string) (*podman.VolumeInfo, error) {
+	return &podman.VolumeInfo{Name: name, Mountpoint: f.dataDir}, nil
 }
 
 func (f *fakeRuntime) CreateContainer(
-	context.Context,
-	*podman.ContainerCreateRequest,
+	_ context.Context,
+	req *podman.ContainerCreateRequest,
 ) (*podman.ContainerCreateResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
 	f.creates++
-	return nil, errors.New("unexpected create")
+	info := podman.ContainerInfo{
+		ID:     req.Name,
+		Name:   req.Name,
+		State:  "running",
+		Labels: req.Labels,
+	}
+	f.containers = append(f.containers, info)
+
+	return &podman.ContainerCreateResponse{ID: req.Name}, nil
 }
 func (f *fakeRuntime) InspectContainer(_ context.Context, id string) (*podman.ContainerInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
 	if f.inspectErr != nil {
 		return nil, f.inspectErr
 	}
 
 	for i := range f.containers {
-		if f.containers[i].ID == id {
-			return &f.containers[i], nil
+		if f.containers[i].ID == id || f.containers[i].Name == id {
+			c := f.containers[i]
+			return &c, nil
 		}
 	}
 
-	return nil, errors.New("missing")
+	return nil, &podman.APIError{StatusCode: 404, Body: "missing"}
 }
 func (f *fakeRuntime) StartContainer(context.Context, string) error        { return nil }
 func (f *fakeRuntime) RemoveContainer(context.Context, string, bool) error { return nil }
 func (f *fakeRuntime) ListJobContainers(context.Context) ([]podman.ContainerInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
 	f.lists++
-	return f.containers, f.listErr
+	out := make([]podman.ContainerInfo, len(f.containers))
+	copy(out, f.containers)
+
+	return out, f.listErr
 }
 func (f *fakeRuntime) ImageExists(_ context.Context, name string) (bool, error) {
 	return !f.missingImages[name], nil
@@ -142,7 +174,7 @@ func testOrchestrator(t *testing.T) (*Orchestrator, *fakeRuntime) {
 
 	t.Cleanup(func() { _ = files.Close() })
 
-	runtime := &fakeRuntime{}
+	runtime := &fakeRuntime{dataDir: dir}
 	o := NewOrchestrator(
 		&Config{
 			Database:        database,
@@ -873,5 +905,156 @@ func TestMissingJobImagePausesClaiming(t *testing.T) {
 	claimed, _ := o.config.Database.GetJob(ctx, "waits-for-image")
 	if claimed.ClaimedAt == nil || o.Health(ctx) != nil {
 		t.Fatalf("did not resume once the image was back: %#v", claimed)
+	}
+}
+
+func writeCleanScannerArtifacts(t *testing.T, dataDir, jobID, scanner string) {
+	t.Helper()
+
+	outcomeRaw, err := os.ReadFile("../../../../libs/contracts/outcome/fixtures/outcome.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var doc map[string]any
+	if unmarshalErr := json.Unmarshal(outcomeRaw, &doc); unmarshalErr != nil {
+		t.Fatal(unmarshalErr)
+	}
+
+	doc["status"] = "success"
+	doc["pages_scanned"] = 1
+
+	summaryMap := doc["summary"].(map[string]any)
+	summaryMap["total_violations"] = 0
+	summaryMap["pages_scanned"] = 1
+	summaryMap["critical_issues"] = 0
+	summaryMap["serious_issues"] = 0
+	summaryMap["moderate_issues"] = 0
+	summaryMap["minor_issues"] = 0
+
+	sevMap := summaryMap["by_severity"].(map[string]any)
+	for k := range sevMap {
+		sevMap[k] = 0
+	}
+
+	scannerDir := filepath.Join(dataDir, "jobs", jobID, scanner)
+	if mkErr := os.MkdirAll(scannerDir, 0o700); mkErr != nil {
+		t.Fatal(mkErr)
+	}
+
+	outcomeBytes, marshalErr := json.Marshal(doc)
+	if marshalErr != nil {
+		t.Fatal(marshalErr)
+	}
+
+	if writeErr := os.WriteFile(filepath.Join(scannerDir, "outcome.json"), outcomeBytes, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+
+	results := report.UnifiedReportV2{
+		Version:  "2.3.0",
+		Meta:     report.ReportMeta{JobId: jobID},
+		Summary:  report.ReportSummary{TotalIssues: 0, PagesScanned: 1},
+		Pages:    []report.PageSummary{{Id: "p1", Url: "https://example.com/", IssueCount: 0}},
+		Scanners: []report.ScannerSummary{{Id: scanner, Status: report.ScannerStatusSuccess}},
+		Issues:   []report.IssueDetail{},
+	}
+
+	resultsBytes, resultsMarshalErr := json.Marshal(results)
+	if resultsMarshalErr != nil {
+		t.Fatal(resultsMarshalErr)
+	}
+
+	if writeErr := os.WriteFile(filepath.Join(scannerDir, "results.json"), resultsBytes, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+}
+
+func markRuntimeContainerOOMExited(runtime *fakeRuntime, containerID string) {
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+
+	for i := range runtime.containers {
+		if runtime.containers[i].ID == containerID {
+			runtime.containers[i].State = "exited"
+			runtime.containers[i].ExitCode = 137
+			runtime.containers[i].OOMKilled = true
+		}
+	}
+}
+
+func assertInitialParallelLaunch(t *testing.T, after *models.Job, runtime *fakeRuntime) {
+	t.Helper()
+
+	if after.State != models.JobStateScanning || runtime.pods != 1 || runtime.creates != 2 {
+		t.Fatalf(
+			"expected Scanning with 1 pod and 2 parallel containers in 1 pass, got state=%s pods=%d creates=%d",
+			after.State,
+			runtime.pods,
+			runtime.creates,
+		)
+	}
+
+	if after.ScannerContainerIDs["axe"] != "scanner-dom-suite-suite-job" ||
+		after.ScannerContainerIDs["seo"] != "scanner-dom-suite-suite-job" ||
+		after.ScannerContainerIDs["lighthouse"] != "scanner-lighthouse-suite-job" {
+		t.Fatalf("unexpected container assignments: %#v", after.ScannerContainerIDs)
+	}
+}
+
+func TestSinglePassReconcileLaunchesDOMSuiteInParallelAndFallsBackOnCrash(t *testing.T) {
+	o, runtime := testOrchestrator(t)
+	ctx := context.Background()
+
+	scanners := []string{"axe", "lighthouse", "seo"}
+
+	job := &models.Job{
+		ID:               "suite-job",
+		InputType:        models.JobInputTypeURLs,
+		URLs:             []string{"https://example.com"},
+		ExpectedScanners: scanners,
+		Config:           models.JobConfig{Modules: scanners},
+	}
+	if err := o.config.Database.AdmitJob(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+
+	// One single ReconcileOnce call claims, advances Pending -> Ready -> Scanning,
+	// and launches both scanner-dom-suite-suite-job and scanner-lighthouse-suite-job.
+	if err := o.ReconcileOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	after, err := o.config.Database.GetJob(ctx, "suite-job")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assertInitialParallelLaunch(t, after, runtime)
+
+	// Simulate seo having written valid outcome+results before dom-suite OOMed (exit 137) without axe outcome.
+	writeCleanScannerArtifacts(t, o.config.DataDir, "suite-job", "seo")
+	markRuntimeContainerOOMExited(runtime, "scanner-dom-suite-suite-job")
+
+	if err = o.ReconcileOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	afterCrash, err := o.config.Database.GetJob(ctx, "suite-job")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// seo settled cleanly; axe launched isolated Attempt 2 container scanner-axe-suite-job!
+	if afterCrash.ScannerResults["seo"] == nil || !afterCrash.ScannerResults["seo"].Success {
+		t.Fatalf("expected seo to settle from valid outcome before crash, got %#v", afterCrash.ScannerResults["seo"])
+	}
+
+	if afterCrash.ScannerAttempts["axe"] != 2 || afterCrash.ScannerContainerIDs["axe"] != "scanner-axe-suite-job" {
+		t.Fatalf(
+			"expected axe to fall back to isolated Attempt 2 container, got attempts=%d container=%q",
+			afterCrash.ScannerAttempts["axe"],
+			afterCrash.ScannerContainerIDs["axe"],
+		)
 	}
 }

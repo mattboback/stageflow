@@ -96,11 +96,16 @@ export class BuiltinScannerRegistry {
 
 export async function loadBuiltinScannerRegistry(options: {
 	strictValidation: boolean;
+	onlyIds?: readonly string[];
 	logger?: { warn(message: string, meta?: Record<string, unknown>): void };
 }): Promise<BuiltinScannerRegistry> {
 	const entries: BuiltinScannerEntry[] = [];
+	const filterSet = options.onlyIds ? new Set(options.onlyIds) : null;
+	const definitions = filterSet
+		? BUILTIN_SCANNERS.filter((def) => filterSet.has(def.id))
+		: BUILTIN_SCANNERS;
 
-	for (const definition of BUILTIN_SCANNERS) {
+	for (const definition of definitions) {
 		const manifest = await loadBuiltinManifest(definition.id);
 		const validation = validateManifest(manifest);
 

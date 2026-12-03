@@ -317,6 +317,94 @@ func (a *reportAggregation) absorbErrors(scannerID string, errors []report.Repor
 	}
 }
 
+func (a *reportAggregation) populateSummaryScores(
+	summary *report.ReportSummary,
+	scanners []report.ScannerSummary,
+	deduplicatedIssues []report.IssueDetail,
+	domainPasses map[report.DomainCategory]int,
+	pageCount, originCount int,
+) {
+	// A score from a partial run would describe only the scanners that
+	// finished, so a crashed accessibility scanner would raise it. Leave it
+	// out and let the scanner list say what is missing.
+	if a.job.Config.Verification != nil || len(scanners) == 0 || len(diff.IncompleteScanners(scanners)) > 0 {
+		return
+	}
+
+	scoredIssues := make([]report.IssueDetail, 0, len(deduplicatedIssues))
+	for _, issue := range deduplicatedIssues {
+		if !needsHumanReview(issue) {
+			scoredIssues = append(scoredIssues, issue)
+		}
+	}
+
+	score, grade := calculateIssuesScore(scoredIssues, pageCount, originCount)
+	summary.Score = intPtr(score)
+	summary.ScoreGrade = stringPtr(grade)
+	summary.CategoryScores = buildCategoryScores(
+		scanners,
+		deduplicatedIssues,
+		domainPasses,
+		pageCount,
+		originCount,
+		false,
+	)
+}
+
+func (a *reportAggregation) resolveReportScanContext() *report.ScanContext {
+	if a.scanContext != nil || a.job.Config.Verification == nil {
+		return a.scanContext
+	}
+
+	identityScope := report.ScanContextIdentityScopePath
+	if a.job.Config.IdentityScope == "origin" {
+		identityScope = report.ScanContextIdentityScopeOrigin
+	}
+
+	// A scanner may fail before reading provenance. Keep this run explicitly
+	// targeted without inventing successful coverage or execution fingerprints.
+	return &report.ScanContext{
+		ExpectedPages:             []string{a.job.Config.Verification.PageID},
+		Purpose:                   report.ScanContextPurposeVerification,
+		IdentityScope:             identityScope,
+		InputType:                 report.ScanContextInputType(a.job.InputType),
+		Authenticated:             len(a.job.Config.Auth) > 0,
+		ScannerConfigFingerprints: map[string]string{},
+	}
+}
+
+func populateAssessmentScores(
+	assessment *report.ReportAssessment,
+	summary report.ReportSummary,
+	scanners []report.ScannerSummary,
+	deduplicatedIssues []report.IssueDetail,
+	domainPasses map[report.DomainCategory]int,
+	pageCount, originCount int,
+) {
+	if assessment == nil || summary.Score == nil || len(scanners) == 0 {
+		return
+	}
+
+	actionableIssues := make([]report.IssueDetail, 0, len(deduplicatedIssues))
+	for _, issue := range deduplicatedIssues {
+		if assessment.DispositionByIssue[issue.Id] == report.FindingDispositionActionable {
+			actionableIssues = append(actionableIssues, issue)
+		}
+	}
+
+	score, grade := calculateIssuesScore(actionableIssues, pageCount, originCount)
+	assessment.Score = intPtr(score)
+	assessment.ScoreGrade = stringPtr(grade)
+	assessment.CategoryScores = buildCategoryScores(
+		scanners,
+		actionableIssues,
+		domainPasses,
+		pageCount,
+		originCount,
+		true,
+	)
+}
+
 func (a *reportAggregation) buildReport() report.UnifiedReportV2 {
 	pages := a.sortedPages()
 
@@ -351,6 +439,10 @@ func (a *reportAggregation) buildReport() report.UnifiedReportV2 {
 		}
 	}
 
+	scanners := flattenScannerStats(a.scannerStats)
+	passedRulesCount, domainPasses := countRulePasses(scanners)
+	originCount := distinctOriginsCount(pages, deduplicatedIssues)
+
 	summary := report.ReportSummary{
 		TotalIssues:          totalIssues,
 		BySeverity:           dedupedSeverity,
@@ -358,49 +450,19 @@ func (a *reportAggregation) buildReport() report.UnifiedReportV2 {
 		PagesScanned:         len(pages),
 		PagesWithIssues:      pagesWithIssues,
 		LighthouseCategories: a.lighthouseCategories,
+		PassedRulesCount:     intPtr(passedRulesCount),
 	}
-	scanners := flattenScannerStats(a.scannerStats)
 
-	// A score from a partial run would describe only the scanners that
-	// finished, so a crashed accessibility scanner would raise it. Leave it
-	// out and let the scanner list say what is missing.
-	if a.job.Config.Verification == nil && len(scanners) > 0 && len(diff.IncompleteScanners(scanners)) == 0 {
-		scoredSeverity := report.SeverityCounts{}
-
-		for _, issue := range deduplicatedIssues {
-			if !needsHumanReview(issue) {
-				addSeverity(&scoredSeverity, issue.Severity)
-			}
-		}
-
-		score, grade := calculateAccessibilityScore(scoredSeverity, len(pages))
-		summary.Score = intPtr(score)
-		summary.ScoreGrade = stringPtr(grade)
-	}
+	a.populateSummaryScores(&summary, scanners, deduplicatedIssues, domainPasses, len(pages), originCount)
 
 	var duration *float64
 	if a.scannedAt != nil && a.completedAt != nil {
 		duration = floatPtr(durationMs(a.scannedAt, a.completedAt))
 	}
 
-	scanContext := a.scanContext
-	if scanContext == nil && a.job.Config.Verification != nil {
-		identityScope := report.ScanContextIdentityScopePath
-		if a.job.Config.IdentityScope == "origin" {
-			identityScope = report.ScanContextIdentityScopeOrigin
-		}
-
-		// A scanner may fail before reading provenance. Keep this run explicitly
-		// targeted without inventing successful coverage or execution fingerprints.
-		scanContext = &report.ScanContext{
-			ExpectedPages:             []string{a.job.Config.Verification.PageID},
-			Purpose:                   report.ScanContextPurposeVerification,
-			IdentityScope:             identityScope,
-			InputType:                 report.ScanContextInputType(a.job.InputType),
-			Authenticated:             len(a.job.Config.Auth) > 0,
-			ScannerConfigFingerprints: map[string]string{},
-		}
-	}
+	scanContext := a.resolveReportScanContext()
+	assessment := buildAssessment(a.job.Config.Profile, deduplicatedIssues, summary, len(pages))
+	populateAssessmentScores(assessment, summary, scanners, deduplicatedIssues, domainPasses, len(pages), originCount)
 
 	return report.UnifiedReportV2{
 		Version: reportVersion,
@@ -414,15 +476,14 @@ func (a *reportAggregation) buildReport() report.UnifiedReportV2 {
 			CompletedAt:   a.completedAt,
 			DurationMs:    duration,
 		},
-		Summary:   summary,
-		Scanners:  scanners,
-		Pages:     pages,
-		Issues:    deduplicatedIssues,
-		Artifacts: flattenArtifacts(a.artifactsByID),
-		Errors:    a.errors,
-
+		Summary:      summary,
+		Scanners:     scanners,
+		Pages:        pages,
+		Issues:       deduplicatedIssues,
+		Artifacts:    flattenArtifacts(a.artifactsByID),
+		Errors:       a.errors,
 		ManualChecks: a.sortedManualChecks(),
-		Assessment:   buildAssessment(a.job.Config.Profile, deduplicatedIssues, summary, len(pages)),
+		Assessment:   assessment,
 	}
 }
 
@@ -467,19 +528,28 @@ func (a *reportAggregation) recomputeScannerCounts(issues []report.IssueDetail, 
 	}
 }
 
+func scannerSucceeded(stats map[string]*report.ScannerSummary, scannerID string) bool {
+	return stats[scannerID] != nil && stats[scannerID].Status == report.ScannerStatusSuccess
+}
+
 // coverageFilteredIssues assigns proven overlapping concerns to a successful
-// specialist with unrestricted coverage. An incomplete, filtered or unselected
-// specialist must never hide fallback findings. SEO description, H1, canonical
-// and viewport checks remain independent: they are not equivalent to axe's checks.
+// specialist with unrestricted coverage, and deduplicates origin-scoped server
+// findings once per origin.
 func (a *reportAggregation) coverageFilteredIssues(pages []report.PageSummary) []report.IssueDetail {
-	axeSuccess := a.scannerStats["axe"] != nil && a.scannerStats["axe"].Status == report.ScannerStatusSuccess
-	axeUnrestricted := axeSuccess && unrestrictedAxeConfiguration(a.job.Config.ScannerConfigs["axe"])
+	axeUnrestricted := scannerSucceeded(a.scannerStats, "axe") &&
+		unrestrictedAxeConfiguration(a.job.Config.ScannerConfigs["axe"])
+	seoUnrestricted := scannerSucceeded(a.scannerStats, "seo") &&
+		unrestrictedSEOConfiguration(a.job.Config.ScannerConfigs["seo"], a.scanContext)
 	origins, robotsPage := robotsRepresentatives(pages, a.issues)
 	seenRobots := make(map[string]bool)
 
 	issues := make([]report.IssueDetail, 0, len(a.issues))
 	for _, issue := range a.issues {
 		if axeUnrestricted && axeReplacesIssue(issue) {
+			continue
+		}
+
+		if seoUnrestricted && seoReplacesIssue(issue) {
 			continue
 		}
 
@@ -496,7 +566,112 @@ func (a *reportAggregation) coverageFilteredIssues(pages []report.PageSummary) [
 		issues = append(issues, issue)
 	}
 
-	return issues
+	return deduplicateOriginScopedIssues(pages, issues)
+}
+
+type originIssueGroup struct {
+	representative report.IssueDetail
+	repURL         string
+	affectedPages  map[string]bool
+	emitted        bool
+}
+
+func withAffectedPageCount(rep report.IssueDetail, count int) report.IssueDetail {
+	if count <= 1 {
+		return rep
+	}
+
+	cloned := make(map[string]any, len(rep.ScannerData)+1)
+	for k, v := range rep.ScannerData {
+		cloned[k] = v
+	}
+
+	cloned["affectedPageCount"] = count
+	rep.ScannerData = cloned
+
+	return rep
+}
+
+func collectOriginIssueGroups(
+	pages []report.PageSummary,
+	issues []report.IssueDetail,
+) (map[string]*originIssueGroup, []string) {
+	pageURLs := make(map[string]string, len(pages))
+	for _, page := range pages {
+		pageURLs[page.Id] = page.Url
+	}
+
+	groups := make(map[string]*originIssueGroup)
+	keysByIndex := make([]string, len(issues))
+
+	for i, issue := range issues {
+		if issue.Scope == nil || *issue.Scope != report.IssueScopeOrigin {
+			continue
+		}
+
+		effectiveURL := firstNonEmpty(issue.PageUrl, pageURLs[issue.PageId])
+
+		origin := pageOrigin(effectiveURL)
+		if origin == "" {
+			continue
+		}
+
+		key := issue.Scanner + "\x00" + issue.RuleId + "\x00" + origin
+		keysByIndex[i] = key
+		pageIdentity := firstNonEmpty(issue.PageId, effectiveURL)
+
+		grp, exists := groups[key]
+		if !exists {
+			groups[key] = &originIssueGroup{
+				representative: issue,
+				repURL:         effectiveURL,
+				affectedPages:  map[string]bool{pageIdentity: true},
+			}
+
+			continue
+		}
+
+		grp.affectedPages[pageIdentity] = true
+		if effectiveURL < grp.repURL || (effectiveURL == grp.repURL && issue.PageId < grp.representative.PageId) {
+			grp.representative = issue
+			grp.repURL = effectiveURL
+		}
+	}
+
+	return groups, keysByIndex
+}
+
+func deduplicateOriginScopedIssues(
+	pages []report.PageSummary,
+	issues []report.IssueDetail,
+) []report.IssueDetail {
+	if len(issues) == 0 {
+		return issues
+	}
+
+	groups, keysByIndex := collectOriginIssueGroups(pages, issues)
+	if len(groups) == 0 {
+		return issues
+	}
+
+	deduped := make([]report.IssueDetail, 0, len(issues))
+	for i, issue := range issues {
+		key := keysByIndex[i]
+		if key == "" {
+			deduped = append(deduped, issue)
+			continue
+		}
+
+		grp := groups[key]
+		if grp.emitted {
+			continue
+		}
+
+		grp.emitted = true
+		deduped = append(deduped, withAffectedPageCount(grp.representative, len(grp.affectedPages)))
+	}
+
+	return deduped
 }
 
 // unrestrictedAxeConfiguration allows only options known to preserve rule
@@ -508,16 +683,7 @@ func unrestrictedAxeConfiguration(options map[string]any) bool {
 		case "dynamicContentWaitMs":
 			continue
 		case "disabledRules", "runOnlyTags":
-			switch filter := value.(type) {
-			case []any: // JSON decoded by intake or PostgreSQL.
-				if filter == nil || len(filter) != 0 {
-					return false
-				}
-			case []string: // Options constructed directly by Go callers.
-				if filter == nil || len(filter) != 0 {
-					return false
-				}
-			default:
+			if !isEmptyFilterSlice(value) {
 				return false
 			}
 		default:
@@ -528,13 +694,51 @@ func unrestrictedAxeConfiguration(options map[string]any) bool {
 	return true
 }
 
+func unrestrictedSEOConfiguration(options map[string]any, scanContext *report.ScanContext) bool {
+	if !unrestrictedSEOOptionsMap(options) {
+		return false
+	}
+
+	if scanContext != nil && !unrestrictedSEOOptionsMap(scanContext.ScannerConfigurations["seo"]) {
+		return false
+	}
+
+	return true
+}
+
+func unrestrictedSEOOptionsMap(options map[string]any) bool {
+	for key, value := range options {
+		switch key {
+		case "disabledRules":
+			if !isEmptyFilterSlice(value) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+
+	return true
+}
+
+func isEmptyFilterSlice(value any) bool {
+	switch filter := value.(type) {
+	case []any: // JSON decoded by intake or PostgreSQL.
+		return filter != nil && len(filter) == 0
+	case []string: // Options constructed directly by Go callers.
+		return filter != nil && len(filter) == 0
+	default:
+		return false
+	}
+}
+
 func axeReplacesIssue(issue report.IssueDetail) bool {
 	switch issue.Scanner {
 	case "lighthouse":
-		return stringValue(issue.Category) == "accessibility" || ruleEquivalences["axe:"+issue.RuleId] != ""
+		return stringValue(issue.Category) == "accessibility" || axeReplacedLighthouseRules[issue.RuleId]
 	case "seo":
 		switch strings.TrimPrefix(issue.RuleId, "seo-") {
-		case "missing-title", "missing-language", "images-missing-alt", "heading-hierarchy":
+		case "missing-title", "missing-language", "images-missing-alt", "heading-hierarchy", "empty-headings":
 			return true
 		}
 	case "link-checker":
@@ -542,6 +746,10 @@ func axeReplacesIssue(issue report.IssueDetail) bool {
 	}
 
 	return false
+}
+
+func seoReplacesIssue(issue report.IssueDetail) bool {
+	return issue.Scanner == "lighthouse" && lighthouseSEOAuditsReplacedBySEO[issue.RuleId]
 }
 
 // robotsRepresentatives chooses a stable page per origin so URL ordering cannot

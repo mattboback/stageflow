@@ -6,18 +6,32 @@ import (
 	"github.com/mattboback/stageflow/libs/go/scannercatalog"
 )
 
-// jobMemoryBudgetMB is what one job may claim at once: every scanner and the
-// extractor, which serves ZIP sites until the job ends. ClaimNext runs one job
-// at a time.
+// jobMemoryBudgetMB is the default host memory ceiling (10 GiB): both a normal
+// dom-suite + lighthouse + extractor job and a worst-case Attempt 2 isolated
+// fallback must fit inside it.
 const jobMemoryBudgetMB = 10 * 1024
 
 func TestJobMemoryFitsBudget(t *testing.T) {
-	total := extractorMemoryMB
-	for _, scanner := range scannercatalog.All() {
-		total += scanner.MaxMemoryMB
+	lighthouse, ok := scannercatalog.Lookup("lighthouse")
+	if !ok {
+		t.Fatal("lighthouse manifest missing from catalog")
 	}
 
-	if total > jobMemoryBudgetMB {
-		t.Fatalf("one job may use %d MB, over the %d MB budget", total, jobMemoryBudgetMB)
+	domSuitePeak := DomSuiteMemoryMB + lighthouse.MaxMemoryMB + extractorMemoryMB
+	if domSuitePeak != 5888 {
+		t.Fatalf("expected dom-suite + lighthouse + extractor peak 5888 MB, got %d MB", domSuitePeak)
+	}
+
+	if domSuitePeak > jobMemoryBudgetMB {
+		t.Fatalf("dom-suite job peak %d MB exceeds %d MB budget", domSuitePeak, jobMemoryBudgetMB)
+	}
+
+	fallbackTotal := extractorMemoryMB
+	for _, scanner := range scannercatalog.All() {
+		fallbackTotal += scanner.MaxMemoryMB
+	}
+
+	if fallbackTotal > jobMemoryBudgetMB {
+		t.Fatalf("worst-case fallback may use %d MB, over the %d MB budget", fallbackTotal, jobMemoryBudgetMB)
 	}
 }

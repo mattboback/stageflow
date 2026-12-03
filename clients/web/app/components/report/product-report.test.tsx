@@ -183,8 +183,8 @@ describe('product report priorities', () => {
 		expect(within(groups).getByText('Blind users')).toBeTruthy();
 		expect(within(groups).getByText('Low-vision users')).toBeTruthy();
 		const fixPane = screen.getByRole('tabpanel');
-		const note = screen.getByLabelText('Review note (optional)');
-		expect(fixPane.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		const copyMd = screen.getByRole('button', { name: /Copy as Markdown/i });
+		expect(fixPane.compareDocumentPosition(copyMd) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
 		view.rerender(
 			<IssueDetailModal

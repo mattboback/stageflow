@@ -10,10 +10,11 @@ import (
 
 // ResourceLimits configures container resource constraints.
 type ResourceLimits struct {
-	MemoryLimitMB int64 `json:"memory_limit_mb,omitempty"` // Memory limit in MB
-	MemorySwapMB  int64 `json:"memory_swap_mb,omitempty"`  // Memory + swap limit (same as memory to disable swap)
-	CPUQuota      int64 `json:"cpu_quota,omitempty"`       // CPU quota in microseconds per period
-	CPUPeriod     int64 `json:"cpu_period,omitempty"`      // CPU period (default 100000)
+	MemoryLimitMB int64  `json:"memory_limit_mb,omitempty"` // Memory limit in MB
+	MemorySwapMB  int64  `json:"memory_swap_mb,omitempty"`  // Memory + swap limit (same as memory to disable swap)
+	CPUQuota      int64  `json:"cpu_quota,omitempty"`       // CPU quota in microseconds per period
+	CPUPeriod     int64  `json:"cpu_period,omitempty"`      // CPU period (default 100000)
+	CPUShares     uint64 `json:"cpu_shares,omitempty"`      // Relative cgroup CPU weight under contention
 }
 
 // ContainerCreateRequest models the subset of the Podman Libpod create API StageFlow needs.
@@ -307,10 +308,17 @@ func containerResourceLimits(requested *ResourceLimits) map[string]any {
 		limits["memory"] = memory
 	}
 
-	if requested.CPUQuota > 0 {
-		cpu := map[string]int64{"quota": requested.CPUQuota}
-		if requested.CPUPeriod > 0 {
-			cpu["period"] = requested.CPUPeriod
+	if requested.CPUQuota > 0 || requested.CPUShares > 0 {
+		cpu := map[string]any{}
+		if requested.CPUQuota > 0 {
+			cpu["quota"] = requested.CPUQuota
+			if requested.CPUPeriod > 0 {
+				cpu["period"] = requested.CPUPeriod
+			}
+		}
+
+		if requested.CPUShares > 0 {
+			cpu["shares"] = requested.CPUShares
 		}
 
 		limits["cpu"] = cpu

@@ -3,7 +3,7 @@ import type { Page } from 'playwright';
 const NETWORKIDLE_TIMEOUT_MS = 5_000;
 const SETTLE_TIMEOUT_MS = 10_000;
 const NETWORK_QUIET_MS = 500;
-const TEXT_STABLE_MS = 1_000;
+export const TEXT_STABLE_MS = 300;
 const POLL_MS = 100;
 
 /**
@@ -11,12 +11,11 @@ const POLL_MS = 100;
  * `domcontentloaded`, where a single-page app is still an empty shell: reading the
  * DOM then reports zero words, no `<h1>` and no links.
  *
- * Playwright's `networkidle` fires once and cannot be awaited again. When script
- * start-up is slow it fires before the app requests its data, and the page reads
- * "Loading…" for as long as that request takes. So after it, requests are counted
- * here: the page is settled once none has been in flight for half a second and the
- * visible text has then held still for a second with no new request. Everything is
- * bounded because sites with sockets or long polling never go quiet.
+ * Attaches an in-page DOM/text mutation tracker *before* `waitForLoadState('networkidle')`
+ * so Playwright's 500ms network-quiet window and the 300ms DOM-stability window overlap
+ * instead of running back-to-back. If new requests or DOM mutations arrive after
+ * `networkidle`, the loop continues until both network and DOM are quiet or the
+ * 10-second bound expires.
  */
 export async function waitForPageSettled(page: Page): Promise<void> {
 	let inFlight = 0;
@@ -38,6 +37,7 @@ export async function waitForPageSettled(page: Page): Promise<void> {
 	const deadline = Date.now() + SETTLE_TIMEOUT_MS;
 
 	try {
+		await installMutationTracker(page);
 		await withTimeout(page.waitForLoadState('networkidle'), NETWORKIDLE_TIMEOUT_MS);
 
 		while (Date.now() < deadline) {
@@ -59,22 +59,64 @@ export async function waitForPageSettled(page: Page): Promise<void> {
 	}
 }
 
+async function installMutationTracker(page: Page): Promise<void> {
+	if (typeof page.evaluate !== 'function') {
+		return;
+	}
+	await page
+		.evaluate(() => {
+			const state = window as unknown as {
+				__sfTextLength?: number;
+				__sfTextSince?: number;
+				__sfObserver?: MutationObserver;
+			};
+			state.__sfObserver?.disconnect();
+			const now = Date.now();
+			const body = document.body as HTMLElement | null;
+			state.__sfTextLength = body ? body.innerText.length : 0;
+			state.__sfTextSince = now;
+			const observer = new MutationObserver(() => {
+				state.__sfTextSince = Date.now();
+			});
+			const root = (document.documentElement as HTMLElement | null) ?? body;
+			if (root) {
+				observer.observe(root, {
+					childList: true,
+					subtree: true,
+					characterData: true
+				});
+				state.__sfObserver = observer;
+			}
+		})
+		.catch(() => undefined);
+}
+
 async function waitForStableText(page: Page, timeoutMs: number): Promise<void> {
 	await page
 		.waitForFunction(
 			(stableMs) => {
-				const state = window as unknown as { __sfTextLength?: number; __sfTextSince?: number };
-				const length = document.body.innerText.length;
+				const state = window as unknown as {
+					__sfTextLength?: number;
+					__sfTextSince?: number;
+					__sfObserver?: MutationObserver;
+				};
+				const body = document.body as HTMLElement | null;
+				const length = body ? body.innerText.length : 0;
 				const now = Date.now();
 				if (state.__sfTextLength !== length) {
 					state.__sfTextLength = length;
 					state.__sfTextSince = now;
 					return false;
 				}
-				return now - (state.__sfTextSince ?? now) >= stableMs;
+				const stable = now - (state.__sfTextSince ?? now) >= stableMs;
+				if (stable) {
+					state.__sfObserver?.disconnect();
+					delete state.__sfObserver;
+				}
+				return stable;
 			},
 			TEXT_STABLE_MS,
-			{ polling: 250, timeout: Math.max(timeoutMs, 1) }
+			{ polling: 100, timeout: Math.max(timeoutMs, 1) }
 		)
 		.catch(() => undefined);
 }

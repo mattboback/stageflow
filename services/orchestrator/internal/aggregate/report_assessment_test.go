@@ -59,3 +59,21 @@ func TestStagingAssessmentRetainsRawObservationsAndPendingReviews(t *testing.T) 
 		t.Fatalf("other crawl failures were suppressed: %+v", staging)
 	}
 }
+
+func TestStagingAssessmentMarksSEOIndexingRestrictionsExpected(t *testing.T) {
+	summary := report.ReportSummary{Score: intPtr(82)}
+	seoIndexingIssues := []report.IssueDetail{
+		{Id: "seo-1", Scanner: "seo", RuleId: "seo-noindex-detected", Severity: report.IssueSeveritySerious},
+		{Id: "seo-2", Scanner: "seo", RuleId: "seo-robots-blocks-indexing", Severity: report.IssueSeveritySerious},
+	}
+
+	seoStaging := buildAssessment("staging", seoIndexingIssues, summary, 1)
+	if seoStaging.Expected != 2 || seoStaging.Actionable != 0 || seoStaging.Score == nil || *seoStaging.Score != 100 {
+		t.Fatalf("expected staging SEO indexing restrictions to be marked expected: %+v", seoStaging)
+	}
+
+	seoProd := buildAssessment("production", seoIndexingIssues, summary, 1)
+	if seoProd.Expected != 0 || seoProd.Actionable != 2 {
+		t.Fatalf("expected production SEO indexing restrictions to remain actionable: %+v", seoProd)
+	}
+}

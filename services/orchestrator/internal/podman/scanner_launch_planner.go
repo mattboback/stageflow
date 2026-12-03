@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 
+	"github.com/mattboback/stageflow/internal/jobstore"
 	"github.com/mattboback/stageflow/libs/go/logging"
 	"github.com/mattboback/stageflow/libs/go/models"
 	"github.com/mattboback/stageflow/libs/go/provenance"
@@ -16,6 +19,11 @@ import (
 const (
 	PodNetnsModeBridge       = "bridge"
 	PodNetnsModeHost         = "host"
+	DomSuiteScannerType      = "dom-suite"
+	DomSuiteMemoryMB         = jobstore.DomSuiteMemoryMB
+	DomSuiteCPUs             = 3.0
+	domSuiteCPUShares        = 1024
+	lighthouseCPUShares      = 512
 	defaultPageLoadTimeoutMs = 15_000
 	defaultScannerUser       = "65532"
 )
@@ -42,7 +50,8 @@ type ScannerResourceLimits struct {
 	MemoryLimitMB int64
 	MemorySwapMB  int64
 	// CPUQuota is microseconds of CPU per cpuPeriod.
-	CPUQuota int64
+	CPUQuota  int64
+	CPUShares uint64
 }
 
 // cpuPeriod is the CFS period every job container's CPU quota is measured in.
@@ -54,13 +63,16 @@ func cpuQuota(cores float64) int64 {
 }
 
 type ScannerLaunchPlan struct {
-	Name           string
-	Image          string
-	User           string
-	Env            map[string]string
-	Labels         map[string]string
-	Volumes        []VolumeRequirement
-	ResourceLimits ScannerResourceLimits
+	Name              string
+	Image             string
+	User              string
+	Scanners          []string
+	Env               map[string]string
+	Labels            map[string]string
+	Volumes           []VolumeRequirement
+	ResourceLimits    ScannerResourceLimits
+	WorkspacePrepared bool
+	KnownAbsent       bool
 }
 
 func NewScannerLaunchPlanner(config ScannerLaunchPlannerConfig) *ScannerLaunchPlanner {
@@ -108,11 +120,17 @@ func (p *ScannerLaunchPlanner) Plan(
 		return nil, err
 	}
 
+	var shares uint64
+	if scannerType == "lighthouse" {
+		shares = lighthouseCPUShares
+	}
+
 	return &ScannerLaunchPlan{
-		Name:  fmt.Sprintf("scanner-%s-%s", scannerType, job.ID),
-		Image: p.config.ScannerImage,
-		User:  p.config.DefaultScannerUser,
-		Env:   env,
+		Name:     fmt.Sprintf("scanner-%s-%s", scannerType, job.ID),
+		Image:    p.config.ScannerImage,
+		User:     p.config.DefaultScannerUser,
+		Scanners: []string{scannerType},
+		Env:      env,
 		Labels: map[string]string{
 			"managed_by":   "orchestrator",
 			"job_id":       job.ID,
@@ -137,8 +155,185 @@ func (p *ScannerLaunchPlanner) Plan(
 			MemoryLimitMB: int64(scanner.MaxMemoryMB),
 			MemorySwapMB:  int64(scanner.MaxMemoryMB),
 			CPUQuota:      cpuQuota(scanner.CPUs),
+			CPUShares:     shares,
 		},
 	}, nil
+}
+
+// PlanExecutionUnits groups 2+ first-attempt DOM scanners into one shared
+// dom-suite container while planning lighthouse, single DOM scanners, and
+// Attempt 2 fallback retries as isolated containers.
+func (p *ScannerLaunchPlanner) PlanExecutionUnits(
+	ctx context.Context,
+	job *models.Job,
+	unsettled []string,
+	attempts map[string]int,
+) ([]*ScannerLaunchPlan, error) {
+	if job == nil {
+		return nil, errors.New("job is nil")
+	}
+
+	var (
+		domSuiteScanners   []string
+		standaloneScanners []string
+	)
+
+	for _, scannerType := range unsettled {
+		scanner, ok := scannercatalog.Lookup(scannerType)
+		if !ok || scanner.ID != scannerType {
+			return nil, fmt.Errorf("%q is not a built-in scanner", scannerType)
+		}
+
+		if jobstore.IsDOMSuiteScanner(scannerType) && attempts[scannerType] == 0 {
+			domSuiteScanners = append(domSuiteScanners, scannerType)
+		} else {
+			standaloneScanners = append(standaloneScanners, scannerType)
+		}
+	}
+
+	if len(domSuiteScanners) == 1 {
+		standaloneScanners = append(standaloneScanners, domSuiteScanners[0])
+		domSuiteScanners = nil
+	}
+
+	slices.Sort(domSuiteScanners)
+	slices.Sort(standaloneScanners)
+
+	var plans []*ScannerLaunchPlan
+
+	if len(domSuiteScanners) >= 2 {
+		suitePlan, err := p.planDOMSuite(ctx, job, domSuiteScanners)
+		if err != nil {
+			return nil, err
+		}
+
+		plans = append(plans, suitePlan)
+	}
+
+	for _, scannerType := range standaloneScanners {
+		plan, err := p.Plan(ctx, job, scannerType)
+		if err != nil {
+			return nil, err
+		}
+
+		plans = append(plans, plan)
+	}
+
+	return plans, nil
+}
+
+func (p *ScannerLaunchPlanner) planDOMSuite(
+	ctx context.Context,
+	job *models.Job,
+	scanners []string,
+) (*ScannerLaunchPlan, error) {
+	resultsDir, provenancePath := scannerPaths(job)
+	env := p.baseEnv(ctx, job, DomSuiteScannerType, resultsDir, provenancePath)
+	env["DOM_SUITE_SCANNERS"] = strings.Join(scanners, ",")
+
+	if err := p.applyURLInputs(env, job); err != nil {
+		return nil, err
+	}
+
+	if err := p.applyDOMSuiteOptions(env, job, scanners); err != nil {
+		return nil, err
+	}
+
+	if err := p.applyAuth(env, job); err != nil {
+		return nil, err
+	}
+
+	volumes := make([]VolumeRequirement, 0, len(scanners)+2)
+	volumes = append(
+		volumes,
+		VolumeRequirement{
+			Name:        p.config.DataVolume,
+			Subpath:     "jobs/" + job.ID,
+			Destination: "/job",
+			ReadOnly:    true,
+		},
+		VolumeRequirement{
+			Name:        p.config.DataVolume,
+			Subpath:     "jobs/" + job.ID + "/.shared",
+			Destination: "/out/.shared",
+		},
+	)
+
+	for _, s := range scanners {
+		volumes = append(volumes, VolumeRequirement{
+			Name:        p.config.DataVolume,
+			Subpath:     "jobs/" + job.ID + "/" + s,
+			Destination: "/out/" + s,
+		})
+	}
+
+	joinedScanners := strings.Join(scanners, ",")
+
+	return &ScannerLaunchPlan{
+		Name:     "scanner-dom-suite-" + job.ID,
+		Image:    p.config.ScannerImage,
+		User:     p.config.DefaultScannerUser,
+		Scanners: slices.Clone(scanners),
+		Env:      env,
+		Labels: map[string]string{
+			"managed_by":    "orchestrator",
+			"job_id":        job.ID,
+			"component":     "scanner",
+			"scanner_type":  DomSuiteScannerType,
+			"scanner_types": joinedScanners,
+		},
+		Volumes: volumes,
+		ResourceLimits: ScannerResourceLimits{
+			MemoryLimitMB: DomSuiteMemoryMB,
+			MemorySwapMB:  DomSuiteMemoryMB,
+			CPUQuota:      cpuQuota(DomSuiteCPUs),
+			CPUShares:     domSuiteCPUShares,
+		},
+	}, nil
+}
+
+func (p *ScannerLaunchPlanner) applyDOMSuiteOptions(
+	env map[string]string,
+	job *models.Job,
+	scanners []string,
+) error {
+	if len(job.Config.ScannerConfigs) == 0 {
+		return nil
+	}
+
+	suiteConfigs := make(map[string]map[string]any)
+
+	for _, s := range scanners {
+		if cfg := job.Config.ScannerConfigs[s]; len(cfg) > 0 {
+			suiteConfigs[s] = cfg
+		}
+	}
+
+	if len(suiteConfigs) == 0 {
+		return nil
+	}
+
+	data, err := json.Marshal(suiteConfigs)
+	if err != nil {
+		return fmt.Errorf("marshal dom-suite scanner options: %w", err)
+	}
+
+	env["DOM_SUITE_OPTIONS_JSON"] = string(data)
+
+	return nil
+}
+
+func jobHasAxe(job *models.Job) bool {
+	if slices.Contains(job.ExpectedScanners, "axe") {
+		return true
+	}
+
+	if len(job.ExpectedScanners) == 0 && len(job.Config.Modules) > 0 {
+		selected, err := scannercatalog.Select(job.Config.Modules)
+		return err == nil && slices.Contains(selected, "axe")
+	}
+
+	return false
 }
 
 func scannerPaths(job *models.Job) (string, string) {
@@ -165,6 +360,10 @@ func (p *ScannerLaunchPlanner) baseEnv(
 		"RESULTS_DIR":       resultsDir,
 		"PAGE_LOAD_TIMEOUT": strconv.Itoa(p.config.PageLoadTimeout),
 		"A11Y_SHOT_ENABLED": strconv.FormatBool(job.Config.Screenshot),
+	}
+
+	if jobHasAxe(job) {
+		env["SCAN_HAS_AXE"] = "true"
 	}
 
 	if job.Config.IdentityScope != "" {

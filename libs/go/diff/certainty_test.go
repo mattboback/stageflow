@@ -1,9 +1,11 @@
 package diff
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	report "github.com/mattboback/stageflow/libs/contracts/report/generated/go"
@@ -24,10 +26,18 @@ type certaintyCase struct {
 	} `json:"expected"`
 }
 
+type scoreCase struct {
+	Name          string                      `json:"name"`
+	Viewport      *report.ScanContextViewport `json:"viewport"`
+	ExpectedPages []string                    `json:"expectedPages"`
+	Comparable    bool                        `json:"comparable"`
+}
+
 func TestSharedComparisonCertainty(t *testing.T) {
 	var fixture struct {
-		Baseline report.UnifiedReportV2 `json:"baseline"`
-		Cases    []certaintyCase        `json:"cases"`
+		Baseline   report.UnifiedReportV2 `json:"baseline"`
+		Cases      []certaintyCase        `json:"cases"`
+		ScoreCases []scoreCase            `json:"scoreCases"`
 	}
 
 	data, readErr := os.ReadFile(filepath.Join("..", "..", "..", "qa", "fixtures", "comparison-certainty.json"))
@@ -64,6 +74,61 @@ func TestSharedComparisonCertainty(t *testing.T) {
 			}
 		})
 	}
+
+	for _, scenario := range fixture.ScoreCases {
+		t.Run(scenario.Name, func(t *testing.T) {
+			checkScoreCase(t, fixture.Baseline, scenario)
+		})
+	}
+}
+
+func checkScoreCase(t *testing.T, baseline report.UnifiedReportV2, scenario scoreCase) {
+	t.Helper()
+
+	current := baseline
+	context := *baseline.Meta.ScanContext
+	context.ExpectedPages = scenario.ExpectedPages
+	context.Viewport = scenario.Viewport
+	current.Meta.ScanContext = &context
+	current.Summary.Score = intPtr(82)
+
+	reports := []report.UnifiedReportV2{baseline, current}
+	originals := fixtureJSON(t, reports)
+
+	for i, before := range reports {
+		after := reports[1-i]
+		result := ComputeDiff("before", before, "after", after)
+		assertCertaintyDelta(t, result, 0, 0, 1)
+
+		var want [3]*int
+		if scenario.Comparable {
+			want = [3]*int{
+				before.Summary.Score,
+				after.Summary.Score,
+				intPtr(*after.Summary.Score - *before.Summary.Score),
+			}
+		}
+
+		got := [3]*int{result.Baseline.Score, result.Current.Score, result.Delta.ScoreDelta}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("baseline, current and delta scores = %s, want %s", fixtureJSON(t, got), fixtureJSON(t, want))
+		}
+	}
+
+	if !bytes.Equal(originals, fixtureJSON(t, reports)) {
+		t.Error("comparison mutated the input reports")
+	}
+}
+
+func fixtureJSON(t *testing.T, value any) []byte {
+	t.Helper()
+
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return encoded
 }
 
 func assertCertaintyDelta(t *testing.T, result Result, fixed, newIssues, unchanged int) {
@@ -78,13 +143,8 @@ func assertCertaintyDelta(t *testing.T, result Result, fixed, newIssues, unchang
 func certaintyCurrent(t *testing.T, baseline report.UnifiedReportV2, scenario certaintyCase) report.UnifiedReportV2 {
 	t.Helper()
 
-	encoded, marshalErr := json.Marshal(baseline)
-	if marshalErr != nil {
-		t.Fatal(marshalErr)
-	}
-
 	var current report.UnifiedReportV2
-	if parseErr := json.Unmarshal(encoded, &current); parseErr != nil {
+	if parseErr := json.Unmarshal(fixtureJSON(t, baseline), &current); parseErr != nil {
 		t.Fatal(parseErr)
 	}
 

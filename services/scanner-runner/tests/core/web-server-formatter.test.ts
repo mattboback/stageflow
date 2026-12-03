@@ -92,7 +92,7 @@ describe('WebServerFormatter', () => {
 		const formatter = new WebServerFormatter();
 		const formatted = formatter.format(provenance, results, metadata);
 
-		expect(formatted.version).toBe('2.2.0');
+		expect(formatted.version).toBe('2.3.0');
 		expect(formatted.meta.jobId).toBe('job-123');
 		expect(formatted.meta.baseUrl).toBe('http://localhost:8080');
 
@@ -426,5 +426,111 @@ describe('WebServerFormatter', () => {
 				mime: 'image/webp'
 			}
 		]);
+	});
+
+	it('emits elementsTruncated=false for 0-element issues and forwards v2.3.0 snapshots, scope, and remediation without leaking into scannerData', () => {
+		const provenance: Provenance = {
+			version: '1.0.0',
+			job_id: 'job-v23',
+			base_url: 'https://example.com',
+			pages: [{ id: 'page-1', url: 'https://example.com/', path: '/' }]
+		};
+
+		const results: ScanResults = {
+			jobId: 'job-v23',
+			scanner: 'security-headers',
+			version: '0.2.0',
+			totalPages: 1,
+			startedAt: '2026-12-01T00:00:00Z',
+			completedAt: '2026-12-01T00:00:01Z',
+			durationMs: 1000,
+			pages: [
+				{
+					pageId: 'page-1',
+					url: 'https://example.com/',
+					path: '/',
+					success: true,
+					durationMs: 1000,
+					startedAt: '2026-12-01T00:00:00Z',
+					finishedAt: '2026-12-01T00:00:01Z',
+					seo: {
+						title: 'Example Home',
+						wordCount: 320,
+						internalLinks: 5,
+						externalLinks: 2
+					},
+					securityHeaders: {
+						statusCode: 200,
+						presentHeaders: { 'x-content-type-options': 'nosniff' },
+						missingHeaders: ['content-security-policy']
+					},
+					lighthouseCategories: [{ id: 'seo', title: 'SEO', avgScore: 0.92 }],
+					issues: [
+						{
+							id: 'security-headers-missing-content-security-policy',
+							scanner: 'security-headers',
+							severity: 'serious',
+							category: 'security-headers',
+							scope: 'origin',
+							title: 'Missing Content Security Policy',
+							description: 'CSP missing',
+							remediation: {
+								summary: 'Add CSP header',
+								snippets: [
+									{
+										label: 'Nginx',
+										language: 'nginx',
+										code: 'add_header Content-Security-Policy "default-src \'self\'" always;'
+									}
+								]
+							},
+							metadata: {
+								headerName: 'content-security-policy',
+								scope: 'origin',
+								remediation: { summary: 'should not leak' }
+							}
+						}
+					]
+				}
+			],
+			summary: {
+				totalIssues: 1,
+				bySeverity: { critical: 0, serious: 1, moderate: 0, minor: 0, info: 0 },
+				byCategory: { 'security-headers': 1 },
+				pagesScanned: 1,
+				pagesFailed: 0,
+				pagesWithIssues: 1,
+				avgDurationMs: 1000
+			}
+		};
+
+		const formatted = new WebServerFormatter().format(provenance, results, {
+			name: 'security-headers',
+			version: '0.2.0'
+		});
+
+		expect(formatted.version).toBe('2.3.0');
+		expect(formatted.pages[0]?.seo).toEqual({
+			title: 'Example Home',
+			wordCount: 320,
+			internalLinks: 5,
+			externalLinks: 2
+		});
+		expect(formatted.pages[0]?.securityHeaders).toEqual({
+			statusCode: 200,
+			presentHeaders: { 'x-content-type-options': 'nosniff' },
+			missingHeaders: ['content-security-policy']
+		});
+		expect(formatted.pages[0]?.lighthouseCategories).toEqual([
+			{ id: 'seo', title: 'SEO', avgScore: 0.92 }
+		]);
+
+		const formattedIssue = formatted.issues[0]!;
+		expect(formattedIssue.elementsTruncated).toBe(false);
+		expect(formattedIssue.scope).toBe('origin');
+		expect(formattedIssue.remediation?.snippets?.[0]?.label).toBe('Nginx');
+		expect(formattedIssue.scannerData).toEqual({ headerName: 'content-security-policy' });
+		expect(formattedIssue.scannerData).not.toHaveProperty('scope');
+		expect(formattedIssue.scannerData).not.toHaveProperty('remediation');
 	});
 });

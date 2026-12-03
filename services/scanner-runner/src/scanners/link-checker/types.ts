@@ -10,6 +10,8 @@ export interface LinkInfo {
 	lineNumber?: number;
 	/** CSS selector locating this link in the live DOM, for visual evidence. */
 	selector?: string;
+	/** Outer HTML snippet of the originating `<a ...>` element. */
+	html?: string;
 }
 
 export interface LinkCheckResult {
@@ -22,4 +24,6 @@ export interface LinkCheckResult {
 	isInternal?: boolean;
 	/** CSS selector for the originating anchor, carried through for visual evidence. */
 	selector?: string;
+	/** Outer HTML snippet of the originating `<a ...>` element. */
+	html?: string;
 }

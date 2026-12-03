@@ -12,6 +12,11 @@
 export type ScanProfile = "production" | "staging";
 /**
  * This interface was referenced by `UnifiedReportV2`'s JSON-Schema
+ * via the `definition` "DomainCategory".
+ */
+export type DomainCategory = "accessibility" | "seo" | "security" | "links" | "best-practices";
+/**
+ * This interface was referenced by `UnifiedReportV2`'s JSON-Schema
  * via the `definition` "ScannerStatus".
  */
 export type ScannerStatus = "success" | "partial" | "failed" | "skipped";
@@ -30,6 +35,11 @@ export type UserGroup = "blind" | "low-vision" | "motor" | "cognitive" | "deaf" 
  * via the `definition` "UserImpactSeverity".
  */
 export type UserImpactSeverity = "blocking" | "degraded" | "inconvenient";
+/**
+ * This interface was referenced by `UnifiedReportV2`'s JSON-Schema
+ * via the `definition` "IssueScope".
+ */
+export type IssueScope = "element" | "page" | "origin";
 /**
  * This interface was referenced by `UnifiedReportV2`'s JSON-Schema
  * via the `definition` "ErrorScope".
@@ -120,6 +130,8 @@ export interface ReportSummary {
   pagesScanned: number;
   pagesWithIssues: number;
   lighthouseCategories?: LighthouseCategorySummary[];
+  categoryScores?: CategoryScoreSummary[];
+  passedRulesCount?: number;
 }
 /**
  * This interface was referenced by `UnifiedReportV2`'s JSON-Schema
@@ -140,6 +152,18 @@ export interface LighthouseCategorySummary {
   id: "performance" | "accessibility" | "best-practices" | "seo" | "pwa";
   title: string;
   avgScore: number;
+}
+/**
+ * This interface was referenced by `UnifiedReportV2`'s JSON-Schema
+ * via the `definition` "CategoryScoreSummary".
+ */
+export interface CategoryScoreSummary {
+  category: DomainCategory;
+  label: string;
+  score: number;
+  scoreGrade: string;
+  issueCount: number;
+  passCount?: number;
 }
 /**
  * This interface was referenced by `UnifiedReportV2`'s JSON-Schema
@@ -193,6 +217,9 @@ export interface PageSummary {
   startedAt?: string;
   finishedAt?: string;
   pageOverview?: PageOverview;
+  seo?: PageSEOSnapshot;
+  securityHeaders?: PageSecuritySnapshot;
+  lighthouseCategories?: LighthouseCategorySummary[];
 }
 /**
  * This interface was referenced by `UnifiedReportV2`'s JSON-Schema
@@ -225,6 +252,47 @@ export interface PageOverviewElement {
 }
 /**
  * This interface was referenced by `UnifiedReportV2`'s JSON-Schema
+ * via the `definition` "PageSEOSnapshot".
+ */
+export interface PageSEOSnapshot {
+  title?: string;
+  description?: string;
+  canonical?: string;
+  robots?: string;
+  language?: string;
+  wordCount?: number;
+  ogTags?: {
+    [k: string]: string;
+  };
+  twitterTags?: {
+    [k: string]: string;
+  };
+  headings?: PageSEOHeading[];
+  structuredDataTypes?: string[];
+  internalLinks?: number;
+  externalLinks?: number;
+}
+/**
+ * This interface was referenced by `UnifiedReportV2`'s JSON-Schema
+ * via the `definition` "PageSEOHeading".
+ */
+export interface PageSEOHeading {
+  level: number;
+  text: string;
+}
+/**
+ * This interface was referenced by `UnifiedReportV2`'s JSON-Schema
+ * via the `definition` "PageSecuritySnapshot".
+ */
+export interface PageSecuritySnapshot {
+  statusCode?: number;
+  presentHeaders?: {
+    [k: string]: string;
+  };
+  missingHeaders?: string[];
+}
+/**
+ * This interface was referenced by `UnifiedReportV2`'s JSON-Schema
  * via the `definition` "IssueDetail".
  */
 export interface IssueDetail {
@@ -247,6 +315,8 @@ export interface IssueDetail {
   locationInfo?: LocationInfo;
   userImpact?: UserImpact;
   howToFix?: string;
+  scope?: IssueScope;
+  remediation?: IssueRemediation;
   scannerData?: {
     [k: string]: unknown;
   };
@@ -320,6 +390,26 @@ export interface UserImpact {
 }
 /**
  * This interface was referenced by `UnifiedReportV2`'s JSON-Schema
+ * via the `definition` "IssueRemediation".
+ */
+export interface IssueRemediation {
+  summary?: string;
+  beforeCode?: string;
+  afterCode?: string;
+  language?: string;
+  snippets?: RemediationSnippet[];
+}
+/**
+ * This interface was referenced by `UnifiedReportV2`'s JSON-Schema
+ * via the `definition` "RemediationSnippet".
+ */
+export interface RemediationSnippet {
+  label: string;
+  language: string;
+  code: string;
+}
+/**
+ * This interface was referenced by `UnifiedReportV2`'s JSON-Schema
  * via the `definition` "ReportArtifact".
  */
 export interface ReportArtifact {
@@ -369,4 +459,5 @@ export interface ReportAssessment {
   };
   score?: number;
   scoreGrade?: string;
+  categoryScores?: CategoryScoreSummary[];
 }

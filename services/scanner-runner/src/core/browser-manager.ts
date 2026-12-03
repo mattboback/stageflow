@@ -19,6 +19,7 @@ import { type TargetValidationPolicy, validateTargetURLForPolicy } from './targe
 import {
 	type BrowserConfig,
 	DEFAULT_WAIT_STRATEGY,
+	type NavigationResponseInfo,
 	type PreScanAction,
 	type PreScanActionValue,
 	type ScannerLogger,
@@ -69,16 +70,26 @@ function isHTTPURL(rawURL: string): boolean {
  */
 export class BrowserManager {
 	private readonly navigationStatuses = new WeakMap<Page, number>();
+	private readonly navigationResponses = new WeakMap<Page, NavigationResponseInfo>();
 
 	getNavigationStatus(page: Page): number | undefined {
-		return this.navigationStatuses.get(page);
+		return this.navigationResponses.get(page)?.status ?? this.navigationStatuses.get(page);
 	}
+
+	getNavigationResponse(page: Page): NavigationResponseInfo | undefined {
+		return this.navigationResponses.get(page);
+	}
+
 	private browser: Browser | null = null;
 	private readonly config: BrowserConfig;
+	private readonly routedContexts = new WeakSet<BrowserContext>();
+	private readonly contextPolicies = new WeakMap<BrowserContext, TargetValidationPolicy>();
+	private readonly contextRedactors = new WeakMap<BrowserContext, (value: string) => string>();
+	private readonly pagePolicies = new WeakMap<Page, TargetValidationPolicy>();
 	private readonly pageRedactors = new WeakMap<Page, (value: string) => string>();
+	private readonly navigatingPages = new WeakMap<BrowserContext, Set<Page>>();
 
 	private readonly logger: ScannerLogger;
-	private readonly runtimeValidationRoutes = new WeakSet<Page>();
 	private readonly blockedNavigationErrors = new WeakMap<Page, Error>();
 	private readonly routeErrors = new WeakMap<Page, Error>();
 	private readonly contextRouteErrors = new WeakMap<BrowserContext, Error>();
@@ -170,23 +181,11 @@ export class BrowserManager {
 			bypassCSP: this.config.bypassCSP ?? false,
 			...(storageStatePath !== undefined ? { storageState: storageStatePath } : {})
 		});
+		this.contextPolicies.set(context, targetValidationPolicy);
+		this.contextRedactors.set(context, redact);
 		// Install before any page or auth navigation, including a popup's first
 		// request. Keep the guard installed while page routes drain at teardown.
-		await context.route('**/*', async (route) => {
-			const request = route.request();
-			if (request.serviceWorker()) {
-				await this.completeRoute(undefined, route, 'abort', context, redact);
-				return;
-			}
-			let page: Page | undefined;
-			try {
-				page = request.frame().page();
-			} catch {
-				// Early navigation requests may not have an associated frame yet.
-				// They must still pass the context policy, not fall through unvalidated.
-			}
-			await this.validateBrowserRoute(page, route, targetValidationPolicy, redact, context);
-		});
+		await this.ensureContextTargetValidationRouting(context);
 		return context;
 	}
 
@@ -198,26 +197,74 @@ export class BrowserManager {
 		redact: (value: string) => string = this.pageRedactors.get(page) ?? ((value) => value)
 	): Promise<void> {
 		this.pageRedactors.set(page, redact);
-		await this.ensureRuntimeTargetValidationRouting(page, targetValidationPolicy, redact);
-		this.blockedNavigationErrors.delete(page);
-		await validateTargetURLForPolicy(url, targetValidationPolicy);
+		this.pagePolicies.set(page, targetValidationPolicy);
+		this.navigationStatuses.delete(page);
+		this.navigationResponses.delete(page);
+
+		const context = typeof page.context === 'function' ? page.context() : undefined;
+		let activeSet: Set<Page> | undefined;
+		if (context) {
+			activeSet = this.navigatingPages.get(context);
+			if (!activeSet) {
+				activeSet = new Set<Page>();
+				this.navigatingPages.set(context, activeSet);
+			}
+			activeSet.add(page);
+		}
 
 		const strategy = waitStrategy ?? DEFAULT_WAIT_STRATEGY;
 
-		this.logger.debug('Navigating to page', {
-			url: redact(url),
-			waitStrategy: strategy.type
-		});
-
-		const waitUntil = this.getPlaywrightWaitUntil(strategy);
-
 		try {
+			if (context && typeof context.route === 'function') {
+				await this.ensureContextTargetValidationRouting(context);
+			}
+
+			this.blockedNavigationErrors.delete(page);
+			await validateTargetURLForPolicy(url, targetValidationPolicy);
+
+			this.logger.debug('Navigating to page', {
+				url: redact(url),
+				waitStrategy: strategy.type
+			});
+
+			const waitUntil = this.getPlaywrightWaitUntil(strategy);
+
 			const response = await page.goto(url, {
 				waitUntil,
 				timeout: this.config.pageLoadTimeout
 			});
 			if (response) {
-				this.navigationStatuses.set(page, response.status());
+				const status = response.status();
+				this.navigationStatuses.set(page, status);
+				const headers =
+					typeof response.allHeaders === 'function'
+						? await response
+								.allHeaders()
+								.catch(() => (typeof response.headers === 'function' ? response.headers() : {}))
+						: typeof response.headers === 'function'
+							? response.headers()
+							: {};
+				const redirectChain: string[] = [];
+				if (typeof response.request === 'function') {
+					const chain: string[] = [];
+					let req: ReturnType<typeof response.request> | null = response.request();
+					while (req) {
+						if (typeof req.url === 'function') {
+							chain.unshift(req.url());
+						}
+						req = typeof req.redirectedFrom === 'function' ? req.redirectedFrom() : null;
+					}
+					if (chain.length > 1) {
+						redirectChain.push(...chain.slice(1));
+					}
+				}
+				const responseUrl = typeof response.url === 'function' ? response.url() : page.url() || url;
+				this.navigationResponses.set(page, {
+					status,
+					url: responseUrl,
+					headers,
+					redirectChain
+				});
 			}
 		} catch (err) {
 			const blockedError = this.blockedNavigationErrors.get(page);
@@ -227,6 +274,8 @@ export class BrowserManager {
 			}
 
 			throw err;
+		} finally {
+			activeSet?.delete(page);
 		}
 
 		// Clear any stale route-captured errors from subframe navigations.
@@ -242,19 +291,39 @@ export class BrowserManager {
 		this.assertPageHealthy(page);
 	}
 
-	private async ensureRuntimeTargetValidationRouting(
-		page: Page,
-		targetValidationPolicy: TargetValidationPolicy,
-		redact: (value: string) => string
-	): Promise<void> {
-		if (this.runtimeValidationRoutes.has(page)) {
+	private async ensureContextTargetValidationRouting(context: BrowserContext): Promise<void> {
+		if (this.routedContexts.has(context)) {
 			return;
 		}
 
-		this.runtimeValidationRoutes.add(page);
+		this.routedContexts.add(context);
 
-		await page.route('**/*', async (route: Route) => {
-			await this.validateBrowserRoute(page, route, targetValidationPolicy, redact);
+		await context.route('**/*', async (route: Route) => {
+			const request = route.request();
+			const fallbackRedact = this.contextRedactors.get(context) ?? ((value: string) => value);
+			if (typeof request.serviceWorker === 'function' && request.serviceWorker()) {
+				await this.completeRoute(undefined, route, 'abort', context, fallbackRedact);
+				return;
+			}
+			let page: Page | undefined;
+			try {
+				if (typeof request.frame === 'function') {
+					page = request.frame().page();
+				}
+			} catch {
+				// Early navigation requests may not have an associated frame yet.
+				// They must still pass the context policy, not fall through unvalidated.
+			}
+			if (!page) {
+				const active = this.navigatingPages.get(context);
+				if (active?.size === 1) {
+					page = active.values().next().value;
+				}
+			}
+			const policy = (page ? this.pagePolicies.get(page) : undefined) ??
+				this.contextPolicies.get(context) ?? { allowedOrigins: [] };
+			const redact = (page ? this.pageRedactors.get(page) : undefined) ?? fallbackRedact;
+			await this.validateBrowserRoute(page, route, policy, redact, context);
 		});
 	}
 
@@ -272,7 +341,17 @@ export class BrowserManager {
 
 		const request = route.request();
 		const requestURL = request.url();
-		const isNavigation = request.resourceType() === 'document' && request.isNavigationRequest();
+		const resourceType = request.resourceType();
+		let isMainFrame = true;
+		if (page && typeof request.frame === 'function' && typeof page.mainFrame === 'function') {
+			try {
+				isMainFrame = request.frame() === page.mainFrame();
+			} catch {
+				isMainFrame = false;
+			}
+		}
+		const isNavigation =
+			resourceType === 'document' && request.isNavigationRequest() && isMainFrame;
 		if (isHTTPURL(requestURL)) {
 			try {
 				await validateTargetURLForPolicy(requestURL, targetValidationPolicy);
@@ -283,7 +362,7 @@ export class BrowserManager {
 				}
 
 				this.logger.warn('Blocked browser request', {
-					resourceType: request.resourceType(),
+					resourceType,
 					url: redact(requestURL),
 					error: redact(error.message)
 				});
@@ -291,6 +370,14 @@ export class BrowserManager {
 				await this.completeRoute(page, route, 'abort', context, redact);
 				return;
 			}
+		}
+
+		if (
+			this.config.blockNonVisualAssets &&
+			(resourceType === 'image' || resourceType === 'media' || resourceType === 'font')
+		) {
+			await this.completeRoute(page, route, 'abort', context, redact);
+			return;
 		}
 
 		await this.completeRoute(

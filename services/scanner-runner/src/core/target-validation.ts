@@ -11,12 +11,68 @@ export interface TargetValidationPolicy {
 	allowedOrigins: readonly string[];
 }
 
-const defaultResolver: TargetAddressResolver = {
-	async resolve(hostname: string): Promise<string[]> {
-		const records = await lookup(hostname, { all: true, order: 'verbatim' });
-		return records.map((record) => record.address);
-	}
-};
+const DNS_CACHE_TTL_MS = 30_000;
+const DNS_CACHE_MAX_ENTRIES = 2_000;
+
+export function createCachedAddressResolver(
+	lookupAddresses: (hostname: string) => Promise<string[]>,
+	options?: { ttlMs?: number; maxEntries?: number }
+): TargetAddressResolver & { clearCache: () => void; cacheSize: () => number } {
+	const ttlMs = options?.ttlMs ?? DNS_CACHE_TTL_MS;
+	const maxEntries = options?.maxEntries ?? DNS_CACHE_MAX_ENTRIES;
+	const cache = new Map<string, { expiresAt: number; promise: Promise<string[]> }>();
+
+	return {
+		resolve(hostname: string): Promise<string[]> {
+			const key = hostname.toLowerCase();
+			const now = Date.now();
+			const cached = cache.get(key);
+			if (cached && cached.expiresAt > now) {
+				return cached.promise;
+			}
+			if (cached) {
+				cache.delete(key);
+			}
+
+			if (cache.size >= maxEntries) {
+				for (const [k, v] of cache) {
+					if (v.expiresAt <= now) {
+						cache.delete(k);
+					}
+				}
+				while (cache.size >= maxEntries) {
+					const oldestKey = cache.keys().next().value;
+					if (oldestKey === undefined) {
+						break;
+					}
+					cache.delete(oldestKey);
+				}
+			}
+
+			const promise = lookupAddresses(hostname).catch((err: unknown) => {
+				const current = cache.get(key);
+				if (current?.promise === promise) {
+					cache.delete(key);
+				}
+				throw err;
+			});
+
+			cache.set(key, { expiresAt: now + ttlMs, promise });
+			return promise;
+		},
+		clearCache(): void {
+			cache.clear();
+		},
+		cacheSize(): number {
+			return cache.size;
+		}
+	};
+}
+
+const defaultResolver: TargetAddressResolver = createCachedAddressResolver(async (hostname) => {
+	const records = await lookup(hostname, { all: true, order: 'verbatim' });
+	return records.map((record) => record.address);
+});
 
 const DISALLOWED_IPV4_SUBNETS: readonly { network: string; prefix: number }[] = [
 	{ network: '0.0.0.0', prefix: 8 },

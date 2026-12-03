@@ -8,6 +8,7 @@ import {
 	getSeverityBadgeClass,
 	groupIssuesByRule,
 	humanizeFailureSummary,
+	isOriginScopedIssue,
 	needsHumanReview,
 	scannerLabel,
 	scoreIfFixed,
@@ -15,7 +16,7 @@ import {
 	type ScoreModel
 } from '../../lib/report';
 import type { ScreenshotArtifact } from '../../lib/types/scan';
-import type { IssueDetail, PageSummary } from '../../lib/types/unified-report';
+import type { IssueDetail, IssueGroup, PageSummary } from '../../lib/types/unified-report';
 import { ElementCrop } from './ElementCrop';
 import { ScannerText } from './ScannerText';
 
@@ -32,6 +33,46 @@ interface Props {
 
 const ALL_OF = ['', 'this', 'both', 'all three', 'all four', 'all five'];
 
+function isOriginGroup(group: IssueGroup): boolean {
+	return group.occurrences.length > 0 && group.occurrences.every(isOriginScopedIssue);
+}
+
+function selectBalancedTopGroups(sortedGroups: IssueGroup[], limit = 5): IssueGroup[] {
+	const nonOriginHighSeverityCount = sortedGroups.filter(
+		(group) =>
+			!isOriginGroup(group) && (group.severity === 'critical' || group.severity === 'serious')
+	).length;
+	if (nonOriginHighSeverityCount === 0) {
+		return sortedGroups.slice(0, limit);
+	}
+
+	const maxOriginSlots = nonOriginHighSeverityCount >= 3 ? 1 : 2;
+	const selected: IssueGroup[] = [];
+	const deferredOrigin: IssueGroup[] = [];
+	let originUsed = 0;
+
+	for (const group of sortedGroups) {
+		if (selected.length >= limit) break;
+		if (isOriginGroup(group)) {
+			if (originUsed < maxOriginSlots) {
+				selected.push(group);
+				originUsed += 1;
+			} else {
+				deferredOrigin.push(group);
+			}
+		} else {
+			selected.push(group);
+		}
+	}
+
+	for (const group of deferredOrigin) {
+		if (selected.length >= limit) break;
+		selected.push(group);
+	}
+
+	return selected;
+}
+
 export function FixTheseFirst({
 	issues,
 	onIssueSelect,
@@ -40,14 +81,13 @@ export function FixTheseFirst({
 	pages,
 	screenshots
 }: Props) {
-	const groups = groupIssuesByRule(issues.filter((issue) => !needsHumanReview(issue)))
-		.sort(
-			(a, b) =>
-				compareSeverity(a.severity, b.severity) ||
-				b.pageIds.length - a.pageIds.length ||
-				a.fingerprint.localeCompare(b.fingerprint)
-		)
-		.slice(0, 5);
+	const sortedGroups = groupIssuesByRule(issues.filter((issue) => !needsHumanReview(issue))).sort(
+		(a, b) =>
+			compareSeverity(a.severity, b.severity) ||
+			b.pageIds.length - a.pageIds.length ||
+			a.fingerprint.localeCompare(b.fingerprint)
+	);
+	const groups = selectBalancedTopGroups(sortedGroups, 5);
 	if (groups.length === 0) return null;
 
 	const idsOf = (group: (typeof groups)[number]) => group.occurrences.map((issue) => issue.id);
@@ -63,6 +103,7 @@ export function FixTheseFirst({
 			{
 				group,
 				issue,
+				originWide: isOriginGroup(group),
 				fix: humanizeFailureSummary(generateContextualFix(issue, issue.occurrences?.[0] ?? null)),
 				gain: scoreModel ? scoreIfFixed(scoreModel, idsOf(group)) - scoreModel.score : 0,
 				crop: page && overviewUrl && element ? { page, overviewUrl, element } : null
@@ -83,7 +124,7 @@ export function FixTheseFirst({
 				</p>
 			)}
 			<ol className={`fix-first__list${withThumbs ? ' fix-first__list--thumbs' : ''}`}>
-				{rows.map(({ group, issue, fix, gain, crop }, index) => (
+				{rows.map(({ group, issue, originWide, fix, gain, crop }, index) => (
 					<li key={group.fingerprint}>
 						<button type="button" className="fix-first__item" onClick={() => onIssueSelect(issue)}>
 							<span className="fix-first__rank num" aria-hidden="true">
@@ -102,7 +143,9 @@ export function FixTheseFirst({
 											ariaLabel=""
 										/>
 									) : (
-										<span className="fix-first__crop fix-first__crop--none">Page-wide</span>
+										<span className="fix-first__crop fix-first__crop--none">
+											{originWide ? 'Origin-wide' : 'Page-wide'}
+										</span>
 									)}
 								</span>
 							)}
@@ -116,8 +159,9 @@ export function FixTheseFirst({
 								<span className="fix-first__meta">
 									<span className={getSeverityBadgeClass(group.severity)}>{group.severity}</span>
 									<span>
-										{group.pageIds.length} affected page{group.pageIds.length === 1 ? '' : 's'} ·{' '}
-										{group.occurrences.length} occurrence{group.occurrences.length === 1 ? '' : 's'}{' '}
+										{originWide
+											? `Origin-wide (${group.pageIds.length} page${group.pageIds.length === 1 ? '' : 's'})`
+											: `${group.pageIds.length} affected page${group.pageIds.length === 1 ? '' : 's'} · ${group.occurrences.length} occurrence${group.occurrences.length === 1 ? '' : 's'}`}{' '}
 										· {scannerLabel(group.scanner)}
 									</span>
 								</span>

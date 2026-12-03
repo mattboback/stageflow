@@ -399,3 +399,40 @@ func TestJobStreamSendsTheQueuePositionOncePerMove(t *testing.T) {
 		}
 	}
 }
+
+type manualJobEvents struct {
+	ch chan struct{}
+}
+
+func (m *manualJobEvents) Subscribe(string) (<-chan struct{}, func()) {
+	return m.ch, func() {}
+}
+
+func TestHandleJobStreamWakesImmediatelyOnJobEventNotification(t *testing.T) {
+	const notifyJobID = "job-notify-123"
+
+	server, _, _ := newTestServer(t)
+	notifier := &manualJobEvents{ch: make(chan struct{}, 1)}
+	server.config.JobEvents = notifier
+
+	testJobs(server).put(scanningURLJob(notifyJobID, scannerTypeAxe))
+
+	eventsCh, done := startJobStream(t, server, notifyJobID)
+	waitForSSEEvent(t, eventsCh, "status")
+
+	start := time.Now()
+
+	testJobs(server).finish(t, notifyJobID, notifyJobID+"/report.json")
+
+	notifier.ch <- struct{}{}
+
+	waitForSSEEvent(t, eventsCh, "update")
+	waitForSSEEvent(t, eventsCh, "done")
+
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("expected immediate SSE wakeup via JobEvents (<500ms), took %v", elapsed)
+	}
+
+	assertStreamClosed(t, eventsCh, time.Second)
+	assertHandlerDone(t, done, time.Second)
+}

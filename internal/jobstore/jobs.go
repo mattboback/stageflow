@@ -6,14 +6,30 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/mattboback/stageflow/libs/go/models"
+	"github.com/mattboback/stageflow/libs/go/scannercatalog"
 )
 
-const QueueCapacity = 5
-const admissionLock = 1937006950
+const (
+	QueueCapacity         = 5
+	DefaultMemoryBudgetMB = 10 * 1024
+	DomSuiteMemoryMB      = 3584
+	ExtractorMemoryMB     = 256
+	admissionLock         = 1937006950
+)
+
+// IsDOMSuiteScanner reports whether name is one of the Playwright DOM scanners
+// eligible to share a dom-suite container on Attempt 1.
+func IsDOMSuiteScanner(name string) bool {
+	switch name {
+	case "axe", "link-checker", "security-headers", "seo":
+		return true
+	default:
+		return false
+	}
+}
 
 var ErrAttemptsExhausted = errors.New("scanner launch attempts exhausted")
 
@@ -86,11 +102,23 @@ func decodeJob(row rowScanner) (*models.Job, error) {
 
 	return j, nil
 }
-func loadScanners(ctx context.Context, tx *sql.Tx, j *models.Job) error {
+func loadScannersBatch(ctx context.Context, tx *sql.Tx, jobs []*models.Job) error {
+	if len(jobs) == 0 {
+		return nil
+	}
+
+	ids := make([]string, len(jobs))
+
+	byID := make(map[string]*models.Job, len(jobs))
+	for i, j := range jobs {
+		ids[i] = j.ID
+		byID[j.ID] = j
+	}
+
 	rows, err := tx.QueryContext(
 		ctx,
-		`SELECT scanner,state,attempts,container_id,pages_scanned,total_issues,critical_issues,serious_issues,moderate_issues,minor_issues,timing_ms,error,results_path FROM job_scanners WHERE job_id=$1 ORDER BY scanner`,
-		j.ID,
+		`SELECT job_id,scanner,state,attempts,container_id,pages_scanned,total_issues,critical_issues,serious_issues,moderate_issues,minor_issues,timing_ms,error,results_path FROM job_scanners WHERE job_id = ANY($1) ORDER BY job_id, scanner`,
+		ids,
 	)
 	if err != nil {
 		return err
@@ -99,12 +127,13 @@ func loadScanners(ctx context.Context, tx *sql.Tx, j *models.Job) error {
 
 	for rows.Next() {
 		var (
-			name, state, container string
-			attempts               int
+			jobID, name, state, container string
+			attempts                      int
 		)
 
 		r := &models.ScannerResult{}
 		if err = rows.Scan(
+			&jobID,
 			&name,
 			&state,
 			&attempts,
@@ -122,6 +151,11 @@ func loadScanners(ctx context.Context, tx *sql.Tx, j *models.Job) error {
 			return err
 		}
 
+		j := byID[jobID]
+		if j == nil {
+			continue
+		}
+
 		r.ScannerType = name
 		r.Success = state == "success" || state == "partial"
 
@@ -137,9 +171,6 @@ func loadScanners(ctx context.Context, tx *sql.Tx, j *models.Job) error {
 
 		if state == "success" || state == "partial" || state == "failed" {
 			j.ScannerResults[name] = r
-		}
-
-		if state == "success" || state == "partial" || state == "failed" {
 			j.CompletedScanners = append(j.CompletedScanners, name)
 		}
 	}
@@ -152,7 +183,7 @@ func getJobTx(ctx context.Context, tx *sql.Tx, id string) (*models.Job, error) {
 		return nil, err
 	}
 
-	if err = loadScanners(ctx, tx, j); err != nil {
+	if err = loadScannersBatch(ctx, tx, []*models.Job{j}); err != nil {
 		return nil, err
 	}
 
@@ -212,10 +243,8 @@ func (d *Database) listJobs(ctx context.Context, where string, args ...any) ([]*
 		return nil, err
 	}
 
-	for _, j := range jobs {
-		if err = loadScanners(ctx, tx, j); err != nil {
-			return nil, err
-		}
+	if err = loadScannersBatch(ctx, tx, jobs); err != nil {
+		return nil, err
 	}
 
 	if err = tx.Commit(); err != nil {
@@ -224,20 +253,11 @@ func (d *Database) listJobs(ctx context.Context, where string, args ...any) ([]*
 
 	return jobs, nil
 }
-func (d *Database) ListJobsByState(ctx context.Context, states ...models.JobState) ([]*models.Job, error) {
-	if len(states) == 0 {
-		return d.listJobs(ctx, "")
-	}
 
-	parts := make([]string, len(states))
-
-	args := make([]any, len(states))
-	for i, state := range states {
-		parts[i] = fmt.Sprintf("$%d", i+1)
-		args[i] = state
-	}
-
-	return d.listJobs(ctx, `WHERE state IN (`+strings.Join(parts, ",")+`)`, args...)
+// ListReconcilableJobs returns every non-terminal job and every terminal job
+// whose pod/workspace cleanup has not finished yet, loading scanner rows in one batch query.
+func (d *Database) ListReconcilableJobs(ctx context.Context) ([]*models.Job, error) {
+	return d.listJobs(ctx, `WHERE state NOT IN ('DONE','FAILED') OR cleanup_pending`)
 }
 func (d *Database) TerminalJobsBefore(ctx context.Context, before time.Time) ([]*models.Job, error) {
 	return d.listJobs(ctx, `WHERE state IN ('DONE','FAILED') AND NOT cleanup_pending AND completed_at<$1`, before)
@@ -401,6 +421,10 @@ func (d *Database) AdmitJob(ctx context.Context, j *models.Job) error {
 		return err
 	}
 
+	if err = notifyJob(ctx, tx, j.ID); err != nil {
+		return err
+	}
+
 	return tx.Commit()
 }
 
@@ -417,8 +441,212 @@ func (d *Database) jobsAhead(ctx context.Context, id string) (int, error) {
 	return ahead, err
 }
 
-//nolint:nilnil // A nil job means the durable queue has no claim available.
+type scannerReservation struct {
+	name     string
+	attempts int
+}
+
+func jobReservedMemoryMB(inputType string, scanners []scannerReservation) int {
+	reserved := 0
+	if inputType == models.JobInputTypeZip {
+		reserved += ExtractorMemoryMB
+	}
+
+	var domScanners []scannerReservation
+
+	for _, s := range scanners {
+		if IsDOMSuiteScanner(s.name) {
+			domScanners = append(domScanners, s)
+			continue
+		}
+
+		if cat, ok := scannercatalog.Lookup(s.name); ok {
+			reserved += cat.MaxMemoryMB
+		}
+	}
+
+	suiteEligible := len(domScanners) >= 2
+	for _, s := range domScanners {
+		if s.attempts > 1 {
+			suiteEligible = false
+			break
+		}
+	}
+
+	if suiteEligible {
+		reserved += DomSuiteMemoryMB
+		return reserved
+	}
+
+	for _, s := range domScanners {
+		if cat, ok := scannercatalog.Lookup(s.name); ok {
+			reserved += cat.MaxMemoryMB
+		}
+	}
+
+	return reserved
+}
+
 func (d *Database) ClaimNext(ctx context.Context) (*models.Job, error) {
+	return d.ClaimNextWithBudget(ctx, DefaultMemoryBudgetMB)
+}
+
+type activeJobInfo struct {
+	id        string
+	state     models.JobState
+	inputType string
+}
+
+func queryActiveJobsForAdmission(
+	ctx context.Context,
+	tx *sql.Tx,
+) ([]activeJobInfo, []string, bool, error) {
+	activeRows, err := tx.QueryContext(
+		ctx,
+		`SELECT id,state,input_type,cleanup_pending FROM jobs WHERE (claimed_at IS NOT NULL AND state NOT IN ('DONE','FAILED')) OR cleanup_pending`,
+	)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	defer activeRows.Close()
+
+	var (
+		activeJobs     []activeJobInfo
+		activeIDs      []string
+		cleanupPending bool
+	)
+
+	for activeRows.Next() {
+		var (
+			info    activeJobInfo
+			cleanup bool
+		)
+		if err = activeRows.Scan(&info.id, &info.state, &info.inputType, &cleanup); err != nil {
+			return nil, nil, false, err
+		}
+
+		if cleanup {
+			cleanupPending = true
+
+			continue
+		}
+
+		if info.state == models.JobStateCompleting {
+			continue
+		}
+
+		activeJobs = append(activeJobs, info)
+		activeIDs = append(activeIDs, info.id)
+	}
+
+	if err = activeRows.Err(); err != nil {
+		return nil, nil, false, err
+	}
+
+	return activeJobs, activeIDs, cleanupPending, nil
+}
+
+func queryActiveScannerReservations(
+	ctx context.Context,
+	tx *sql.Tx,
+	activeIDs []string,
+) (map[string][]scannerReservation, error) {
+	activeScanners := make(map[string][]scannerReservation, len(activeIDs))
+	if len(activeIDs) == 0 {
+		return activeScanners, nil
+	}
+
+	scannerRows, err := tx.QueryContext(
+		ctx,
+		`SELECT job_id,scanner,attempts FROM job_scanners WHERE job_id = ANY($1) AND state IN ('pending','running')`,
+		activeIDs,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer scannerRows.Close()
+
+	for scannerRows.Next() {
+		var (
+			jobID string
+			res   scannerReservation
+		)
+		if err = scannerRows.Scan(&jobID, &res.name, &res.attempts); err != nil {
+			return nil, err
+		}
+
+		activeScanners[jobID] = append(activeScanners[jobID], res)
+	}
+
+	if err = scannerRows.Err(); err != nil {
+		return nil, err
+	}
+
+	return activeScanners, nil
+}
+
+func queryCandidateScannerReservations(
+	ctx context.Context,
+	tx *sql.Tx,
+	candidateID string,
+) ([]scannerReservation, error) {
+	candRows, err := tx.QueryContext(
+		ctx,
+		`SELECT scanner,attempts FROM job_scanners WHERE job_id=$1 AND state IN ('pending','running')`,
+		candidateID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer candRows.Close()
+
+	var candidateScanners []scannerReservation
+
+	for candRows.Next() {
+		var res scannerReservation
+		if err = candRows.Scan(&res.name, &res.attempts); err != nil {
+			return nil, err
+		}
+
+		candidateScanners = append(candidateScanners, res)
+	}
+
+	if err = candRows.Err(); err != nil {
+		return nil, err
+	}
+
+	return candidateScanners, nil
+}
+
+func calculateActiveReservedMB(ctx context.Context, tx *sql.Tx) (int, bool, error) {
+	activeJobs, activeIDs, cleanupPending, err := queryActiveJobsForAdmission(ctx, tx)
+	if err != nil || cleanupPending {
+		return 0, cleanupPending, err
+	}
+
+	activeScanners, err := queryActiveScannerReservations(ctx, tx, activeIDs)
+	if err != nil {
+		return 0, false, err
+	}
+
+	activeReservedMB := 0
+	for _, info := range activeJobs {
+		activeReservedMB += jobReservedMemoryMB(info.inputType, activeScanners[info.id])
+	}
+
+	return activeReservedMB, false, nil
+}
+
+// ClaimNextWithBudget claims the oldest unclaimed PENDING job when active
+// unsettled execution units fit inside budgetMB (and no uncleaned terminal pod
+// holds a cleanup reservation).
+//
+//nolint:nilnil // A nil job means no pending job currently fits within the memory budget.
+func (d *Database) ClaimNextWithBudget(ctx context.Context, budgetMB int) (*models.Job, error) {
+	if budgetMB <= 0 {
+		budgetMB = DefaultMemoryBudgetMB
+	}
+
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -429,20 +657,20 @@ func (d *Database) ClaimNext(ctx context.Context) (*models.Job, error) {
 		return nil, err
 	}
 
-	var active int
-	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE (claimed_at IS NOT NULL AND state NOT IN ('DONE','FAILED')) OR cleanup_pending`).
-		Scan(&active); err != nil {
+	activeReservedMB, cleanupPending, err := calculateActiveReservedMB(ctx, tx)
+	if err != nil || cleanupPending {
 		return nil, err
 	}
 
-	if active > 0 {
-		return nil, nil
-	}
+	var (
+		candidateID        string
+		candidateInputType string
+	)
 
-	var id string
-
-	err = tx.QueryRowContext(ctx, `UPDATE jobs SET claimed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=(SELECT id FROM jobs WHERE state='PENDING' AND claimed_at IS NULL ORDER BY created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED) AND state='PENDING' AND claimed_at IS NULL RETURNING id`).
-		Scan(&id)
+	err = tx.QueryRowContext(
+		ctx,
+		`SELECT id,input_type FROM jobs WHERE state='PENDING' AND claimed_at IS NULL ORDER BY created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED`,
+	).Scan(&candidateID, &candidateInputType)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -451,7 +679,27 @@ func (d *Database) ClaimNext(ctx context.Context) (*models.Job, error) {
 		return nil, err
 	}
 
-	j, err := getJobTx(ctx, tx, id)
+	candidateScanners, err := queryCandidateScannerReservations(ctx, tx, candidateID)
+	if err != nil {
+		return nil, err
+	}
+
+	candidateMB := jobReservedMemoryMB(candidateInputType, candidateScanners)
+	if activeReservedMB > 0 && activeReservedMB+candidateMB > budgetMB {
+		return nil, nil
+	}
+
+	if err = changed(
+		tx.ExecContext(
+			ctx,
+			`UPDATE jobs SET claimed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND state='PENDING' AND claimed_at IS NULL`,
+			candidateID,
+		),
+	); err != nil {
+		return nil, err
+	}
+
+	j, err := getJobTx(ctx, tx, candidateID)
 	if err != nil {
 		return nil, err
 	}
@@ -526,6 +774,10 @@ func (d *Database) BeginStage(ctx context.Context, id string, state models.JobSt
 
 	query += ` WHERE id=$1 AND ` + stateRankSQL + ` <= $3 AND state NOT IN ('DONE','FAILED')`
 	if err = changed(tx.ExecContext(ctx, query, id, state, stateRank(state))); err != nil {
+		return err
+	}
+
+	if err = notifyJob(ctx, tx, id); err != nil {
 		return err
 	}
 
@@ -644,6 +896,10 @@ func (d *Database) RecordScannerResult(ctx context.Context, id, status string, r
 		return err
 	}
 
+	if err = notifyJob(ctx, tx, id); err != nil {
+		return err
+	}
+
 	return tx.Commit()
 }
 
@@ -679,6 +935,10 @@ func (d *Database) UpdateScannerProgress(ctx context.Context, id, name string, p
 			pages,
 		),
 	); err != nil {
+		return err
+	}
+
+	if err = notifyJob(ctx, tx, id); err != nil {
 		return err
 	}
 
@@ -754,6 +1014,10 @@ func (d *Database) MarkTerminal(
 			stateRank(state),
 		),
 	); err != nil {
+		return err
+	}
+
+	if err = notifyJob(ctx, tx, id); err != nil {
 		return err
 	}
 

@@ -16,18 +16,19 @@ const (
 	scannerTypeAxe           = "axe"
 )
 
-func (s *Server) collectJobScreenshots(ctx context.Context, rec *jobstore.JobRecord) []models.ScreenshotArtifact {
+func (s *Server) collectJobScreenshots(
+	ctx context.Context,
+	rec *jobstore.JobRecord,
+	loadedReport *report.UnifiedReportV2,
+) []models.ScreenshotArtifact {
 	var allScreenshots []models.ScreenshotArtifact
 
 	if rec.ReportJSONKey != "" {
-		shots, err := s.extractReportScreenshots(ctx, rec.JobID, rec.ReportJSONKey)
-		if err != nil {
-			logging.Warn(ctx, "Failed to extract screenshots from aggregated report", "error", err)
-
+		if loadedReport == nil {
 			return nil
 		}
 
-		return shots
+		return s.extractScreenshotsFromReport(ctx, rec.JobID, *loadedReport, "")
 	}
 
 	if len(rec.ScannerArtifacts) == 0 {
@@ -114,27 +115,6 @@ func (s *Server) extractScannerScreenshots(
 	}
 
 	return s.extractScreenshotsFromReport(ctx, jobID, results, scannerType), nil
-}
-
-func (s *Server) extractReportScreenshots(
-	ctx context.Context,
-	jobID, reportKey string,
-) ([]models.ScreenshotArtifact, error) {
-	reader, err := s.config.Files.Open(ctx, reportKey)
-	if err != nil {
-		return nil, fmt.Errorf("failed to open report.json: %w", err)
-	}
-
-	defer func() {
-		_ = reader.Close()
-	}()
-
-	var aggReport report.UnifiedReportV2
-	if decodeErr := json.NewDecoder(reader).Decode(&aggReport); decodeErr != nil {
-		return nil, fmt.Errorf("failed to parse report.json: %w", decodeErr)
-	}
-
-	return s.extractScreenshotsFromReport(ctx, jobID, aggReport, ""), nil
 }
 
 func resolveOverviewArtifactV2(

@@ -1,13 +1,26 @@
 /**
  * Scanner Worker
  *
- * Entry point for running scanners in worker mode.
+ * Entry point for running scanners in worker mode (both individual scanners
+ * and the shared-browser `dom-suite` runner).
  */
 
 import type { ManifestConfigSchema } from '@stageflow/contracts-scanner-manifest';
 
-import { type ScannerBase, loadConfigFromEnv, validateConfig } from './core';
-import { type BuiltinScannerRegistry, loadBuiltinScannerRegistry } from './scanners/registry';
+import {
+	DomSuiteRunner,
+	type DomSuiteConstituent,
+	type ScannerBase,
+	loadConfigFromEnv,
+	parseDomSuiteOptionsJson,
+	parseDomSuiteScanners,
+	validateConfig
+} from './core';
+import {
+	BUILTIN_SCANNER_IDS,
+	type BuiltinScannerRegistry,
+	loadBuiltinScannerRegistry
+} from './scanners/registry';
 import { createLogger } from './utils/logger';
 import {
 	assertScannerIdMatchesManifest,
@@ -42,6 +55,118 @@ function getScanner(
 	return resolved;
 }
 
+async function runDomSuiteWorkerMode(): Promise<void> {
+	let requestedIds: ReturnType<typeof parseDomSuiteScanners>;
+	let suiteOptionsByScanner: Record<string, Record<string, unknown>>;
+
+	try {
+		requestedIds = parseDomSuiteScanners(process.env.DOM_SUITE_SCANNERS);
+		suiteOptionsByScanner = parseDomSuiteOptionsJson(process.env.DOM_SUITE_OPTIONS_JSON);
+	} catch (err) {
+		logger.error('Invalid DOM suite environment configuration', {
+			error: err instanceof Error ? err.message : String(err)
+		});
+		process.exit(1);
+	}
+
+	let scannerRegistry: BuiltinScannerRegistry;
+	try {
+		scannerRegistry = await loadBuiltinScannerRegistry({
+			strictValidation: process.env.NODE_ENV === 'production',
+			onlyIds: requestedIds,
+			logger
+		});
+		logger.info('DOM suite scanner manifests loaded', {
+			scanners: scannerRegistry.listIds()
+		});
+	} catch (err) {
+		logger.error('Failed to initialize DOM suite scanner registry', {
+			error: err instanceof Error ? err.message : String(err)
+		});
+		process.exit(1);
+	}
+
+	const baseConfig = loadConfigFromEnv({
+		scannerName: 'dom-suite',
+		defaults: { concurrency: 4 }
+	});
+
+	try {
+		validateConfig(baseConfig);
+	} catch (err) {
+		logger.error('Invalid DOM suite configuration', {
+			error: err instanceof Error ? err.message : String(err)
+		});
+		process.exit(1);
+	}
+
+	const constituents: DomSuiteConstituent[] = [];
+	for (const scannerId of requestedIds) {
+		try {
+			const resolved = getScanner(scannerId, scannerRegistry);
+			const scannerOptions = suiteOptionsByScanner[scannerId];
+
+			if (resolved.manifestConfigSchema !== undefined) {
+				assertScannerOptionsMatchSchema({
+					manifestId: resolved.manifestId,
+					schema: resolved.manifestConfigSchema,
+					options: scannerOptions,
+					strict: scannerRegistry.strictValidation,
+					logger
+				});
+			}
+
+			constituents.push({
+				id: scannerId,
+				scanner: resolved.scanner,
+				...(scannerOptions !== undefined ? { options: scannerOptions } : {})
+			});
+		} catch (err) {
+			logger.error('Failed to prepare constituent DOM scanner', {
+				scanner: scannerId,
+				error: err instanceof Error ? err.message : String(err)
+			});
+			if (
+				scannerRegistry.strictValidation ||
+				!(err instanceof Error && err.message.includes('configSchema'))
+			) {
+				process.exit(1);
+			}
+		}
+	}
+
+	logger.info('Starting shared-browser DOM suite', {
+		jobId: baseConfig.jobId,
+		scanners: constituents.map((c) => c.id),
+		concurrency: baseConfig.concurrency,
+		provenancePath: baseConfig.provenancePath,
+		resultsDir: baseConfig.resultsDir
+	});
+
+	try {
+		const runner = new DomSuiteRunner({ logger });
+		const suiteResult = await runner.run({
+			baseConfig,
+			constituents
+		});
+
+		logger.info('DOM suite completed successfully', {
+			jobId: baseConfig.jobId,
+			scanners: Object.keys(suiteResult.resultsByScanner),
+			durationMs: suiteResult.durationMs
+		});
+
+		process.exit(0);
+	} catch (err) {
+		logger.error('DOM suite failed', {
+			jobId: baseConfig.jobId,
+			error: err instanceof Error ? err.message : String(err),
+			stack: err instanceof Error ? err.stack : undefined
+		});
+		process.exit(1);
+	}
+}
+
 export async function runWorkerMode(): Promise<void> {
 	const scannerType = process.env.SCANNER_TYPE?.trim() ?? 'axe';
 
@@ -50,10 +175,19 @@ export async function runWorkerMode(): Promise<void> {
 		nodeEnv: process.env.NODE_ENV
 	});
 
+	if (scannerType.toLowerCase() === 'dom-suite') {
+		await runDomSuiteWorkerMode();
+		return;
+	}
+
+	const normalizedType = scannerType.toLowerCase();
+	const isDirectBuiltinId = (BUILTIN_SCANNER_IDS as readonly string[]).includes(normalizedType);
+
 	let scannerRegistry: BuiltinScannerRegistry;
 	try {
 		scannerRegistry = await loadBuiltinScannerRegistry({
 			strictValidation: process.env.NODE_ENV === 'production',
+			...(isDirectBuiltinId ? { onlyIds: [normalizedType] } : {}),
 			logger
 		});
 		logger.info('Built-in scanner registry loaded', {

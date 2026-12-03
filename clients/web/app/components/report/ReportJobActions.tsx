@@ -92,6 +92,9 @@ export function ReportJobActions({
 				)}
 				<div className="report-job-actions__buttons">
 					{exportAction}
+					<button className="btn btn--ghost btn--sm" type="button" onClick={() => window.print()}>
+						Print / PDF
+					</button>
 					<button
 						className="btn btn--ghost btn--sm"
 						type="button"

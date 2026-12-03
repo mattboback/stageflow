@@ -18,7 +18,7 @@ export default defineConfig({
 		{
 			name: 'offline-fonts',
 			transform(source, id) {
-				if (!id.endsWith('/instrument.css')) return;
+				if (!id.includes('instrument.css')) return;
 				// System font fallbacks keep the report entirely portable without requests.
 				return source.replace(/@font-face\s*\{[^}]*\}/g, '');
 			}

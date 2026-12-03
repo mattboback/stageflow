@@ -1,7 +1,9 @@
 package render
 
 import (
+	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 
 	report "github.com/mattboback/stageflow/libs/contracts/report/generated/go"
@@ -19,7 +21,17 @@ var validCategories = map[string]struct{}{
 	"accessibility":  {},
 	"seo":            {},
 	"security":       {},
+	"links":          {},
 	"best-practices": {},
+}
+
+// FilterOptions configures issue filtering and truncation on a rendered report.
+type FilterOptions struct {
+	MaxIssues  int
+	Severities []string
+	Categories []string
+	Scanners   []string
+	Page       string
 }
 
 func severityRank(value report.IssueSeverity) int {
@@ -67,7 +79,7 @@ func normalizeCategories(values []string) ([]string, error) {
 		category := strings.ToLower(strings.TrimSpace(raw))
 		if _, ok := validCategories[category]; !ok {
 			return nil, fmt.Errorf(
-				"invalid category %q (expected accessibility, seo, security, or best-practices)",
+				"invalid category %q (expected accessibility, seo, security, links, or best-practices)",
 				strings.TrimSpace(raw),
 			)
 		}
@@ -76,6 +88,84 @@ func normalizeCategories(values []string) ([]string, error) {
 	}
 
 	return normalized, nil
+}
+
+func normalizeScanners(values []string) ([]string, error) {
+	if len(values) == 0 {
+		return nil, nil
+	}
+
+	seen := make(map[string]struct{}, len(values))
+	normalized := make([]string, 0, len(values))
+
+	for _, raw := range values {
+		parts := strings.Split(raw, ",")
+		for _, part := range parts {
+			scanner := strings.ToLower(strings.TrimSpace(part))
+			if scanner == "" {
+				return nil, errors.New("scanner filter contains an empty scanner name")
+			}
+
+			if _, exists := seen[scanner]; exists {
+				continue
+			}
+
+			seen[scanner] = struct{}{}
+			normalized = append(normalized, scanner)
+		}
+	}
+
+	return normalized, nil
+}
+
+// FilterReport validates filter options, filters issues in doc, and returns a
+// shallow copy of doc with sorted/truncated issues alongside filter metadata.
+func FilterReport(
+	doc report.UnifiedReportV2,
+	opts FilterOptions,
+) (report.UnifiedReportV2, IssueFilters, error) {
+	if _, err := normalizeSeverities(opts.Severities); err != nil {
+		return report.UnifiedReportV2{}, IssueFilters{}, err
+	}
+
+	if _, err := normalizeCategories(opts.Categories); err != nil {
+		return report.UnifiedReportV2{}, IssueFilters{}, err
+	}
+
+	scanners, err := normalizeScanners(opts.Scanners)
+	if err != nil {
+		return report.UnifiedReportV2{}, IssueFilters{}, err
+	}
+
+	pageFilter := strings.TrimSpace(opts.Page)
+
+	filtered := doc.Issues
+	if len(opts.Severities) > 0 {
+		filtered = filterBySeverity(filtered, opts.Severities)
+	}
+
+	if len(opts.Categories) > 0 {
+		filtered = filterByCategory(filtered, opts.Categories)
+	}
+
+	if len(scanners) > 0 {
+		filtered = filterByScanner(filtered, scanners)
+	}
+
+	if pageFilter != "" {
+		filtered = filterByPage(filtered, doc.Pages, pageFilter)
+	}
+
+	selectedIssues, filters := selectIssues(filtered, opts.MaxIssues)
+	filters.Severities = opts.Severities
+	filters.Categories = opts.Categories
+	filters.Scanners = scanners
+	filters.Page = pageFilter
+
+	docFiltered := doc
+	docFiltered.Issues = selectedIssues
+
+	return docFiltered, filters, nil
 }
 
 func filterBySeverity(issues []report.IssueDetail, severities []string) []report.IssueDetail {
@@ -113,24 +203,197 @@ func filterByCategory(issues []report.IssueDetail, categories []string) []report
 		return nil
 	}
 
-	allowed := make(map[string]bool, len(normalized))
-	for _, category := range normalized {
-		allowed[category] = true
-	}
-
 	filtered := make([]report.IssueDetail, 0, len(issues))
 	for _, issue := range issues {
-		cat := ""
-		if issue.Category != nil {
-			cat = strings.ToLower(*issue.Category)
-		}
-
-		if allowed[cat] {
+		if matchesAnyCategory(issue, normalized) {
 			filtered = append(filtered, issue)
 		}
 	}
 
 	return filtered
+}
+
+func matchesAnyCategory(issue report.IssueDetail, categories []string) bool {
+	for _, category := range categories {
+		if issueMatchesCategory(issue, category) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func issueMatchesCategory(issue report.IssueDetail, target string) bool {
+	rawCat := ""
+	if issue.Category != nil {
+		rawCat = strings.ToLower(strings.TrimSpace(*issue.Category))
+	}
+
+	scanner := strings.ToLower(strings.TrimSpace(issue.Scanner))
+
+	if rawCat != "" && rawCat == target {
+		return true
+	}
+
+	switch target {
+	case "accessibility":
+		return matchesAccessibilityCategory(rawCat, scanner)
+	case "seo":
+		return matchesSEOCategory(rawCat, scanner)
+	case "security":
+		return matchesSecurityCategory(rawCat, scanner)
+	case "links":
+		return rawCat == "links" || scanner == "link-checker"
+	case "best-practices":
+		return rawCat == "best-practices" || rawCat == "best-practice"
+	default:
+		return false
+	}
+}
+
+func matchesAccessibilityCategory(rawCat, scanner string) bool {
+	if rawCat == "accessibility" || strings.HasPrefix(rawCat, "wcag") {
+		return true
+	}
+
+	return scanner == "axe" && (rawCat == "best-practice" || rawCat == "best-practices")
+}
+
+func matchesSEOCategory(rawCat, scanner string) bool {
+	switch rawCat {
+	case "seo",
+		"meta",
+		"headings",
+		"social",
+		"technical",
+		"content",
+		"images",
+		"structured-data",
+		"indexing",
+		"i18n",
+		"crawler-files":
+		return true
+	default:
+		return rawCat == "" && scanner == "seo"
+	}
+}
+
+func matchesSecurityCategory(rawCat, scanner string) bool {
+	switch rawCat {
+	case "security", "security-headers", "cookies", "mixed-content":
+		return true
+	default:
+		if strings.HasPrefix(rawCat, "security") {
+			return true
+		}
+
+		return rawCat == "" && scanner == "security-headers"
+	}
+}
+
+func issuePrimaryDomain(issue report.IssueDetail) (report.DomainCategory, bool) {
+	switch {
+	case issueMatchesCategory(issue, "accessibility"):
+		return report.DomainCategoryAccessibility, true
+	case issueMatchesCategory(issue, "seo"):
+		return report.DomainCategorySeo, true
+	case issueMatchesCategory(issue, "security"):
+		return report.DomainCategorySecurity, true
+	case issueMatchesCategory(issue, "links"):
+		return report.DomainCategoryLinks, true
+	case issueMatchesCategory(issue, "best-practices"):
+		return report.DomainCategoryBestPractices, true
+	default:
+		return "", false
+	}
+}
+
+func filterByScanner(issues []report.IssueDetail, scanners []string) []report.IssueDetail {
+	if len(scanners) == 0 {
+		return issues
+	}
+
+	allowed := make(map[string]bool, len(scanners))
+	for _, scanner := range scanners {
+		allowed[strings.ToLower(strings.TrimSpace(scanner))] = true
+	}
+
+	filtered := make([]report.IssueDetail, 0, len(issues))
+	for _, issue := range issues {
+		if allowed[strings.ToLower(strings.TrimSpace(issue.Scanner))] {
+			filtered = append(filtered, issue)
+		}
+	}
+
+	return filtered
+}
+
+func filterByPage(
+	issues []report.IssueDetail,
+	pages []report.PageSummary,
+	pageQuery string,
+) []report.IssueDetail {
+	query := strings.TrimSpace(pageQuery)
+	if query == "" {
+		return issues
+	}
+
+	pagePaths := make(map[string]string, len(pages))
+	for _, page := range pages {
+		if page.Path != nil && *page.Path != "" {
+			pagePaths[page.Id] = *page.Path
+		}
+	}
+
+	filtered := make([]report.IssueDetail, 0, len(issues))
+	for _, issue := range issues {
+		if issueMatchesPage(issue, pagePaths[issue.PageId], query) {
+			filtered = append(filtered, issue)
+		}
+	}
+
+	return filtered
+}
+
+func issueMatchesPage(issue report.IssueDetail, recordedPath, query string) bool {
+	pageURL := strings.TrimSpace(issue.PageUrl)
+	pagePath := extractPagePath(pageURL, recordedPath)
+
+	if query == "/" {
+		return pagePath == "/" || pageURL == "/"
+	}
+
+	lowerQuery := strings.ToLower(query)
+	lowerURL := strings.ToLower(pageURL)
+	lowerPath := strings.ToLower(pagePath)
+
+	if lowerURL == lowerQuery || lowerPath == lowerQuery {
+		return true
+	}
+
+	return strings.Contains(lowerURL, lowerQuery) ||
+		(lowerPath != "" && strings.Contains(lowerPath, lowerQuery))
+}
+
+func extractPagePath(pageURL, recordedPath string) string {
+	if recordedPath != "" {
+		return recordedPath
+	}
+
+	parsed, err := url.Parse(pageURL)
+	if err != nil {
+		return ""
+	}
+
+	if parsed.Path != "" {
+		return parsed.Path
+	}
+
+	if parsed.Host != "" {
+		return "/"
+	}
+
+	return ""
 }
 
 func HasIssuesAtOrAbove(issues []report.IssueDetail, threshold string) (bool, error) {

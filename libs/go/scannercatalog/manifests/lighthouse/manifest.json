@@ -23,8 +23,8 @@
 			"headless": true
 		},
 		"resources": {
-			"maxMemoryMB": 2560,
-			"cpus": 2.5
+			"maxMemoryMB": 2048,
+			"cpus": 4.0
 		}
 	},
 	"entry": {

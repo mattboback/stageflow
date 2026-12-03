@@ -41,6 +41,8 @@ type IssueFilters struct {
 	Sort           string   `json:"sort"`
 	Severities     []string `json:"severities,omitempty"`
 	Categories     []string `json:"categories,omitempty"`
+	Scanners       []string `json:"scanners,omitempty"`
+	Page           string   `json:"page,omitempty"`
 }
 
 type ReportEnvelope struct {

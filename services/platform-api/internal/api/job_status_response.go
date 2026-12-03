@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/mattboback/stageflow/internal/jobstore"
+	report "github.com/mattboback/stageflow/libs/contracts/report/generated/go"
 	"github.com/mattboback/stageflow/libs/go/logging"
 	"github.com/mattboback/stageflow/libs/go/models"
 )
@@ -15,16 +16,19 @@ func (s *Server) buildJobStatusResponse(ctx context.Context, rec *jobstore.JobRe
 		return job, nil
 	}
 
+	var loadedReport *report.UnifiedReportV2
+
 	if rec.ReportJSONKey != "" {
-		report, err := s.downloadReport(ctx, rec.JobID, rec.ReportJSONKey)
+		rpt, err := s.downloadReport(ctx, rec.JobID, rec.ReportJSONKey)
 		if err != nil {
 			logging.Warn(ctx, "Failed to normalize completed job issue count from aggregated report", "error", err)
 		} else {
-			job.TotalViolations = report.Summary.TotalIssues
+			job.TotalViolations = rpt.Summary.TotalIssues
+			loadedReport = &rpt
 		}
 	}
 
-	links, err := s.jobFileLinks(ctx, rec)
+	links, err := s.jobFileLinks(ctx, rec, loadedReport)
 	if err != nil {
 		return nil, err
 	}
@@ -38,7 +42,11 @@ func (s *Server) buildJobStatusResponse(ctx context.Context, rec *jobstore.JobRe
 }
 
 // jobFileLinks lists the API routes that serve a finished job's public files.
-func (s *Server) jobFileLinks(ctx context.Context, rec *jobstore.JobRecord) (*models.ArtifactLocation, error) {
+func (s *Server) jobFileLinks(
+	ctx context.Context,
+	rec *jobstore.JobRecord,
+	loadedReport *report.UnifiedReportV2,
+) (*models.ArtifactLocation, error) {
 	links := &models.ArtifactLocation{}
 
 	if _, inJob := jobRelative(rec.JobID, rec.ReportJSONKey); inJob {
@@ -58,7 +66,7 @@ func (s *Server) jobFileLinks(ctx context.Context, rec *jobstore.JobRecord) (*mo
 		links.ScannerArtifacts = scannerFileLinks(ctx, rec)
 	}
 
-	if screenshots := s.collectJobScreenshots(ctx, rec); len(screenshots) > 0 {
+	if screenshots := s.collectJobScreenshots(ctx, rec, loadedReport); len(screenshots) > 0 {
 		links.Screenshots = screenshots
 	}
 

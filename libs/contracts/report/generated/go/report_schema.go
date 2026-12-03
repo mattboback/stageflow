@@ -55,6 +55,110 @@ func (j *BoundingBox) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+type CategoryScoreSummary struct {
+	// Category corresponds to the JSON schema field "category".
+	Category DomainCategory `json:"category"`
+
+	// IssueCount corresponds to the JSON schema field "issueCount".
+	IssueCount int `json:"issueCount"`
+
+	// Label corresponds to the JSON schema field "label".
+	Label string `json:"label"`
+
+	// PassCount corresponds to the JSON schema field "passCount".
+	PassCount *int `json:"passCount,omitempty"`
+
+	// Score corresponds to the JSON schema field "score".
+	Score int `json:"score"`
+
+	// ScoreGrade corresponds to the JSON schema field "scoreGrade".
+	ScoreGrade string `json:"scoreGrade"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *CategoryScoreSummary) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["category"]; raw != nil && !ok {
+		return fmt.Errorf("field category in CategoryScoreSummary: required")
+	}
+	if _, ok := raw["issueCount"]; raw != nil && !ok {
+		return fmt.Errorf("field issueCount in CategoryScoreSummary: required")
+	}
+	if _, ok := raw["label"]; raw != nil && !ok {
+		return fmt.Errorf("field label in CategoryScoreSummary: required")
+	}
+	if _, ok := raw["score"]; raw != nil && !ok {
+		return fmt.Errorf("field score in CategoryScoreSummary: required")
+	}
+	if _, ok := raw["scoreGrade"]; raw != nil && !ok {
+		return fmt.Errorf("field scoreGrade in CategoryScoreSummary: required")
+	}
+	type Plain CategoryScoreSummary
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 0 > plain.IssueCount {
+		return fmt.Errorf("field %s: must be >= %v", "issueCount", 0)
+	}
+	if len(plain.Label) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "label", 1)
+	}
+	if plain.PassCount != nil && 0 > *plain.PassCount {
+		return fmt.Errorf("field %s: must be >= %v", "passCount", 0)
+	}
+	if 100 < plain.Score {
+		return fmt.Errorf("field %s: must be <= %v", "score", 100)
+	}
+	if 0 > plain.Score {
+		return fmt.Errorf("field %s: must be >= %v", "score", 0)
+	}
+	if matched, _ := regexp.MatchString(`^[A-F][+-]?$`, string(plain.ScoreGrade)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "ScoreGrade", `^[A-F][+-]?$`)
+	}
+	*j = CategoryScoreSummary(plain)
+	return nil
+}
+
+type DomainCategory string
+
+const DomainCategoryAccessibility DomainCategory = "accessibility"
+const DomainCategoryBestPractices DomainCategory = "best-practices"
+const DomainCategoryLinks DomainCategory = "links"
+const DomainCategorySecurity DomainCategory = "security"
+const DomainCategorySeo DomainCategory = "seo"
+
+var enumValues_DomainCategory = []interface{}{
+	"accessibility",
+	"seo",
+	"security",
+	"links",
+	"best-practices",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DomainCategory) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_DomainCategory {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_DomainCategory, v)
+	}
+	*j = DomainCategory(v)
+	return nil
+}
+
 type ErrorScope string
 
 const ErrorScopeGlobal ErrorScope = "global"
@@ -179,6 +283,9 @@ type IssueDetail struct {
 	// PageUrl corresponds to the JSON schema field "pageUrl".
 	PageUrl string `json:"pageUrl"`
 
+	// Remediation corresponds to the JSON schema field "remediation".
+	Remediation *IssueRemediation `json:"remediation,omitempty"`
+
 	// RuleId corresponds to the JSON schema field "ruleId".
 	RuleId string `json:"ruleId"`
 
@@ -187,6 +294,9 @@ type IssueDetail struct {
 
 	// ScannerData corresponds to the JSON schema field "scannerData".
 	ScannerData map[string]interface{} `json:"scannerData,omitempty"`
+
+	// Scope corresponds to the JSON schema field "scope".
+	Scope *IssueScope `json:"scope,omitempty"`
 
 	// Severity corresponds to the JSON schema field "severity".
 	Severity IssueSeverity `json:"severity"`
@@ -305,6 +415,55 @@ type IssueOccurrence struct {
 
 	// TextSnippet corresponds to the JSON schema field "textSnippet".
 	TextSnippet *string `json:"textSnippet,omitempty"`
+}
+
+type IssueRemediation struct {
+	// AfterCode corresponds to the JSON schema field "afterCode".
+	AfterCode *string `json:"afterCode,omitempty"`
+
+	// BeforeCode corresponds to the JSON schema field "beforeCode".
+	BeforeCode *string `json:"beforeCode,omitempty"`
+
+	// Language corresponds to the JSON schema field "language".
+	Language *string `json:"language,omitempty"`
+
+	// Snippets corresponds to the JSON schema field "snippets".
+	Snippets []RemediationSnippet `json:"snippets,omitempty"`
+
+	// Summary corresponds to the JSON schema field "summary".
+	Summary *string `json:"summary,omitempty"`
+}
+
+type IssueScope string
+
+const IssueScopeElement IssueScope = "element"
+const IssueScopeOrigin IssueScope = "origin"
+const IssueScopePage IssueScope = "page"
+
+var enumValues_IssueScope = []interface{}{
+	"element",
+	"page",
+	"origin",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *IssueScope) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_IssueScope {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_IssueScope, v)
+	}
+	*j = IssueScope(v)
+	return nil
 }
 
 type IssueSeverity string
@@ -708,10 +867,125 @@ func (j *PageOverview) UnmarshalJSON(value []byte) error {
 	if 0 > plain.PageWidth {
 		return fmt.Errorf("field %s: must be >= %v", "pageWidth", 0)
 	}
-	if len(plain.ScreenshotFilename) < 1 {
-		return fmt.Errorf("field %s length: must be >= %d", "screenshotFilename", 1)
-	}
 	*j = PageOverview(plain)
+	return nil
+}
+
+type PageSEOHeading struct {
+	// Level corresponds to the JSON schema field "level".
+	Level int `json:"level"`
+
+	// Text corresponds to the JSON schema field "text".
+	Text string `json:"text"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *PageSEOHeading) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["level"]; raw != nil && !ok {
+		return fmt.Errorf("field level in PageSEOHeading: required")
+	}
+	if _, ok := raw["text"]; raw != nil && !ok {
+		return fmt.Errorf("field text in PageSEOHeading: required")
+	}
+	type Plain PageSEOHeading
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 6 < plain.Level {
+		return fmt.Errorf("field %s: must be <= %v", "level", 6)
+	}
+	if 1 > plain.Level {
+		return fmt.Errorf("field %s: must be >= %v", "level", 1)
+	}
+	*j = PageSEOHeading(plain)
+	return nil
+}
+
+type PageSEOSnapshot struct {
+	// Canonical corresponds to the JSON schema field "canonical".
+	Canonical *string `json:"canonical,omitempty"`
+
+	// Description corresponds to the JSON schema field "description".
+	Description *string `json:"description,omitempty"`
+
+	// ExternalLinks corresponds to the JSON schema field "externalLinks".
+	ExternalLinks *int `json:"externalLinks,omitempty"`
+
+	// Headings corresponds to the JSON schema field "headings".
+	Headings []PageSEOHeading `json:"headings,omitempty"`
+
+	// InternalLinks corresponds to the JSON schema field "internalLinks".
+	InternalLinks *int `json:"internalLinks,omitempty"`
+
+	// Language corresponds to the JSON schema field "language".
+	Language *string `json:"language,omitempty"`
+
+	// OgTags corresponds to the JSON schema field "ogTags".
+	OgTags map[string]string `json:"ogTags,omitempty"`
+
+	// Robots corresponds to the JSON schema field "robots".
+	Robots *string `json:"robots,omitempty"`
+
+	// StructuredDataTypes corresponds to the JSON schema field "structuredDataTypes".
+	StructuredDataTypes []string `json:"structuredDataTypes,omitempty"`
+
+	// Title corresponds to the JSON schema field "title".
+	Title *string `json:"title,omitempty"`
+
+	// TwitterTags corresponds to the JSON schema field "twitterTags".
+	TwitterTags map[string]string `json:"twitterTags,omitempty"`
+
+	// WordCount corresponds to the JSON schema field "wordCount".
+	WordCount *int `json:"wordCount,omitempty"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *PageSEOSnapshot) UnmarshalJSON(value []byte) error {
+	type Plain PageSEOSnapshot
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if plain.ExternalLinks != nil && 0 > *plain.ExternalLinks {
+		return fmt.Errorf("field %s: must be >= %v", "externalLinks", 0)
+	}
+	if plain.InternalLinks != nil && 0 > *plain.InternalLinks {
+		return fmt.Errorf("field %s: must be >= %v", "internalLinks", 0)
+	}
+	if plain.WordCount != nil && 0 > *plain.WordCount {
+		return fmt.Errorf("field %s: must be >= %v", "wordCount", 0)
+	}
+	*j = PageSEOSnapshot(plain)
+	return nil
+}
+
+type PageSecuritySnapshot struct {
+	// MissingHeaders corresponds to the JSON schema field "missingHeaders".
+	MissingHeaders []string `json:"missingHeaders,omitempty"`
+
+	// PresentHeaders corresponds to the JSON schema field "presentHeaders".
+	PresentHeaders map[string]string `json:"presentHeaders,omitempty"`
+
+	// StatusCode corresponds to the JSON schema field "statusCode".
+	StatusCode *int `json:"statusCode,omitempty"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *PageSecuritySnapshot) UnmarshalJSON(value []byte) error {
+	type Plain PageSecuritySnapshot
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if plain.StatusCode != nil && 0 > *plain.StatusCode {
+		return fmt.Errorf("field %s: must be >= %v", "statusCode", 0)
+	}
+	*j = PageSecuritySnapshot(plain)
 	return nil
 }
 
@@ -731,11 +1005,21 @@ type PageSummary struct {
 	// IssueCount corresponds to the JSON schema field "issueCount".
 	IssueCount int `json:"issueCount"`
 
+	// LighthouseCategories corresponds to the JSON schema field
+	// "lighthouseCategories".
+	LighthouseCategories []LighthouseCategorySummary `json:"lighthouseCategories,omitempty"`
+
 	// PageOverview corresponds to the JSON schema field "pageOverview".
 	PageOverview *PageOverview `json:"pageOverview,omitempty"`
 
 	// Path corresponds to the JSON schema field "path".
 	Path *string `json:"path,omitempty"`
+
+	// SecurityHeaders corresponds to the JSON schema field "securityHeaders".
+	SecurityHeaders *PageSecuritySnapshot `json:"securityHeaders,omitempty"`
+
+	// Seo corresponds to the JSON schema field "seo".
+	Seo *PageSEOSnapshot `json:"seo,omitempty"`
 
 	// StartedAt corresponds to the JSON schema field "startedAt".
 	StartedAt *time.Time `json:"startedAt,omitempty"`
@@ -777,6 +1061,50 @@ func (j *PageSummary) UnmarshalJSON(value []byte) error {
 		return fmt.Errorf("field %s: must be >= %v", "issueCount", 0)
 	}
 	*j = PageSummary(plain)
+	return nil
+}
+
+type RemediationSnippet struct {
+	// Code corresponds to the JSON schema field "code".
+	Code string `json:"code"`
+
+	// Label corresponds to the JSON schema field "label".
+	Label string `json:"label"`
+
+	// Language corresponds to the JSON schema field "language".
+	Language string `json:"language"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *RemediationSnippet) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["code"]; raw != nil && !ok {
+		return fmt.Errorf("field code in RemediationSnippet: required")
+	}
+	if _, ok := raw["label"]; raw != nil && !ok {
+		return fmt.Errorf("field label in RemediationSnippet: required")
+	}
+	if _, ok := raw["language"]; raw != nil && !ok {
+		return fmt.Errorf("field language in RemediationSnippet: required")
+	}
+	type Plain RemediationSnippet
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if len(plain.Code) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "code", 1)
+	}
+	if len(plain.Label) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "label", 1)
+	}
+	if len(plain.Language) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "language", 1)
+	}
+	*j = RemediationSnippet(plain)
 	return nil
 }
 
@@ -827,6 +1155,9 @@ func (j *ReportArtifact) UnmarshalJSON(value []byte) error {
 type ReportAssessment struct {
 	// Actionable corresponds to the JSON schema field "actionable".
 	Actionable int `json:"actionable"`
+
+	// CategoryScores corresponds to the JSON schema field "categoryScores".
+	CategoryScores []CategoryScoreSummary `json:"categoryScores,omitempty"`
 
 	// DispositionByIssue corresponds to the JSON schema field "dispositionByIssue".
 	DispositionByIssue map[string]FindingDisposition `json:"dispositionByIssue"`
@@ -1008,6 +1339,9 @@ type ReportSummary struct {
 	// BySeverity corresponds to the JSON schema field "bySeverity".
 	BySeverity SeverityCounts `json:"bySeverity"`
 
+	// CategoryScores corresponds to the JSON schema field "categoryScores".
+	CategoryScores []CategoryScoreSummary `json:"categoryScores,omitempty"`
+
 	// LighthouseCategories corresponds to the JSON schema field
 	// "lighthouseCategories".
 	LighthouseCategories []LighthouseCategorySummary `json:"lighthouseCategories,omitempty"`
@@ -1017,6 +1351,9 @@ type ReportSummary struct {
 
 	// PagesWithIssues corresponds to the JSON schema field "pagesWithIssues".
 	PagesWithIssues int `json:"pagesWithIssues"`
+
+	// PassedRulesCount corresponds to the JSON schema field "passedRulesCount".
+	PassedRulesCount *int `json:"passedRulesCount,omitempty"`
 
 	// Score corresponds to the JSON schema field "score".
 	Score *int `json:"score,omitempty"`
@@ -1056,6 +1393,9 @@ func (j *ReportSummary) UnmarshalJSON(value []byte) error {
 	}
 	if 0 > plain.PagesWithIssues {
 		return fmt.Errorf("field %s: must be >= %v", "pagesWithIssues", 0)
+	}
+	if plain.PassedRulesCount != nil && 0 > *plain.PassedRulesCount {
+		return fmt.Errorf("field %s: must be >= %v", "passedRulesCount", 0)
 	}
 	if plain.Score != nil && 100 < *plain.Score {
 		return fmt.Errorf("field %s: must be <= %v", "score", 100)

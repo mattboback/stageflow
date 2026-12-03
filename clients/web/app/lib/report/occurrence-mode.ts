@@ -85,7 +85,8 @@ function normalizeOccurrence(
 			: {};
 
 	const target = asOptionalStringArray(source.target);
-	const selector = asOptionalString(source.selector);
+	const rawSelector = asOptionalString(source.selector)?.trim();
+	const selector = rawSelector ? rawSelector : undefined;
 	const html = asOptionalString(source.html);
 	const contextHtml = asOptionalString(source.contextHtml);
 	const ancestorPath = asOptionalString(source.ancestorPath);

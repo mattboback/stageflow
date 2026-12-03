@@ -201,9 +201,13 @@ func TestBuildAggregatedReportSuccess(t *testing.T) {
 		},
 	}
 
-	reportKey, err := aggregator.BuildAggregatedReport(ctx, job)
+	reportKey, totalIssues, err := aggregator.BuildAggregatedReport(ctx, job)
 	if err != nil {
 		t.Fatalf("buildAggregatedReport: %v", err)
+	}
+
+	if totalIssues != 4 {
+		t.Fatalf("expected returned totalIssues=4, got %d", totalIssues)
 	}
 
 	if reportKey != "job-1/report.json" {
@@ -376,9 +380,13 @@ func TestBuildAggregatedReportDedupByScanner(t *testing.T) {
 		},
 	}
 
-	reportKey, err := aggregator.BuildAggregatedReport(ctx, job)
+	reportKey, totalIssues, err := aggregator.BuildAggregatedReport(ctx, job)
 	if err != nil {
 		t.Fatalf("buildAggregatedReport: %v", err)
+	}
+
+	if totalIssues != 1 {
+		t.Fatalf("expected returned totalIssues=1, got %d", totalIssues)
 	}
 
 	reportBytes := mem.files[reportKey]
@@ -461,7 +469,351 @@ func TestBuildAggregatedReportNoSuccess(t *testing.T) {
 		},
 	}
 
-	if _, err := aggregator.BuildAggregatedReport(ctx, job); err == nil {
+	if _, _, err := aggregator.BuildAggregatedReport(ctx, job); err == nil {
 		t.Fatal("expected error when no successful scanners")
 	}
+}
+
+func v23ScannerFixtureDocs(now time.Time) map[string]report.UnifiedReportV2 {
+	originScope := report.IssueScopeOrigin
+	title := "Home"
+	statusCode := 200
+
+	axeDoc := report.UnifiedReportV2{
+		Version: reportVersion,
+		Meta:    report.ReportMeta{JobId: "job-v23", ScannedAt: &now, CompletedAt: &now},
+		Summary: report.ReportSummary{
+			TotalIssues:     1,
+			BySeverity:      report.SeverityCounts{Serious: 1},
+			PagesScanned:    2,
+			PagesWithIssues: 1,
+		},
+		Pages: []report.PageSummary{
+			{
+				Id:         "page-home",
+				Url:        "https://example.com/",
+				IssueCount: 1,
+				PageOverview: &report.PageOverview{
+					ScreenshotFilename: "axe-home.webp",
+					PageWidth:          1000,
+					PageHeight:         2000,
+					Elements: []report.PageOverviewElement{
+						{
+							IssueId: "axe-contrast", RuleId: "color-contrast", Severity: report.IssueSeveritySerious,
+							Selector: ".hero", NodeIndex: 0, X: 100, Y: 200, Width: 300, Height: 40,
+							XPercent: 10, YPercent: 10, WidthPercent: 30, HeightPercent: 2,
+						},
+					},
+				},
+			},
+			{Id: "page-about", Url: "https://example.com/about", IssueCount: 0},
+		},
+		Issues: []report.IssueDetail{
+			{
+				Id: "axe-contrast", Scanner: "axe", RuleId: "color-contrast", Severity: report.IssueSeveritySerious,
+				Title: "Contrast", Description: "Low contrast", PageId: "page-home",
+				PageUrl: "https://example.com/", ElementCount: 1,
+			},
+		},
+		Scanners: []report.ScannerSummary{{
+			Id: "axe", Status: report.ScannerStatusSuccess,
+			Pages: []report.ScannerPageCoverage{{
+				PageId: "page-home", Status: report.ScannerPageCoverageStatusSuccess,
+				Rules: []report.RuleEvaluation{
+					{RuleId: "color-contrast", Outcome: report.RuleEvaluationOutcomeFail},
+					{RuleId: "image-alt", Outcome: report.RuleEvaluationOutcomePass},
+				},
+			}},
+		}},
+	}
+
+	seoDoc := report.UnifiedReportV2{
+		Version: reportVersion,
+		Meta:    report.ReportMeta{JobId: "job-v23", ScannedAt: &now, CompletedAt: &now},
+		Summary: report.ReportSummary{
+			TotalIssues:     2,
+			BySeverity:      report.SeverityCounts{Serious: 1, Moderate: 1},
+			PagesScanned:    2,
+			PagesWithIssues: 1,
+		},
+		Pages: []report.PageSummary{
+			{
+				Id:         "page-home",
+				Url:        "https://example.com/",
+				IssueCount: 2,
+				Seo:        &report.PageSEOSnapshot{Title: &title},
+				PageOverview: &report.PageOverview{
+					ScreenshotFilename: "seo-placeholder.webp",
+					PageWidth:          500,
+					PageHeight:         1000,
+					Elements: []report.PageOverviewElement{
+						{
+							IssueId:       "seo-empty-h",
+							RuleId:        "seo-empty-headings",
+							Severity:      report.IssueSeverityModerate,
+							Selector:      "h2.empty",
+							NodeIndex:     0,
+							X:             50,
+							Y:             100,
+							Width:         100,
+							Height:        20,
+							XPercent:      10,
+							YPercent:      10,
+							WidthPercent:  20,
+							HeightPercent: 2,
+						},
+						{
+							IssueId:       "seo-desc",
+							RuleId:        "seo-missing-description",
+							Severity:      report.IssueSeveritySerious,
+							Selector:      "head",
+							NodeIndex:     0,
+							X:             0,
+							Y:             0,
+							Width:         50,
+							Height:        10,
+							XPercent:      25,
+							YPercent:      50,
+							WidthPercent:  10,
+							HeightPercent: 5,
+						},
+					},
+				},
+			},
+			{Id: "page-about", Url: "https://example.com/about", IssueCount: 0},
+		},
+		Issues: []report.IssueDetail{
+			{
+				Id: "seo-empty-h", Scanner: "seo", RuleId: "seo-empty-headings", Severity: report.IssueSeverityModerate,
+				Title: "Empty heading", Description: "Empty h2", PageId: "page-home",
+				PageUrl: "https://example.com/", ElementCount: 1,
+			},
+			{
+				Id:           "seo-desc",
+				Scanner:      "seo",
+				RuleId:       "seo-missing-description",
+				Severity:     report.IssueSeveritySerious,
+				Title:        "Missing description",
+				Description:  "No meta desc",
+				PageId:       "page-home",
+				PageUrl:      "https://example.com/",
+				ElementCount: 1,
+			},
+		},
+		Scanners: []report.ScannerSummary{{
+			Id: "seo", Status: report.ScannerStatusSuccess,
+			Pages: []report.ScannerPageCoverage{{
+				PageId: "page-home", Status: report.ScannerPageCoverageStatusSuccess,
+				Rules: []report.RuleEvaluation{{RuleId: "seo-title-length", Outcome: report.RuleEvaluationOutcomePass}},
+			}},
+		}},
+	}
+
+	lhDoc := report.UnifiedReportV2{
+		Version: reportVersion,
+		Meta:    report.ReportMeta{JobId: "job-v23", ScannedAt: &now, CompletedAt: &now},
+		Summary: report.ReportSummary{
+			TotalIssues:     2,
+			BySeverity:      report.SeverityCounts{Serious: 1, Moderate: 1},
+			PagesScanned:    2,
+			PagesWithIssues: 1,
+		},
+		Pages: []report.PageSummary{
+			{
+				Id:         "page-home",
+				Url:        "https://example.com/",
+				IssueCount: 2,
+				LighthouseCategories: []report.LighthouseCategorySummary{
+					{Id: report.LighthouseCategorySummaryIdSeo, Title: "SEO", AvgScore: 0.85},
+				},
+			},
+			{Id: "page-about", Url: "https://example.com/about", IssueCount: 0},
+		},
+		Issues: []report.IssueDetail{
+			{
+				Id:           "lh-meta-desc",
+				Scanner:      "lighthouse",
+				RuleId:       "meta-description",
+				Category:     stringPtr("seo"),
+				Severity:     report.IssueSeveritySerious,
+				Title:        "Document lacks meta description",
+				Description:  "Replaced by seo",
+				PageId:       "page-home",
+				PageUrl:      "https://example.com/",
+				ElementCount: 1,
+			},
+			{
+				Id:           "lh-console",
+				Scanner:      "lighthouse",
+				RuleId:       "errors-in-console",
+				Category:     stringPtr("best-practices"),
+				Severity:     report.IssueSeverityModerate,
+				Title:        "Console errors",
+				Description:  "Logged errors",
+				PageId:       "page-home",
+				PageUrl:      "https://example.com/",
+				ElementCount: 1,
+			},
+		},
+		Scanners: []report.ScannerSummary{{Id: "lighthouse", Status: report.ScannerStatusSuccess}},
+	}
+
+	secDoc := report.UnifiedReportV2{
+		Version: reportVersion,
+		Meta:    report.ReportMeta{JobId: "job-v23", ScannedAt: &now, CompletedAt: &now},
+		Summary: report.ReportSummary{
+			TotalIssues:     2,
+			BySeverity:      report.SeverityCounts{Serious: 2},
+			PagesScanned:    2,
+			PagesWithIssues: 2,
+		},
+		Pages: []report.PageSummary{
+			{
+				Id:         "page-about",
+				Url:        "https://example.com/about",
+				IssueCount: 1,
+				SecurityHeaders: &report.PageSecuritySnapshot{
+					StatusCode:     &statusCode,
+					MissingHeaders: []string{"content-security-policy"},
+				},
+			},
+			{
+				Id:         "page-home",
+				Url:        "https://example.com/",
+				IssueCount: 1,
+				SecurityHeaders: &report.PageSecuritySnapshot{
+					StatusCode:     &statusCode,
+					MissingHeaders: []string{"content-security-policy"},
+				},
+			},
+		},
+		Issues: []report.IssueDetail{
+			{
+				Id: "sec-about", Scanner: "security-headers", RuleId: "missing-csp", Scope: &originScope,
+				Severity: report.IssueSeveritySerious, Title: "Missing CSP", Description: "No CSP header",
+				PageId: "page-about", PageUrl: "https://example.com/about", ElementCount: 1,
+			},
+			{
+				Id: "sec-home", Scanner: "security-headers", RuleId: "missing-csp", Scope: &originScope,
+				Severity: report.IssueSeveritySerious, Title: "Missing CSP", Description: "No CSP header",
+				PageId: "page-home", PageUrl: "https://example.com/", ElementCount: 1,
+			},
+		},
+		Scanners: []report.ScannerSummary{{Id: "security-headers", Status: report.ScannerStatusSuccess}},
+	}
+
+	return map[string]report.UnifiedReportV2{
+		"axe":              axeDoc,
+		"seo":              seoDoc,
+		"lighthouse":       lhDoc,
+		"security-headers": secDoc,
+	}
+}
+
+func assertV23HomeOverviewAndSnapshots(t *testing.T, home report.PageSummary) {
+	t.Helper()
+
+	if home.PageOverview == nil || home.PageOverview.ScreenshotFilename != "axe-home.webp" ||
+		len(home.PageOverview.Elements) != 2 {
+		t.Fatalf("unexpected merged PageOverview: %+v", home.PageOverview)
+	}
+
+	if home.PageOverview.Elements[1].IssueId != "seo-desc" ||
+		home.PageOverview.Elements[1].X != 250 ||
+		home.PageOverview.Elements[1].Y != 1000 {
+		t.Fatalf("expected rescaled seo-desc pin (X=250, Y=1000), got %+v", home.PageOverview.Elements[1])
+	}
+
+	if home.Seo == nil || stringValue(home.Seo.Title) != "Home" ||
+		home.SecurityHeaders == nil ||
+		len(home.LighthouseCategories) != 1 {
+		t.Fatalf(
+			"missing merged page snapshots: seo=%+v sec=%+v lh=%+v",
+			home.Seo,
+			home.SecurityHeaders,
+			home.LighthouseCategories,
+		)
+	}
+}
+
+func assertV23OriginDedupAndScores(t *testing.T, total int, out report.UnifiedReportV2) {
+	t.Helper()
+
+	// Kept: axe-contrast, seo-desc, lh-console, sec-home (4 issues).
+	// Suppressed: seo-empty-h (by axe), lh-meta-desc (by seo), sec-about (by origin dedup).
+	if total != 4 || out.Summary.TotalIssues != 4 || len(out.Issues) != 4 {
+		t.Fatalf("expected 4 deduplicated issues, got total=%d issues=%+v", total, out.Issues)
+	}
+
+	var secIssue *report.IssueDetail
+
+	for i := range out.Issues {
+		if out.Issues[i].Scanner == "security-headers" {
+			secIssue = &out.Issues[i]
+		}
+	}
+
+	if secIssue == nil || secIssue.PageUrl != "https://example.com/" ||
+		secIssue.ScannerData["affectedPageCount"] != float64(2) {
+		t.Fatalf("expected origin-scoped issue anchored to root page with affectedPageCount=2, got %+v", secIssue)
+	}
+
+	if out.Summary.PassedRulesCount == nil || *out.Summary.PassedRulesCount != 2 {
+		t.Fatalf("expected PassedRulesCount=2, got %v", out.Summary.PassedRulesCount)
+	}
+
+	if len(out.Summary.CategoryScores) != 4 || out.Assessment == nil || len(out.Assessment.CategoryScores) != 4 {
+		t.Fatalf(
+			"expected 4 present domain categoryScores, got summary=%+v assessment=%+v",
+			out.Summary.CategoryScores,
+			out.Assessment,
+		)
+	}
+}
+
+func TestV23AggregationOriginDedupSEODedupOverviewMergeAndCategoryScores(t *testing.T) {
+	ctx := context.Background()
+	mem := newMemoryFiles()
+	aggregator := New(mem)
+
+	for id, doc := range v23ScannerFixtureDocs(time.Now().UTC()) {
+		raw, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		mem.files["job-v23/"+id+"/results.json"] = raw
+	}
+
+	job := &models.Job{
+		ID:               "job-v23",
+		ExpectedScanners: []string{"axe", "lighthouse", "security-headers", "seo"},
+		ScannerResults: map[string]*models.ScannerResult{
+			"axe": {ScannerType: "axe", ResultsPath: "job-v23/axe/results.json", Success: true},
+			"lighthouse": {
+				ScannerType: "lighthouse",
+				ResultsPath: "job-v23/lighthouse/results.json",
+				Success:     true,
+			},
+			"security-headers": {
+				ScannerType: "security-headers",
+				ResultsPath: "job-v23/security-headers/results.json",
+				Success:     true,
+			},
+			"seo": {ScannerType: "seo", ResultsPath: "job-v23/seo/results.json", Success: true},
+		},
+	}
+
+	key, total, err := aggregator.BuildAggregatedReport(ctx, job)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var out report.UnifiedReportV2
+	if unmarshalErr := json.Unmarshal(mem.files[key], &out); unmarshalErr != nil {
+		t.Fatal(unmarshalErr)
+	}
+
+	assertV23OriginDedupAndScores(t, total, out)
+	assertV23HomeOverviewAndSnapshots(t, out.Pages[0])
 }

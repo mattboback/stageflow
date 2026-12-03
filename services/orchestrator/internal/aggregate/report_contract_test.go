@@ -144,7 +144,7 @@ func TestAggregatedReportValidatesPublicSchema(t *testing.T) {
 		},
 	}
 
-	key, err := New(mem).BuildAggregatedReport(context.Background(), job)
+	key, _, err := New(mem).BuildAggregatedReport(context.Background(), job)
 	if err != nil {
 		t.Fatal(err)
 	}

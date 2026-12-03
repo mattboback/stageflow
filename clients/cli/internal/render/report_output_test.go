@@ -104,9 +104,13 @@ func TestRenderUnifiedReport_Markdown(t *testing.T) {
 
 	output := buf.String()
 	for _, want := range []string{
+		"<!-- stageflow-report -->",
 		"## Scan Summary",
+		"### Domain Sub-Scores",
+		"### Scanner Coverage",
 		"### Findings",
-		"**[critical] Critical issue**",
+		"**[Critical] Critical issue**",
+		"<details>",
 		"[View full report (24h)](http://localhost:8080/scan/job-123/report)",
 	} {
 		if !strings.Contains(output, want) {
@@ -195,13 +199,13 @@ func TestRenderUnifiedReport_TextOccurrences(t *testing.T) {
 	}
 }
 
-func TestRenderUnifiedReport_TextScannerDataIsPrettyPrinted(t *testing.T) {
+func TestRenderUnifiedReport_TextScannerDataHighlights(t *testing.T) {
 	status := apiclient.JobStatus{ID: "job-text-scanner-data", State: apiclient.JobStateDone}
 	doc := testsupport.SampleReport(status.ID)
 
 	doc.Issues = []report.IssueDetail{
 		{
-			Id:       "issue-1",
+			Id:       "issue-seo",
 			Scanner:  "seo",
 			RuleId:   "seo-missing-og-tags",
 			Severity: report.IssueSeverityModerate,
@@ -211,6 +215,52 @@ func TestRenderUnifiedReport_TextScannerDataIsPrettyPrinted(t *testing.T) {
 			ScannerData: map[string]interface{}{
 				"missing": []string{"og:title", "og:description"},
 				"present": []string{},
+			},
+		},
+		{
+			Id:       "issue-contrast",
+			Scanner:  "axe",
+			RuleId:   "color-contrast",
+			Severity: report.IssueSeveritySerious,
+			Title:    "Low contrast",
+			PageId:   "page-1",
+			PageUrl:  "https://example.com",
+			ScannerData: map[string]interface{}{
+				"contrastData": map[string]interface{}{
+					"contrastRatio":         2.07,
+					"expectedContrastRatio": "4.5:1",
+					"fgColor":               "#b4b4b4",
+					"bgColor":               "#ffffff",
+				},
+			},
+		},
+		{
+			Id:       "issue-sec",
+			Scanner:  "security-headers",
+			RuleId:   "missing-csp",
+			Severity: report.IssueSeverityMinor,
+			Title:    "Missing CSP",
+			PageId:   "page-1",
+			PageUrl:  "https://example.com",
+			ScannerData: map[string]interface{}{
+				"headerName": "content-security-policy",
+			},
+		},
+		{
+			Id:       "issue-link",
+			Scanner:  "link-checker",
+			RuleId:   "broken-link",
+			Severity: report.IssueSeveritySerious,
+			Title:    "Broken link",
+			PageId:   "page-1",
+			PageUrl:  "https://example.com",
+			ScannerData: map[string]interface{}{
+				"links": []interface{}{
+					map[string]interface{}{
+						"url":    "https://example.com/404",
+						"status": 404,
+					},
+				},
 			},
 		},
 	}
@@ -224,14 +274,15 @@ func TestRenderUnifiedReport_TextScannerDataIsPrettyPrinted(t *testing.T) {
 	testsupport.RequireNoErr(t, err)
 
 	output := buf.String()
-	if strings.Contains(output, `Details: {"missing"`) {
-		t.Fatalf("Details should not be a single-line JSON blob:\n%s", output)
+	if strings.Contains(output, `"missing": [`) || strings.Contains(output, `"contrastData"`) {
+		t.Fatalf("Details should not dump raw indented JSON:\n%s", output)
 	}
 
 	for _, want := range []string{
-		"  Details:\n",
-		`"missing": [`,
-		`"og:title",`,
+		"Details: missing=og:title, og:description",
+		"Details: contrast 2.07:1 (expected 4.5:1) · fg #b4b4b4 on bg #ffffff",
+		"Details: header=content-security-policy",
+		"Details: https://example.com/404 (HTTP 404)",
 	} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("text output missing %q:\n%s", want, output)
@@ -510,5 +561,200 @@ func TestRenderUnifiedReport_CategoryFilter(t *testing.T) {
 
 	if strings.Contains(output, "SEO issue") {
 		t.Fatalf("filtered output should not contain SEO issue:\n%s", output)
+	}
+}
+
+func TestRenderUnifiedReport_TerminalGroupingSubScoresAndANSI(t *testing.T) {
+	status := apiclient.JobStatus{ID: "job-grouped", State: apiclient.JobStateDone}
+	doc := testsupport.SampleReport(status.ID)
+	passed := 42
+	doc.Summary.PassedRulesCount = &passed
+	doc.Summary.CategoryScores = []report.CategoryScoreSummary{
+		{
+			Category:   report.DomainCategoryAccessibility,
+			Label:      "Accessibility",
+			Score:      92,
+			ScoreGrade: "A",
+			IssueCount: 0,
+		},
+		{
+			Category:   report.DomainCategorySecurity,
+			Label:      "Security",
+			Score:      68,
+			ScoreGrade: "D",
+			IssueCount: 4,
+		},
+	}
+
+	originScope := report.IssueScopeOrigin
+	fixText := "Add a Content-Security-Policy response header."
+	doc.Issues = []report.IssueDetail{
+		{
+			Id:          "csp-1",
+			Scanner:     "security-headers",
+			RuleId:      "missing-csp",
+			Severity:    report.IssueSeverityModerate,
+			Title:       "Missing Content-Security-Policy",
+			Description: "CSP mitigates XSS.",
+			HowToFix:    &fixText,
+			Scope:       &originScope,
+			PageUrl:     "https://example.com/a",
+		},
+		{
+			Id:          "csp-2",
+			Scanner:     "security-headers",
+			RuleId:      "missing-csp",
+			Severity:    report.IssueSeverityModerate,
+			Title:       "Missing Content-Security-Policy",
+			Description: "CSP mitigates XSS.",
+			HowToFix:    &fixText,
+			Scope:       &originScope,
+			PageUrl:     "https://example.com/b",
+		},
+		{
+			Id:          "csp-3",
+			Scanner:     "security-headers",
+			RuleId:      "missing-csp",
+			Severity:    report.IssueSeverityModerate,
+			Title:       "Missing Content-Security-Policy",
+			Description: "CSP mitigates XSS.",
+			HowToFix:    &fixText,
+			Scope:       &originScope,
+			PageUrl:     "https://example.com/c",
+		},
+		{
+			Id:          "csp-4",
+			Scanner:     "security-headers",
+			RuleId:      "missing-csp",
+			Severity:    report.IssueSeverityModerate,
+			Title:       "Missing Content-Security-Policy",
+			Description: "CSP mitigates XSS.",
+			HowToFix:    &fixText,
+			Scope:       &originScope,
+			PageUrl:     "https://example.com/d",
+		},
+	}
+
+	var plainBuf bytes.Buffer
+	testsupport.RequireNoErr(t, UnifiedReport(&plainBuf, "http://localhost:8080", status, doc, Options{
+		Format:         FormatText,
+		MaxIssues:      10,
+		MaxOccurrences: 2,
+	}))
+
+	plain := plainBuf.String()
+	if strings.Contains(plain, "\x1b[") {
+		t.Fatalf("non-TTY buffer must not contain ANSI sequences:\n%s", plain)
+	}
+
+	if strings.Count(plain, "Missing Content-Security-Policy") != 1 {
+		t.Fatalf("expected multi-page rule to be grouped once:\n%s", plain)
+	}
+
+	for _, want := range []string{
+		"Domain scores: Accessibility 92 (A) · Security 68 (D)",
+		"Passed checks: 42",
+		"— 4 issues across 4 pages",
+		"[origin-wide]",
+		"Fix: Add a Content-Security-Policy response header.",
+		"Affected pages (3 of 4):",
+		"... and 1 more page(s)",
+	} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("grouped terminal output missing %q:\n%s", want, plain)
+		}
+	}
+
+	var ansiBuf bytes.Buffer
+
+	_, filters, err := ValidatedIssueSelection(doc, Options{MaxIssues: 10})
+	testsupport.RequireNoErr(t, err)
+	testsupport.RequireNoErr(
+		t,
+		writeSummaryReportWithStyler(
+			&ansiBuf,
+			"http://localhost:8080",
+			status,
+			doc,
+			filters,
+			2,
+			false,
+			newANSIStyler(true),
+		),
+	)
+
+	if !strings.Contains(ansiBuf.String(), "\x1b[") {
+		t.Fatalf("expected ANSI escape sequences when styler enabled:\n%s", ansiBuf.String())
+	}
+}
+
+func TestRenderUnifiedReport_MarkdownDispositionsAndRemediation(t *testing.T) {
+	status := apiclient.JobStatus{ID: "job-md-disp", State: apiclient.JobStateDone}
+	doc := testsupport.SampleReport(status.ID)
+	afterCode := `<meta name="description" content="Acme Ledger billing">`
+	lang := "html"
+
+	doc.Assessment = &report.ReportAssessment{
+		Profile:       report.ScanProfileStaging,
+		Actionable:    1,
+		NeedsReview:   1,
+		Expected:      1,
+		PolicyVersion: "1.0",
+		DispositionByIssue: map[string]report.FindingDisposition{
+			"act-1": report.FindingDispositionActionable,
+			"rev-1": report.FindingDispositionNeedsReview,
+			"exp-1": report.FindingDispositionExpected,
+		},
+	}
+
+	doc.Issues = []report.IssueDetail{
+		{
+			Id:       "act-1",
+			Scanner:  "seo",
+			RuleId:   "seo-meta-description",
+			Severity: report.IssueSeveritySerious,
+			Title:    "Missing meta description",
+			PageUrl:  "https://staging.example.com",
+			Remediation: &report.IssueRemediation{
+				AfterCode: &afterCode,
+				Language:  &lang,
+			},
+		},
+		{
+			Id:       "rev-1",
+			Scanner:  "axe",
+			RuleId:   "color-contrast",
+			Severity: report.IssueSeverityModerate,
+			Title:    "Contrast needs review",
+			PageUrl:  "https://staging.example.com",
+		},
+		{
+			Id:       "exp-1",
+			Scanner:  "seo",
+			RuleId:   "seo-noindex-detected",
+			Severity: report.IssueSeveritySerious,
+			Title:    "Noindex detected on staging",
+			PageUrl:  "https://staging.example.com",
+		},
+	}
+
+	var buf bytes.Buffer
+	testsupport.RequireNoErr(t, UnifiedReport(&buf, "https://stageflow.org", status, doc, Options{
+		Format: FormatMarkdown,
+	}))
+
+	md := buf.String()
+	for _, want := range []string{
+		"<!-- stageflow-report -->",
+		"### Actionable Findings",
+		"### Needs Manual Review",
+		"### Expected (Staging)",
+		"**[Serious] Missing meta description**",
+		"```html",
+		afterCode,
+	} {
+		if !strings.Contains(md, want) {
+			t.Fatalf("markdown missing %q:\n%s", want, md)
+		}
 	}
 }

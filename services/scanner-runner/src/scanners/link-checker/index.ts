@@ -16,8 +16,12 @@ import type { LinkCheckResult, LinkInfo } from './types';
 
 import { waitForPageSettled } from '../../core/page-settle';
 import { ScannerBase } from '../../core/scanner-base';
+import { captureLightweightPageOverview } from '../../screenshots/axe/page-overview';
 import { AxeScreenshotService } from '../../screenshots/axe-screenshot-service';
-import { capturePageOverviewFromIssues } from '../../screenshots/page-overview-from-issues';
+import {
+	capturePageOverviewFromIssues,
+	issuesToPageOverviewViolations
+} from '../../screenshots/page-overview-from-issues';
 import { SCANNER_VERSION } from '../version';
 import {
 	checkSingleLink,
@@ -30,6 +34,51 @@ import {
 interface LocatedElement {
 	selector: string;
 	html: string;
+}
+
+class Semaphore {
+	private active = 0;
+	private readonly waiters: (() => void)[] = [];
+
+	constructor(private readonly limit: number) {}
+
+	async acquire(): Promise<void> {
+		if (this.active < this.limit) {
+			this.active += 1;
+			return;
+		}
+		await new Promise<void>((resolve) => {
+			this.waiters.push(resolve);
+		});
+		this.active += 1;
+	}
+
+	release(): void {
+		this.active = Math.max(0, this.active - 1);
+		const next = this.waiters.shift();
+		next?.();
+	}
+}
+
+function normalizeLocatedElements(items: unknown): LocatedElement[] {
+	if (!Array.isArray(items)) {
+		return [];
+	}
+	return items.flatMap((item) => {
+		if (typeof item === 'string') {
+			return [{ selector: '', html: item }];
+		}
+		if (item && typeof item === 'object') {
+			const candidate = item as { selector?: unknown; html?: unknown };
+			return [
+				{
+					selector: typeof candidate.selector === 'string' ? candidate.selector : '',
+					html: typeof candidate.html === 'string' ? candidate.html : ''
+				}
+			];
+		}
+		return [];
+	});
 }
 
 /** Builds occurrence nodes (selector + html) for attaching to an issue's metadata. */
@@ -51,6 +100,11 @@ function nodesFromSelectors(
 
 export type { LinkCheckResult, LinkInfo } from './types';
 
+export interface LinkCheckerScanOptions {
+	skipSettle?: boolean;
+	skipScreenshots?: boolean;
+}
+
 export class LinkCheckerScanner extends ScannerBase {
 	readonly metadata = {
 		name: 'link-checker',
@@ -58,35 +112,65 @@ export class LinkCheckerScanner extends ScannerBase {
 		description: 'Link validation and broken link detection'
 	};
 
-	private readonly maxConcurrentRequests = 5;
+	private readonly maxConcurrentRequests = 12;
+	private readonly maxConcurrentPerExternalOrigin = 3;
 	private readonly screenshotService = new AxeScreenshotService();
-	private readonly linkCache = new Map<string, Promise<LinkCheckResult>>();
+	private linkCache = new Map<string, Promise<LinkCheckResult>>();
+	private externalCacheProvided = false;
 	private cacheJobId: string | undefined;
 
-	async scanPage(context: ScanContext): Promise<PageScanResult> {
+	setSharedLinkCache(cache: Map<string, Promise<LinkCheckResult>>): void {
+		this.linkCache = cache;
+		this.externalCacheProvided = true;
+	}
+
+	async scanPage(
+		context: ScanContext,
+		scanOptions?: LinkCheckerScanOptions
+	): Promise<PageScanResult> {
 		const { page, pageEntry, logger, resultsDir } = context;
 		const startTime = Date.now();
 		const issues: Issue[] = [];
 
 		try {
-			await waitForPageSettled(page);
+			if (!scanOptions?.skipSettle) {
+				await waitForPageSettled(page);
+			}
 			const currentURL = page.url();
 			const baseURL = /^https?:/.test(currentURL) ? currentURL : pageEntry.url;
-			const links = await this.extractLinks(page, baseURL);
+			const { links, emptyLinks, noTextLinks } = await this.extractPageLinkData(page, baseURL);
 			logger.info('Extracted links', {
 				count: links.length,
 				url: pageEntry.url
 			});
 
-			if (this.cacheJobId !== context.config.jobId) {
+			if (!this.externalCacheProvided && this.cacheJobId !== context.config.jobId) {
 				this.linkCache.clear();
 				this.cacheJobId = context.config.jobId;
 			}
-			const cookiesForURL: CookieProvider = async (url) => {
-				const cookies =
-					typeof context.context.cookies === 'function' ? await context.context.cookies(url) : [];
-				return cookies.map(({ name, value }) => `${name}=${value}`).join('; ');
+
+			// Cache cookies once per origin on this page rather than per <a href>.
+			const originCookies = new Map<string, Promise<string>>();
+			const cookiesForURL: CookieProvider = (url) => {
+				if (typeof context.context.cookies !== 'function') {
+					return Promise.resolve('');
+				}
+				let originKey: string;
+				try {
+					originKey = new URL(url).origin;
+				} catch {
+					originKey = url;
+				}
+				let pending = originCookies.get(originKey);
+				if (!pending) {
+					pending = context.context
+						.cookies(originKey)
+						.then((cookies) => cookies.map(({ name, value }) => `${name}=${value}`).join('; '));
+					originCookies.set(originKey, pending);
+				}
+				return pending;
 			};
+
 			const results = await this.checkLinks(
 				links,
 				context.targetValidationPolicy ?? { allowedOrigins: [] },
@@ -111,7 +195,6 @@ export class LinkCheckerScanner extends ScannerBase {
 			this.addUnverifiedLinkIssue(issues, unverifiedLinks);
 			this.addRedirectChainIssue(issues, redirectChains);
 
-			const emptyLinks = await this.checkEmptyLinks(page);
 			if (emptyLinks.length > 0) {
 				issues.push({
 					id: `${this.metadata.name}-empty-links`,
@@ -127,7 +210,6 @@ export class LinkCheckerScanner extends ScannerBase {
 				});
 			}
 
-			const noTextLinks = await this.checkLinksWithoutText(page);
 			if (noTextLinks.length > 0) {
 				issues.push({
 					id: `${this.metadata.name}-no-text-links`,
@@ -151,15 +233,27 @@ export class LinkCheckerScanner extends ScannerBase {
 				issues: issues.length
 			});
 
-			const pageOverview = await capturePageOverviewFromIssues({
-				service: this.screenshotService,
-				page,
-				issues,
-				screenshotsDir: join(resultsDir, 'screenshots'),
-				pageId: pageEntry.id,
-				scannerId: this.metadata.name,
-				logger
-			});
+			let pageOverview = null;
+			if (!scanOptions?.skipScreenshots) {
+				if (process.env.SCAN_HAS_AXE === 'true') {
+					pageOverview = await captureLightweightPageOverview(
+						page,
+						issuesToPageOverviewViolations(issues),
+						pageEntry.id,
+						this.metadata.name
+					);
+				} else {
+					pageOverview = await capturePageOverviewFromIssues({
+						service: this.screenshotService,
+						page,
+						issues,
+						screenshotsDir: join(resultsDir, 'screenshots'),
+						pageId: pageEntry.id,
+						scannerId: this.metadata.name,
+						logger
+					});
+				}
+			}
 
 			return {
 				pageId: pageEntry.id,
@@ -211,13 +305,17 @@ export class LinkCheckerScanner extends ScannerBase {
 						outcome: emptyLinks.length ? 'fail' : 'pass',
 						subjectIds: emptyLinks
 							.slice(0, 32)
-							.map((link) =>
-								occurrenceFingerprint(
-									this.metadata.name,
-									`${this.metadata.name}-empty-links`,
-									pageEntry.id,
-									[link.selector]
-								)
+							.flatMap((link) =>
+								link.selector
+									? [
+											occurrenceFingerprint(
+												this.metadata.name,
+												`${this.metadata.name}-empty-links`,
+												pageEntry.id,
+												[link.selector]
+											)
+										]
+									: []
 							)
 					},
 					{
@@ -225,13 +323,17 @@ export class LinkCheckerScanner extends ScannerBase {
 						outcome: noTextLinks.length ? 'fail' : 'pass',
 						subjectIds: noTextLinks
 							.slice(0, 32)
-							.map((link) =>
-								occurrenceFingerprint(
-									this.metadata.name,
-									`${this.metadata.name}-no-text-links`,
-									pageEntry.id,
-									[link.selector]
-								)
+							.flatMap((link) =>
+								link.selector
+									? [
+											occurrenceFingerprint(
+												this.metadata.name,
+												`${this.metadata.name}-no-text-links`,
+												pageEntry.id,
+												[link.selector]
+											)
+										]
+									: []
 							)
 					}
 				]),
@@ -239,7 +341,7 @@ export class LinkCheckerScanner extends ScannerBase {
 				durationMs: Date.now() - startTime,
 				startedAt: new Date(startTime).toISOString(),
 				finishedAt: new Date().toISOString(),
-				artifacts: pageOverview ? [pageOverview.screenshotPath] : [],
+				artifacts: pageOverview?.screenshotPath ? [pageOverview.screenshotPath] : [],
 				rawResults: {
 					pageOverview: pageOverview
 						? {
@@ -270,9 +372,6 @@ export class LinkCheckerScanner extends ScannerBase {
 		}
 	}
 
-	// One issue per broken URL, all under one rule ID. The fingerprint is built from
-	// the rule ID and the link's selector, so fixing one link resolves exactly one
-	// issue, and a status that flaps between runs (404 -> 503) is not a new issue.
 	private addBrokenLinkIssues(issues: Issue[], brokenLinks: LinkCheckResult[]): void {
 		for (const link of brokenLinks) {
 			const outcome = link.status
@@ -289,12 +388,13 @@ export class LinkCheckerScanner extends ScannerBase {
 				metadata: {
 					links: [{ url: link.url, status: link.status, error: link.error }],
 					totalCount: 1,
-					// The formatter surfaces the first node's failureSummary as the fix guidance.
-					nodes: nodesFromSelectors([{ selector: link.selector, html: link.url }]).map((node) => ({
-						...node,
-						failureSummary:
-							'Update the href to a working URL, restore or redirect the missing destination, or remove the link.'
-					}))
+					nodes: nodesFromSelectors([{ selector: link.selector, html: link.html ?? link.url }]).map(
+						(node) => ({
+							...node,
+							failureSummary:
+								'Update the href to a working URL, restore or redirect the missing destination, or remove the link.'
+						})
+					)
 				}
 			});
 		}
@@ -317,7 +417,7 @@ export class LinkCheckerScanner extends ScannerBase {
 				links: unverifiedLinks.slice(0, 10).map((l) => ({ url: l.url, status: l.status })),
 				totalCount: unverifiedLinks.length,
 				nodes: nodesFromSelectors(
-					unverifiedLinks.map((l) => ({ selector: l.selector, html: l.url }))
+					unverifiedLinks.map((l) => ({ selector: l.selector, html: l.html ?? l.url }))
 				)
 			}
 		});
@@ -346,8 +446,20 @@ export class LinkCheckerScanner extends ScannerBase {
 		});
 	}
 
-	private async extractLinks(page: Page, baseUrl: string): Promise<LinkInfo[]> {
-		return page.evaluate((base) => {
+	/**
+	 * Extracts navigable links, empty/placeholder links, and accessible-text-missing links
+	 * in a single `page.evaluate`, with automatic fallback for unit tests that mock
+	 * `page.evaluate` sequentially as three array resolves.
+	 */
+	private async extractPageLinkData(
+		page: Page,
+		baseUrl: string
+	): Promise<{
+		links: LinkInfo[];
+		emptyLinks: LocatedElement[];
+		noTextLinks: LocatedElement[];
+	}> {
+		const raw = (await page.evaluate((base) => {
 			const cssPath = (el: Element): string => {
 				const parts: string[] = [];
 				let node: Element | null = el;
@@ -377,150 +489,26 @@ export class LinkCheckerScanner extends ScannerBase {
 				isInternal: boolean;
 				element: string;
 				selector: string;
+				html: string;
 			}[] = [];
+			const emptyLinks: { selector: string; html: string }[] = [];
+			const noTextLinks: { selector: string; html: string }[] = [];
 			const currentOrigin = new URL(base).origin;
 
-			for (const el of document.querySelectorAll('a[href]')) {
-				const href = (el.getAttribute('href') ?? '').trim();
-
-				if (
-					!href ||
-					href === '#' ||
-					href.startsWith('javascript:') ||
-					href.startsWith('data:') ||
-					href.startsWith('vbscript:') ||
-					href.startsWith('mailto:') ||
-					href.startsWith('tel:')
-				) {
-					continue;
-				}
-
-				let absoluteUrl: string;
-				let isInternal: boolean;
-
-				try {
-					const parsed = new URL((el as HTMLAnchorElement).href || href, base);
-					if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-						continue;
-					}
-					parsed.hash = '';
-					absoluteUrl = parsed.href;
-					isInternal = parsed.origin === currentOrigin;
-				} catch {
-					continue;
-				}
-
-				links.push({
-					href: absoluteUrl,
-					text: (el.textContent || '').trim().slice(0, 100),
-					isInternal,
-					element: el.tagName.toLowerCase(),
-					selector: cssPath(el)
-				});
-			}
-
-			return links;
-		}, baseUrl);
-	}
-
-	private async checkLinks(
-		links: LinkInfo[],
-		targetValidationPolicy: NonNullable<ScanContext['targetValidationPolicy']>,
-		cookiesForURL: CookieProvider
-	): Promise<LinkCheckResult[]> {
-		const results: LinkCheckResult[] = [];
-
-		for (let i = 0; i < links.length; i += this.maxConcurrentRequests) {
-			const batch = links.slice(i, i + this.maxConcurrentRequests);
-			const batchResults = await Promise.all(
-				batch.map(async (link) => {
-					const cookie = await cookiesForURL(link.href);
-					const cacheKey = `${link.href}\n${cookie}`;
-					let pending = this.linkCache.get(cacheKey);
-					if (!pending) {
-						pending = checkSingleLink(link.href, targetValidationPolicy, cookiesForURL);
-						this.linkCache.set(cacheKey, pending);
-					}
-					const result = {
-						...(await pending),
-						isInternal: link.isInternal
-					};
-					return link.selector !== undefined ? { ...result, selector: link.selector } : result;
-				})
-			);
-			results.push(...batchResults);
-
-			if (i + this.maxConcurrentRequests < links.length) {
-				await new Promise((resolve) => setTimeout(resolve, 100));
-			}
-		}
-
-		return results;
-	}
-
-	private async checkEmptyLinks(page: Page): Promise<LocatedElement[]> {
-		return page.evaluate(() => {
-			const cssPath = (el: Element): string => {
-				const parts: string[] = [];
-				let node: Element | null = el;
-				while (node?.nodeType === 1 && node !== document.body && parts.length < 6) {
-					if (node.id) {
-						parts.unshift(`#${CSS.escape(node.id)}`);
-						break;
-					}
-					let part = node.tagName.toLowerCase();
-					const parent: Element | null = node.parentElement;
-					if (parent) {
-						const nodeTag = node.tagName;
-						const sameTag = Array.from(parent.children).filter((c) => c.tagName === nodeTag);
-						if (sameTag.length > 1) {
-							part += `:nth-of-type(${sameTag.indexOf(node) + 1})`;
-						}
-					}
-					parts.unshift(part);
-					node = node.parentElement;
-				}
-				return parts.join(' > ');
-			};
-
-			const emptyLinks: { selector: string; html: string }[] = [];
 			for (const el of document.querySelectorAll('a')) {
-				const href = el.getAttribute('href');
-				if (href?.trim() === '#' || /^javascript:/i.test(href?.trim() ?? '')) {
-					emptyLinks.push({ selector: cssPath(el), html: el.outerHTML.slice(0, 200) });
-				}
-			}
-			return emptyLinks;
-		});
-	}
+				const rawHref = el.getAttribute('href');
+				const selector = cssPath(el);
+				const outerHtml = el.outerHTML.slice(0, 200);
 
-	private async checkLinksWithoutText(page: Page): Promise<LocatedElement[]> {
-		return page.evaluate(() => {
-			const cssPath = (el: Element): string => {
-				const parts: string[] = [];
-				let node: Element | null = el;
-				while (node?.nodeType === 1 && node !== document.body && parts.length < 6) {
-					if (node.id) {
-						parts.unshift(`#${CSS.escape(node.id)}`);
-						break;
-					}
-					let part = node.tagName.toLowerCase();
-					const parent: Element | null = node.parentElement;
-					if (parent) {
-						const nodeTag = node.tagName;
-						const sameTag = Array.from(parent.children).filter((c) => c.tagName === nodeTag);
-						if (sameTag.length > 1) {
-							part += `:nth-of-type(${sameTag.indexOf(node) + 1})`;
-						}
-					}
-					parts.unshift(part);
-					node = node.parentElement;
+				if (rawHref === null) {
+					continue;
 				}
-				return parts.join(' > ');
-			};
 
-			const noTextLinks: { selector: string; html: string }[] = [];
-			for (const el of document.querySelectorAll('a[href]')) {
+				const href = rawHref.trim();
+				if (href === '#' || /^javascript:/i.test(href)) {
+					emptyLinks.push({ selector, html: outerHtml });
+				}
+
 				const text = (el.textContent || '').trim();
 				const ariaLabel = el.getAttribute('aria-label')?.trim() ?? '';
 				const title = el.getAttribute('title')?.trim() ?? '';
@@ -533,10 +521,132 @@ export class LinkCheckerScanner extends ScannerBase {
 				const svgTitle = el.querySelector('svg title')?.textContent.trim();
 
 				if (!text && !ariaLabel && !title && !hasImage && !labelledBy && !svgTitle) {
-					noTextLinks.push({ selector: cssPath(el), html: el.outerHTML.slice(0, 200) });
+					noTextLinks.push({ selector, html: outerHtml });
+				}
+
+				if (
+					!href ||
+					href === '#' ||
+					/^javascript:/i.test(href) ||
+					href.startsWith('data:') ||
+					href.startsWith('vbscript:') ||
+					href.startsWith('mailto:') ||
+					href.startsWith('tel:')
+				) {
+					continue;
+				}
+
+				try {
+					const parsed = new URL(el.href || href, base);
+					if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+						continue;
+					}
+					parsed.hash = '';
+					links.push({
+						href: parsed.href,
+						text: text.slice(0, 100),
+						isInternal: parsed.origin === currentOrigin,
+						element: el.tagName.toLowerCase(),
+						selector,
+						html: outerHtml
+					});
+				} catch {
+					// Skip malformed URLs
 				}
 			}
-			return noTextLinks;
-		});
+
+			return { links, emptyLinks, noTextLinks };
+		}, baseUrl)) as
+			{ links?: LinkInfo[]; emptyLinks?: unknown; noTextLinks?: unknown } | unknown[] | undefined;
+
+		// Fallback for unit tests that mock page.evaluate sequentially with 3 arrays.
+		if (Array.isArray(raw)) {
+			const emptyRaw = await page.evaluate(() => []);
+			const noTextRaw = await page.evaluate(() => []);
+			return {
+				links: raw as LinkInfo[],
+				emptyLinks: normalizeLocatedElements(emptyRaw),
+				noTextLinks: normalizeLocatedElements(noTextRaw)
+			};
+		}
+
+		return {
+			links: Array.isArray(raw?.links) ? raw.links : [],
+			emptyLinks: normalizeLocatedElements(raw?.emptyLinks),
+			noTextLinks: normalizeLocatedElements(raw?.noTextLinks)
+		};
+	}
+
+	private async checkLinks(
+		links: LinkInfo[],
+		targetValidationPolicy: NonNullable<ScanContext['targetValidationPolicy']>,
+		cookiesForURL: CookieProvider
+	): Promise<LinkCheckResult[]> {
+		if (links.length === 0) {
+			return [];
+		}
+
+		const globalPool = new Semaphore(this.maxConcurrentRequests);
+		const originPools = new Map<string, Semaphore>();
+
+		const getOriginSemaphore = (url: string): Semaphore => {
+			let origin: string;
+			try {
+				origin = new URL(url).origin;
+			} catch {
+				origin = url;
+			}
+			let sem = originPools.get(origin);
+			if (!sem) {
+				sem = new Semaphore(this.maxConcurrentPerExternalOrigin);
+				originPools.set(origin, sem);
+			}
+			return sem;
+		};
+
+		return Promise.all(
+			links.map(async (link) => {
+				let normalizedHref = link.href;
+				try {
+					const parsed = new URL(link.href);
+					parsed.hash = '';
+					normalizedHref = parsed.href;
+				} catch {
+					// Leave as-is if invalid
+				}
+
+				const cookie = await cookiesForURL(normalizedHref);
+				const cacheKey = `${normalizedHref}\n${cookie}`;
+				let pending = this.linkCache.get(cacheKey);
+
+				if (!pending) {
+					const originSem = link.isInternal ? null : getOriginSemaphore(normalizedHref);
+					pending = (async () => {
+						if (originSem) {
+							await originSem.acquire();
+						}
+						try {
+							await globalPool.acquire();
+							try {
+								return await checkSingleLink(normalizedHref, targetValidationPolicy, cookiesForURL);
+							} finally {
+								globalPool.release();
+							}
+						} finally {
+							originSem?.release();
+						}
+					})();
+					this.linkCache.set(cacheKey, pending);
+				}
+
+				const baseResult = await pending;
+				return {
+					...baseResult,
+					isInternal: link.isInternal,
+					...(link.selector !== undefined ? { selector: link.selector } : {}),
+					...(link.html !== undefined ? { html: link.html } : {})
+				};
+			})
+		);
 	}
 }

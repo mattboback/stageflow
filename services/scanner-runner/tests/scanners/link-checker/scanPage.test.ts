@@ -17,6 +17,10 @@ vi.mock('../../../src/core/page-settle', () => ({
 	waitForPageSettled: vi.fn().mockResolvedValue(undefined)
 }));
 
+vi.mock('node:dns/promises', () => ({
+	lookup: vi.fn().mockResolvedValue([{ address: '93.184.216.34', family: 4 }])
+}));
+
 // Helper to create mock logger
 const createMockLogger = (): ScannerLogger => ({
 	info: vi.fn(),
@@ -751,6 +755,101 @@ describe('LinkCheckerScanner.scanPage', () => {
 
 			expect(result.issues).toHaveLength(15);
 			expect(result.issues.every((issue) => issue.id === 'link-checker-broken')).toBe(true);
+		});
+
+		it('extracts links in 1 page.evaluate with real <a> outerHTML, reads cookies once per origin, caps external concurrency at 3, and computes lightweight pageOverview when SCAN_HAS_AXE=true', async () => {
+			const prevHasAxe = process.env.SCAN_HAS_AXE;
+			process.env.SCAN_HAS_AXE = 'true';
+
+			try {
+				let inFlightExternal = 0;
+				let maxObservedExternal = 0;
+				const delayedNotFound = () =>
+					new Promise((resolve) => {
+						setTimeout(() => {
+							inFlightExternal -= 1;
+							resolve({ status: 404, headers: new Headers() });
+						}, 20);
+					});
+				globalThis.fetch = vi.fn().mockImplementation((url: string) => {
+					if (url.startsWith('https://ext.example')) {
+						inFlightExternal += 1;
+						maxObservedExternal = Math.max(maxObservedExternal, inFlightExternal);
+						return delayedNotFound();
+					}
+					return Promise.resolve({ status: 200, headers: new Headers() });
+				});
+
+				const cookiesMock = vi.fn().mockResolvedValue([{ name: 'sid', value: 'abc' }]);
+				const screenshotSpy = vi.fn();
+				const evaluateMock = vi
+					.fn()
+					// 1st evaluate: combined link extraction
+					.mockResolvedValueOnce({
+						links: Array.from({ length: 8 }, (_, idx) => ({
+							href: `https://ext.example/broken-${idx}`,
+							text: `Ext ${idx}`,
+							isInternal: false,
+							element: 'a',
+							selector: `#ext-${idx}`,
+							html: `<a id="ext-${idx}" href="https://ext.example/broken-${idx}">Ext ${idx}</a>`
+						})),
+						emptyLinks: [{ selector: '#empty', html: '<a id="empty" href="#">Empty</a>' }],
+						noTextLinks: []
+					})
+					// 2nd evaluate: lightweight pageOverview bounding boxes
+					.mockResolvedValueOnce({
+						width: 1280,
+						height: 1000,
+						boxes: Array.from({ length: 9 }, (_, i) => ({
+							x: 10,
+							y: i * 40,
+							width: 100,
+							height: 20
+						}))
+					});
+
+				const mockPage = createMockPage({
+					evaluate: evaluateMock,
+					screenshot: screenshotSpy as never
+				});
+				const context = createMockContext({
+					page: mockPage,
+					context: { cookies: cookiesMock } as unknown as BrowserContext,
+					targetValidationPolicy: {
+						allowedOrigins: ['https://example.com', 'https://ext.example']
+					}
+				});
+
+				const resultPromise = new LinkCheckerScanner().scanPage(context);
+				await vi.advanceTimersByTimeAsync(200);
+				const result = await resultPromise;
+
+				expect(result.success).toBe(true);
+				expect(maxObservedExternal).toBeLessThanOrEqual(3);
+				// Cookies read once for https://ext.example instead of 8 times!
+				expect(cookiesMock).toHaveBeenCalledTimes(1);
+				expect(screenshotSpy).not.toHaveBeenCalled();
+
+				const firstBrokenNodes = result.issues[0]?.metadata?.nodes as
+					{ html?: string }[] | undefined;
+				expect(firstBrokenNodes?.[0]?.html).toBe(
+					'<a id="ext-0" href="https://ext.example/broken-0">Ext 0</a>'
+				);
+
+				const raw = result.rawResults as {
+					pageOverview: { screenshotFilename: string; elements: unknown[] } | null;
+				};
+				expect(result.artifacts).toEqual([]);
+				expect(raw.pageOverview?.screenshotFilename).toBe('');
+				expect(raw.pageOverview?.elements.length).toBeGreaterThan(0);
+			} finally {
+				if (prevHasAxe === undefined) {
+					delete process.env.SCAN_HAS_AXE;
+				} else {
+					process.env.SCAN_HAS_AXE = prevHasAxe;
+				}
+			}
 		});
 	});
 });

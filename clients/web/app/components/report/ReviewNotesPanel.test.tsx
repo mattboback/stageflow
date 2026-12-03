@@ -58,6 +58,7 @@ describe('review notes and confirmation', () => {
 				<ReviewNotesPanel jobId="current" issueId="issue" />
 			</ReviewVerdictProvider>
 		);
+		fireEvent.click(screen.getByRole('button', { name: '+ Add review note' }));
 		fireEvent.change(screen.getByLabelText('Review note (optional)'), {
 			target: { value: 'Assigned to frontend' }
 		});

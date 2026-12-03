@@ -61,14 +61,25 @@ export async function preparePageForOverview(
 				* {
 					scroll-behavior: auto !important;
 				}
+				${
+					config.forceContentVisibility
+						? `
+				* {
+					content-visibility: visible !important;
+				}`
+						: ''
+				}
 			`
 		});
+		if (config.forceContentVisibility) {
+			result.contentVisibilityForced = true;
+		}
 	} catch {
-		// Ignore CSP/style injection failures.
+		result.contentVisibilityForced = false;
 	}
 
 	try {
-		const mediaResult = await page.evaluate(() => {
+		const mediaResult = (await page.evaluate(() => {
 			let lazyMediaCount = 0;
 			for (const element of Array.from(
 				document.querySelectorAll('img[loading], iframe[loading]')
@@ -81,36 +92,12 @@ export async function preparePageForOverview(
 			}
 
 			return { lazyMediaCount };
-		});
-		result.lazyMediaCount = mediaResult.lazyMediaCount;
+		})) as { lazyMediaCount?: number } | undefined;
+		if (mediaResult && typeof mediaResult.lazyMediaCount === 'number') {
+			result.lazyMediaCount = mediaResult.lazyMediaCount;
+		}
 	} catch {
 		// Ignore evaluate failures (detached page, navigation races, etc).
-	}
-
-	if (config.forceContentVisibility) {
-		try {
-			result.contentVisibilityElementCount = await page.evaluate(() => {
-				let count = 0;
-				for (const element of Array.from(document.querySelectorAll('*'))) {
-					const style = window.getComputedStyle(element);
-					if (style.contentVisibility === 'auto' || style.contentVisibility === 'hidden') {
-						count += 1;
-					}
-				}
-				return count;
-			});
-
-			await page.addStyleTag({
-				content: `
-					* {
-						content-visibility: visible !important;
-					}
-				`
-			});
-			result.contentVisibilityForced = true;
-		} catch {
-			result.contentVisibilityForced = false;
-		}
 	}
 
 	try {
@@ -175,65 +162,94 @@ export async function preparePageForOverview(
 		result.assetWaitStatus = 'failed';
 	}
 
-	const pageHeight = async (): Promise<number> =>
-		page.evaluate(() => {
-			const doc = document.documentElement;
-			const body = document.body;
-			return Math.max(doc.scrollHeight, doc.clientHeight, body.scrollHeight, body.clientHeight);
-		});
-
 	try {
-		result.preScrollBeforeHeight = await pageHeight();
-	} catch {
-		result.preScrollBeforeHeight = 0;
-	}
+		const scrollResult = (await page.evaluate(
+			async ({ doPreScroll, maxScrollSteps, scrollStepPx, scrollPauseMs, scrollSettleMs }) => {
+				const getHeight = () => {
+					const doc = document.documentElement;
+					const body = document.body as HTMLElement | null;
+					return Math.max(
+						doc.scrollHeight,
+						doc.clientHeight,
+						body ? body.scrollHeight : 0,
+						body ? body.clientHeight : 0
+					);
+				};
+				const pause = (ms: number) =>
+					ms > 0
+						? new Promise<void>((resolve) => {
+								window.setTimeout(resolve, ms);
+							})
+						: Promise.resolve();
 
-	if (config.preScroll) {
-		try {
-			await page.evaluate(() => {
-				window.scrollTo(0, 0);
-			});
-			await waitInPage(page, config.scrollPauseMs);
+				const beforeHeight = getHeight();
+				const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0;
+				let steps = 0;
 
-			let y = 0;
-			for (let step = 0; step < config.maxScrollSteps; step++) {
-				const height = await pageHeight();
-				const viewportHeight = await page.evaluate(() => window.innerHeight || 0);
-				const maxY = Math.max(0, height - viewportHeight);
-				const nextY = Math.min(maxY, y + config.scrollStepPx);
+				if (doPreScroll && beforeHeight > viewportHeight) {
+					window.scrollTo(0, 0);
+					await pause(scrollPauseMs);
 
-				await page.evaluate((scrollY) => {
-					window.scrollTo(0, scrollY);
-				}, nextY);
-				result.preScrollSteps += 1;
-				await waitInPage(page, config.scrollPauseMs);
+					let y = 0;
+					for (let step = 0; step < maxScrollSteps; step++) {
+						const height = getHeight();
+						const vpHeight = window.innerHeight || document.documentElement.clientHeight || 0;
+						const maxY = Math.max(0, height - vpHeight);
+						if (maxY <= 0) {
+							break;
+						}
+						const nextY = Math.min(maxY, y + scrollStepPx);
+						window.scrollTo(0, nextY);
+						steps += 1;
+						await pause(scrollPauseMs);
 
-				if (nextY >= maxY) {
-					const grownHeight = await pageHeight();
-					if (grownHeight <= height || nextY >= Math.max(0, grownHeight - viewportHeight)) {
-						break;
+						if (nextY >= maxY) {
+							const grownHeight = getHeight();
+							if (grownHeight <= height || nextY >= Math.max(0, grownHeight - vpHeight)) {
+								break;
+							}
+						}
+						y = nextY;
 					}
+
+					window.scrollTo(0, 0);
+					await pause(scrollSettleMs);
+				} else if (window.scrollY > 0) {
+					window.scrollTo(0, 0);
+					await pause(scrollSettleMs);
 				}
 
-				if (nextY === y && maxY === 0) {
-					break;
-				}
-				y = nextY;
+				const afterHeight = getHeight();
+				return {
+					beforeHeight,
+					afterHeight,
+					steps,
+					completed: doPreScroll
+				};
+			},
+			{
+				doPreScroll: config.preScroll,
+				maxScrollSteps: config.maxScrollSteps,
+				scrollStepPx: config.scrollStepPx,
+				scrollPauseMs: config.scrollPauseMs,
+				scrollSettleMs: config.scrollSettleMs
 			}
-			result.preScrollCompleted = true;
-		} catch {
-			result.preScrollCompleted = false;
+		)) as
+			| {
+					beforeHeight: number;
+					afterHeight: number;
+					steps: number;
+					completed: boolean;
+			  }
+			| undefined;
+		if (scrollResult && typeof scrollResult.beforeHeight === 'number') {
+			result.preScrollBeforeHeight = scrollResult.beforeHeight;
+			result.preScrollAfterHeight = scrollResult.afterHeight;
+			result.preScrollSteps = scrollResult.steps;
+			result.preScrollCompleted = scrollResult.completed;
 		}
-	}
-
-	try {
-		await page.evaluate(() => {
-			window.scrollTo(0, 0);
-		});
-		await waitInPage(page, config.scrollSettleMs);
-		result.preScrollAfterHeight = await pageHeight();
 	} catch {
-		result.preScrollAfterHeight = result.preScrollBeforeHeight;
+		result.preScrollCompleted = false;
 	}
 
 	return result;

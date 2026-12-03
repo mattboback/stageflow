@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { MemoryRouter } from 'react-router';
+import { BrandMark } from '../components/BrandMark';
+import { ThemeToggle } from '../components/ThemeToggle';
 import { BaselineDiffSummary } from '../components/report/BaselineDiffSummary';
 import { ReportView } from '../components/report/ReportView';
 import { VerificationResultBanner } from '../components/report/VerificationResultBanner';
@@ -146,21 +148,38 @@ export function OfflineAudit({
 		<>
 			<VerificationResultBanner report={audit.report} context={audit.verification ?? null} />
 			<section className="offline-audit-banner" aria-label="Offline audit controls">
-				<p>
-					<strong>Interactive offline audit</strong> · Saved{' '}
-					{new Date(audit.createdAt).toLocaleString()}
-				</p>
-				<p role="status">
-					{dirty
-						? 'Unsaved review changes. Download an updated report to keep them.'
-						: 'Review changes are saved by downloading an updated report.'}
-				</p>
-				<button className="btn btn--ghost btn--sm" type="button" onClick={downloadUpdated}>
-					Download updated report
-				</button>
+				<div className="offline-audit-banner__top">
+					<div className="offline-audit-banner__brand">
+						<BrandMark />
+						<span className="brand__name">StageFlow</span>
+						<span className="offline-audit-banner__sep" aria-hidden="true">
+							·
+						</span>
+						<p className="offline-audit-banner__title">
+							<strong>Interactive offline audit</strong> · Saved{' '}
+							{new Date(audit.createdAt).toLocaleString()}
+						</p>
+					</div>
+					<ThemeToggle />
+				</div>
+				<div className="offline-audit-banner__bar">
+					<p role="status" className="offline-audit-banner__status">
+						{dirty
+							? 'Unsaved review changes. Download an updated report to keep them.'
+							: 'Review changes are saved by downloading an updated report.'}
+					</p>
+					<div className="offline-audit-banner__actions">
+						<button className="btn btn--ghost btn--sm" type="button" onClick={() => window.print()}>
+							Print / PDF
+						</button>
+						<button className="btn btn--ghost btn--sm" type="button" onClick={downloadUpdated}>
+							Download updated report
+						</button>
+					</div>
+				</div>
 				{exportError && <p role="alert">{exportError}</p>}
 				{audit.missingArtifacts.length > 0 && (
-					<p>
+					<p className="offline-audit-banner__missing">
 						{audit.missingArtifacts.length} evidence items are unavailable. Details are listed under
 						Artifacts.
 					</p>

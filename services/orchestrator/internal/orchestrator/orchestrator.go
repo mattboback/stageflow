@@ -28,8 +28,13 @@ type PodmanClient interface {
 	ImageExists(context.Context, string) (bool, error)
 }
 
+type JobEventSubscriber interface {
+	SubscribeAll() (<-chan string, func())
+}
+
 type Config struct {
 	Database                                                                 *jobstore.Database
+	JobEvents                                                                JobEventSubscriber
 	PodmanClient                                                             PodmanClient
 	Files                                                                    aggregate.JobFiles
 	DataDir, DataVolume                                                      string
@@ -38,6 +43,7 @@ type Config struct {
 	PodNetwork, PodNetnsMode                                                 string
 	PodHostMappings                                                          []string
 	PageLoadTimeout                                                          int
+	MemoryBudgetMB                                                           int
 	SetupTimeout, ExtractionTimeout, ScanTimeout, QueueTimeout, PollInterval time.Duration
 	CheckDisk                                                                func(context.Context) error
 }
@@ -95,6 +101,10 @@ func NewOrchestrator(config *Config) *Orchestrator {
 		cfg.PollInterval = time.Second
 	}
 
+	if cfg.MemoryBudgetMB <= 0 {
+		cfg.MemoryBudgetMB = jobstore.DefaultMemoryBudgetMB
+	}
+
 	runtime := podman.NewJobRuntime(
 		podman.JobRuntimeConfig{
 			Client:          cfg.PodmanClient,
@@ -130,10 +140,21 @@ func (o *Orchestrator) Start(ctx context.Context) {
 		go func() {
 			defer o.wg.Done()
 
+			var notifyCh <-chan string
+
+			if o.config.JobEvents != nil {
+				ch, unsubscribe := o.config.JobEvents.SubscribeAll()
+				defer unsubscribe()
+
+				notifyCh = ch
+			}
+
 			ticker := time.NewTicker(o.config.PollInterval)
 			defer ticker.Stop()
 
 			for {
+				drainNotifications(notifyCh)
+
 				if err := o.ReconcileOnce(ctx); err != nil && !errors.Is(err, context.Canceled) {
 					slog.Warn("Job reconciliation failed", "error", err)
 				}
@@ -142,10 +163,25 @@ func (o *Orchestrator) Start(ctx context.Context) {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
+				case <-notifyCh:
 				}
 			}
 		}()
 	})
+}
+
+func drainNotifications(ch <-chan string) {
+	if ch == nil {
+		return
+	}
+
+	for {
+		select {
+		case <-ch:
+		default:
+			return
+		}
+	}
 }
 
 // Wait blocks until the reconcile loop has stopped.

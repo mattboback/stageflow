@@ -66,8 +66,10 @@ export function renderPortableAuditHTML(audit: PortableAudit, assets: OfflineVie
 	if (new Blob([data]).size > MAX_AUDIT_BYTES)
 		throw new Error('This audit exceeds the 96 MiB export limit.');
 	const javascript = assets.javascript.replace(/<\/script/gi, '<\\/script');
-	const css = assets.css.replace(/<\/style/gi, '<\\/style');
-	return `<!doctype html><html lang="en" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"><title>StageFlow offline audit</title><style id="stageflow-offline-css">${css}</style></head><body><a class="skip-link" href="#main">Skip to main content</a><div id="stageflow-offline-root"></div><script id="stageflow-audit" type="application/json">${data}</script><script id="stageflow-offline-js">${javascript}</script></body></html>`;
+	const css = assets.css
+		.replace(/@font-face\s*\{[^}]*\/fonts\/[^}]*\}/gi, '')
+		.replace(/<\/style/gi, '<\\/style');
+	return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"><title>StageFlow offline audit</title><style id="stageflow-offline-css">${css}</style></head><body><a class="skip-link" href="#main">Skip to main content</a><div id="stageflow-offline-root"></div><script id="stageflow-audit" type="application/json">${data}</script><script id="stageflow-offline-js">${javascript}</script></body></html>`;
 }
 
 /** Actual image bytes anchor screenshot-derived contrast review decisions. */

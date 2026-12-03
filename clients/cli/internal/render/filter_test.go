@@ -116,6 +116,39 @@ func TestFilterByCategory(t *testing.T) {
 	testsupport.RequireEqual(t, filtered[1].Id, "c", "filtered[1].Id")
 }
 
+func TestFilterByCategory_NormalizedSubcategories(t *testing.T) {
+	issues := []report.IssueDetail{
+		{Id: "wcag-a", Scanner: "axe", Category: testsupport.StringPtr("wcag2a")},
+		{Id: "wcag-22aa", Scanner: "axe", Category: testsupport.StringPtr("wcag22aa")},
+		{Id: "axe-bp", Scanner: "axe", Category: testsupport.StringPtr("best-practice")},
+		{Id: "lh-bp", Scanner: "lighthouse", Category: testsupport.StringPtr("best-practices")},
+		{Id: "seo-meta", Scanner: "seo", Category: testsupport.StringPtr("meta")},
+		{Id: "seo-schema", Scanner: "seo", Category: testsupport.StringPtr("structured-data")},
+		{Id: "seo-crawl", Scanner: "seo", Category: testsupport.StringPtr("crawler-files")},
+		{Id: "seo-i18n", Scanner: "seo", Category: testsupport.StringPtr("i18n")},
+		{Id: "sec-hdr", Scanner: "security-headers", Category: testsupport.StringPtr("security-headers")},
+		{Id: "sec-cookie", Scanner: "security-headers", Category: testsupport.StringPtr("cookies")},
+		{Id: "sec-mixed", Scanner: "security-headers", Category: testsupport.StringPtr("mixed-content")},
+		{Id: "links-scanner", Scanner: "link-checker"},
+		{Id: "links-cat", Scanner: "custom", Category: testsupport.StringPtr("links")},
+	}
+
+	a11y := filterByCategory(issues, []string{"accessibility"})
+	testsupport.RequireEqual(t, len(a11y), 3, "accessibility matches wcag* and axe best-practice")
+
+	seo := filterByCategory(issues, []string{"seo"})
+	testsupport.RequireEqual(t, len(seo), 4, "seo matches normalized seo subcategories")
+
+	sec := filterByCategory(issues, []string{"security"})
+	testsupport.RequireEqual(t, len(sec), 3, "security matches security subcategories")
+
+	links := filterByCategory(issues, []string{"links"})
+	testsupport.RequireEqual(t, len(links), 2, "links matches links category and link-checker scanner")
+
+	bp := filterByCategory(issues, []string{"best-practices"})
+	testsupport.RequireEqual(t, len(bp), 2, "best-practices matches best-practice and best-practices")
+}
+
 func TestFilterByCategory_Empty(t *testing.T) {
 	issues := []report.IssueDetail{
 		{Id: "a"},
@@ -123,6 +156,59 @@ func TestFilterByCategory_Empty(t *testing.T) {
 
 	filtered := filterByCategory(issues, nil)
 	testsupport.RequireEqual(t, len(filtered), 1, "len(filtered)")
+}
+
+func TestFilterReport_ScannerAndPage(t *testing.T) {
+	doc := testsupport.SampleReport("filter-job")
+	rootPath := "/"
+	aboutPath := "/about"
+	doc.Pages = []report.PageSummary{
+		{Id: "p1", Url: "https://example.com/", Path: &rootPath},
+		{Id: "p2", Url: "https://example.com/about", Path: &aboutPath},
+	}
+	doc.Issues = []report.IssueDetail{
+		{
+			Id:       "i1",
+			Scanner:  "axe",
+			RuleId:   "color-contrast",
+			Severity: report.IssueSeveritySerious,
+			PageId:   "p1",
+			PageUrl:  "https://example.com/",
+		},
+		{
+			Id:       "i2",
+			Scanner:  "seo",
+			RuleId:   "seo-missing-title",
+			Severity: report.IssueSeveritySerious,
+			PageId:   "p2",
+			PageUrl:  "https://example.com/about",
+		},
+		{
+			Id:       "i3",
+			Scanner:  "security-headers",
+			RuleId:   "csp",
+			Severity: report.IssueSeverityModerate,
+			PageId:   "p2",
+			PageUrl:  "https://example.com/about",
+		},
+	}
+
+	byScanner, filters, err := FilterReport(doc, FilterOptions{
+		Scanners: []string{"seo, security-headers"},
+	})
+	testsupport.RequireNoErr(t, err)
+	testsupport.RequireEqual(t, len(byScanner.Issues), 2, "scanner filter count")
+	testsupport.RequireDeepEqual(t, filters.Scanners, []string{"seo", "security-headers"}, "filters.Scanners")
+
+	byRoot, _, err := FilterReport(doc, FilterOptions{Page: "/"})
+	testsupport.RequireNoErr(t, err)
+	testsupport.RequireEqual(t, len(byRoot.Issues), 1, "root page filter count")
+	testsupport.RequireEqual(t, byRoot.Issues[0].Id, "i1", "root page issue")
+
+	bySubpath, pageFilters, err := FilterReport(doc, FilterOptions{Page: "/about"})
+	testsupport.RequireNoErr(t, err)
+	testsupport.RequireEqual(t, len(bySubpath.Issues), 2, "about page filter count")
+	testsupport.RequireEqual(t, pageFilters.Page, "/about", "filters.Page")
 }
 
 func TestHasIssuesAtOrAbove(t *testing.T) {

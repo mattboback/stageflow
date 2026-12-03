@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -27,6 +28,7 @@ const (
 	discoveryMaxOriginHops = 2
 	discoveryMaxSitemaps   = 10
 	discoveryMaxCrawlPages = 30
+	discoveryConcurrency   = 6
 	discoveryCrawlDepth    = 2
 	discoveryMaxCandidates = 1000
 	discoveryMaxWarnings   = 20
@@ -65,8 +67,15 @@ func newDiscoveryClient(mode targetValidationMode) *http.Client {
 	}}
 
 	return &http.Client{Timeout: discoveryFetchTimeout, Transport: &http.Transport{
-		Proxy: nil, DialContext: dialer.DialContext, TLSHandshakeTimeout: discoveryFetchTimeout,
-		ResponseHeaderTimeout: discoveryFetchTimeout, DisableKeepAlives: true,
+		Proxy:                 nil,
+		DialContext:           dialer.DialContext,
+		TLSHandshakeTimeout:   discoveryFetchTimeout,
+		ResponseHeaderTimeout: discoveryFetchTimeout,
+		DisableKeepAlives:     false,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          16,
+		MaxIdleConnsPerHost:   8,
+		IdleConnTimeout:       30 * time.Second,
 	}, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) > discoveryMaxRedirects {
 			return errors.New("too many redirects")
@@ -129,6 +138,7 @@ type discoveryCandidate struct {
 	depth  int
 	source string
 }
+
 type discoverer struct {
 	client   *http.Client
 	start    *url.URL
@@ -140,6 +150,10 @@ type discoverer struct {
 }
 
 func discoverPages(ctx context.Context, client *http.Client, start *url.URL, maxPages int) discoveryResult {
+	if transport, ok := client.Transport.(*http.Transport); ok {
+		defer transport.CloseIdleConnections()
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, discoveryBudget)
 	defer cancel()
 
@@ -206,7 +220,9 @@ func discoverPages(ctx context.Context, client *http.Client, start *url.URL, max
 
 	return d.result
 }
+
 func cloneDiscoveryURL(u *url.URL) *url.URL { copyURL := *u; return &copyURL }
+
 func containsDiscoveryString(values []string, value string) bool {
 	for _, x := range values {
 		if x == value {
@@ -216,21 +232,24 @@ func containsDiscoveryString(values []string, value string) bool {
 
 	return false
 }
+
 func (d *discoverer) warn(message string) {
 	if len(d.result.Warnings) < discoveryMaxWarnings && !containsDiscoveryString(d.result.Warnings, message) {
 		d.result.Warnings = append(d.result.Warnings, message)
 	}
 }
+
 func (d *discoverer) stop(reason, message string) {
 	d.result.Complete = false
-
 	d.result.Truncated = true
+
 	if !containsDiscoveryString(d.result.StopReasons, reason) {
 		d.result.StopReasons = append(d.result.StopReasons, reason)
 	}
 
 	d.warn(message)
 }
+
 func (d *discoverer) normalize(raw string, base *url.URL) (string, bool) {
 	parsed, err := base.Parse(strings.TrimSpace(raw))
 	if err != nil || parsed.User != nil || !sameDiscoveryOrigin(parsed, d.start) {
@@ -254,6 +273,7 @@ func (d *discoverer) normalize(raw string, base *url.URL) (string, bool) {
 
 	return parsed.String(), true
 }
+
 func (d *discoverer) addCandidate(raw string, base *url.URL, depth int, source string) {
 	normalized, ok := d.normalize(raw, base)
 	if !ok || !looksLikePage(normalized) || d.seen[normalized] {
@@ -279,6 +299,7 @@ func (d *discoverer) addCandidate(raw string, base *url.URL, depth int, source s
 
 	d.queue = append(d.queue, discoveryCandidate{url: normalized, depth: depth, source: source})
 }
+
 func (d *discoverer) fetch(ctx context.Context, target string) ([]byte, string, *url.URL, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
 	if err != nil {
@@ -309,11 +330,21 @@ func (d *discoverer) fetch(ctx context.Context, target string) ([]byte, string, 
 
 	return body, resp.Header.Get("Content-Type"), resp.Request.URL, nil
 }
-func (d *discoverer) fromSitemaps(ctx context.Context, candidates []string) {
-	candidates = append(candidates, d.start.ResolveReference(&url.URL{Path: "/sitemap.xml"}).String())
-	seen := make(map[string]bool)
 
-	for len(candidates) > 0 && ctx.Err() == nil {
+type sitemapFetchOutcome struct {
+	finalURL       *url.URL
+	entries        []string
+	children       []string
+	candidateLimit bool
+	isURLSet       bool
+	warning        string
+}
+
+func (d *discoverer) nextSitemapBatch(
+	candidates []string,
+	seen map[string]bool,
+) (batch, remaining []string, hitLimit bool) {
+	for len(candidates) > 0 && len(batch) < discoveryConcurrency {
 		raw := candidates[0]
 		candidates = candidates[1:]
 
@@ -324,21 +355,89 @@ func (d *discoverer) fromSitemaps(ctx context.Context, candidates []string) {
 
 		if len(seen) >= discoveryMaxSitemaps {
 			d.stop("sitemap_limit", "Discovery reached its sitemap limit.")
-			break
+			return batch, candidates, true
 		}
 
 		seen[target] = true
+		batch = append(batch, target)
+	}
 
-		children := d.readSitemap(ctx, target)
-		for _, child := range children {
-			if len(candidates) >= discoveryMaxCandidates {
-				d.stop("candidate_limit", "Discovery reached its candidate limit.")
-				break
-			}
+	return batch, candidates, false
+}
 
-			if !seen[child] {
-				candidates = append(candidates, child)
-			}
+func (d *discoverer) fetchSitemapBatch(ctx context.Context, batch []string) []sitemapFetchOutcome {
+	outcomes := make([]sitemapFetchOutcome, len(batch))
+
+	var wg sync.WaitGroup
+
+	for i, target := range batch {
+		wg.Add(1)
+
+		go func(idx int, sitemapURL string) {
+			defer wg.Done()
+
+			outcomes[idx] = d.fetchSitemapOutcome(ctx, sitemapURL)
+		}(i, target)
+	}
+
+	wg.Wait()
+
+	return outcomes
+}
+
+func (d *discoverer) applySitemapOutcome(
+	out sitemapFetchOutcome,
+	seen map[string]bool,
+	candidates []string,
+) []string {
+	if out.warning != "" {
+		d.warn(out.warning)
+	}
+
+	if out.isURLSet {
+		d.addSource(discoverySourceSitemap)
+
+		for _, loc := range out.entries {
+			d.addCandidate(loc, out.finalURL, 0, discoverySourceSitemap)
+		}
+	}
+
+	if out.candidateLimit {
+		d.stop("candidate_limit", "Discovery reached its candidate limit.")
+	}
+
+	for _, child := range out.children {
+		if len(candidates) >= discoveryMaxCandidates {
+			d.stop("candidate_limit", "Discovery reached its candidate limit.")
+			break
+		}
+
+		if !seen[child] {
+			candidates = append(candidates, child)
+		}
+	}
+
+	return candidates
+}
+
+func (d *discoverer) fromSitemaps(ctx context.Context, candidates []string) {
+	candidates = append(candidates, d.start.ResolveReference(&url.URL{Path: "/sitemap.xml"}).String())
+	seen := make(map[string]bool)
+
+	for len(candidates) > 0 && ctx.Err() == nil {
+		batch, remaining, hitLimit := d.nextSitemapBatch(candidates, seen)
+		candidates = remaining
+
+		if len(batch) == 0 {
+			break
+		}
+
+		for _, out := range d.fetchSitemapBatch(ctx, batch) {
+			candidates = d.applySitemapOutcome(out, seen, candidates)
+		}
+
+		if hitLimit {
+			return
 		}
 	}
 }
@@ -357,31 +456,36 @@ func (d *discoverer) sitemapAllowed(target string) bool {
 	return true
 }
 
-func (d *discoverer) readSitemap(ctx context.Context, target string) []string {
+func (d *discoverer) fetchSitemapOutcome(ctx context.Context, target string) sitemapFetchOutcome {
 	body, _, finalURL, err := d.fetch(ctx, target)
 	if err != nil {
 		if err.Error() != "HTTP 404" && err.Error() != "HTTP 410" {
-			d.warn("A sitemap could not be read; HTML link discovery continued.")
+			return sitemapFetchOutcome{warning: "A sitemap could not be read; HTML link discovery continued."}
 		}
 
-		return nil
+		return sitemapFetchOutcome{}
 	}
 
 	var doc sitemapDocument
 	if xml.Unmarshal(body, &doc) != nil {
-		d.warn("A sitemap was not valid XML; HTML link discovery continued.")
-		return nil
+		return sitemapFetchOutcome{warning: "A sitemap was not valid XML; HTML link discovery continued."}
 	}
 
 	switch doc.XMLName.Local {
 	case "urlset":
-		d.addSource(discoverySourceSitemap)
-
+		entries := make([]string, 0, len(doc.URLs))
 		for _, entry := range doc.URLs {
-			d.addCandidate(entry.Loc, finalURL, 0, discoverySourceSitemap)
+			entries = append(entries, entry.Loc)
+		}
+
+		return sitemapFetchOutcome{
+			finalURL: finalURL,
+			entries:  entries,
+			isURLSet: true,
 		}
 	case "sitemapindex":
-		children := []string{}
+		children := make([]string, 0, len(doc.Sitemaps))
+		limited := false
 
 		for _, child := range doc.Sitemaps {
 			if candidate, ok := d.normalize(child.Loc, finalURL); ok {
@@ -389,17 +493,19 @@ func (d *discoverer) readSitemap(ctx context.Context, target string) []string {
 			}
 
 			if len(children) >= discoveryMaxCandidates {
-				d.stop("candidate_limit", "Discovery reached its candidate limit.")
+				limited = true
 				break
 			}
 		}
 
-		return children
+		return sitemapFetchOutcome{
+			finalURL:       finalURL,
+			children:       children,
+			candidateLimit: limited,
+		}
 	default:
-		d.warn("A sitemap response was not a sitemap; HTML link discovery continued.")
+		return sitemapFetchOutcome{warning: "A sitemap response was not a sitemap; HTML link discovery continued."}
 	}
-
-	return nil
 }
 
 func (d *discoverer) addSource(source string) {
@@ -417,16 +523,109 @@ type sitemapLoc struct {
 	Loc string `xml:"loc"`
 }
 
+type htmlCrawlOutcome struct {
+	finalURL     *url.URL
+	links        []string
+	baseHref     string
+	linksLimited bool
+	ok           bool
+	stopReason   string
+	stopMessage  string
+	warning      string
+}
+
+//nolint:gocognit,gocyclo // Coordinates bounded concurrent HTML fetches and direct sitemap URL acceptance up to maxPages.
 func (d *discoverer) crawl(ctx context.Context) {
 	accepted := make(map[string]bool)
-
 	fetches := 0
+
 	for len(d.queue) > 0 && ctx.Err() == nil {
 		if fetches >= discoveryMaxCrawlPages {
-			d.stop("page_limit", "Discovery reached its 30 HTML-page fetch limit.")
+			d.acceptRemainingSitemapCandidates(accepted)
 			break
 		}
 
+		var batch []discoveryCandidate
+
+		inBatch := make(map[string]bool, discoveryConcurrency)
+
+		for len(d.queue) > 0 && len(batch) < discoveryConcurrency && fetches < discoveryMaxCrawlPages {
+			current := d.queue[0]
+			d.queue = d.queue[1:]
+
+			if accepted[current.url] || inBatch[current.url] {
+				continue
+			}
+
+			inBatch[current.url] = true
+			fetches++
+
+			batch = append(batch, current)
+		}
+
+		if len(batch) == 0 {
+			break
+		}
+
+		outcomes := make([]htmlCrawlOutcome, len(batch))
+
+		var wg sync.WaitGroup
+
+		for i, candidate := range batch {
+			wg.Add(1)
+			go func(idx int, targetURL string) {
+				defer wg.Done()
+
+				outcomes[idx] = d.fetchHTMLPageOutcome(ctx, targetURL)
+			}(i, candidate.url)
+		}
+
+		wg.Wait()
+
+		limitReached := false
+
+		for i, out := range outcomes {
+			if out.stopReason != "" {
+				d.stop(out.stopReason, out.stopMessage)
+			}
+
+			if out.warning != "" {
+				d.warn(out.warning)
+			}
+
+			if !out.ok {
+				continue
+			}
+
+			final := out.finalURL.String()
+			if !accepted[final] {
+				if len(d.result.URLs) >= d.maxPages {
+					d.stop("url_limit", "Discovery reached its URL limit.")
+
+					limitReached = true
+
+					break
+				}
+
+				accepted[final] = true
+				d.seen[final] = true
+				d.result.URLs = append(d.result.URLs, final)
+			}
+
+			d.addSource(batch[i].source)
+			d.queueExtractedLinks(out.links, out.baseHref, out.linksLimited, out.finalURL, batch[i].depth)
+		}
+
+		if limitReached {
+			break
+		}
+	}
+}
+
+func (d *discoverer) acceptRemainingSitemapCandidates(accepted map[string]bool) {
+	hasRemainingCrawl := false
+
+	for len(d.queue) > 0 {
 		current := d.queue[0]
 		d.queue = d.queue[1:]
 
@@ -434,64 +633,75 @@ func (d *discoverer) crawl(ctx context.Context) {
 			continue
 		}
 
-		fetches++
-
-		body, finalURL, ok := d.readHTMLPage(ctx, current.url)
-		if !ok {
+		if current.source != discoverySourceSitemap {
+			hasRemainingCrawl = true
 			continue
 		}
 
-		final := finalURL.String()
-		if !accepted[final] {
-			if len(d.result.URLs) >= d.maxPages {
-				d.stop("url_limit", "Discovery reached its URL limit.")
-				break
-			}
-
-			accepted[final] = true
-			d.seen[final] = true
-			d.result.URLs = append(d.result.URLs, final)
+		if len(d.result.URLs) >= d.maxPages {
+			d.stop("url_limit", "Discovery reached its URL limit.")
+			return
 		}
 
-		d.addSource(current.source)
-		d.queueHTMLLinks(body, finalURL, current.depth)
+		accepted[current.url] = true
+		d.result.URLs = append(d.result.URLs, current.url)
+		d.addSource(discoverySourceSitemap)
+	}
+
+	if hasRemainingCrawl {
+		d.stop("page_limit", "Discovery reached its 30 HTML-page fetch limit.")
 	}
 }
 
-func (d *discoverer) readHTMLPage(ctx context.Context, target string) ([]byte, *url.URL, bool) {
+func (d *discoverer) fetchHTMLPageOutcome(ctx context.Context, target string) htmlCrawlOutcome {
 	body, contentType, finalURL, err := d.fetch(ctx, target)
 	if err != nil {
-		d.stop("page_fetch_failed", "A page could not be fetched; discovery coverage is incomplete.")
-		return nil, nil, false
+		return htmlCrawlOutcome{
+			stopReason:  "page_fetch_failed",
+			stopMessage: "A page could not be fetched; discovery coverage is incomplete.",
+		}
 	}
 
 	mediaType, _, err := mime.ParseMediaType(contentType)
 	if err != nil || (mediaType != "text/html" && mediaType != "application/xhtml+xml") {
-		d.warn("Non-HTML links were excluded.")
-		return nil, nil, false
+		return htmlCrawlOutcome{warning: "Non-HTML links were excluded."}
 	}
 
 	final, ok := d.normalize(finalURL.String(), finalURL)
 	if !ok {
-		d.stop("redirect_excluded", "A redirect destination was excluded from discovery.")
-		return nil, nil, false
+		return htmlCrawlOutcome{
+			stopReason:  "redirect_excluded",
+			stopMessage: "A redirect destination was excluded from discovery.",
+		}
 	}
 
 	if !robotsAllow(d.robots, finalURL) {
-		d.warn("Some redirect destinations were excluded by robots.txt.")
-		return nil, nil, false
+		return htmlCrawlOutcome{warning: "Some redirect destinations were excluded by robots.txt."}
 	}
 
 	normalizedURL, err := url.Parse(final)
 	if err != nil {
-		return nil, nil, false
+		return htmlCrawlOutcome{}
 	}
 
-	return body, normalizedURL, true
+	links, baseHref, linksLimited := extractDiscoveryLinks(body)
+
+	return htmlCrawlOutcome{
+		finalURL:     normalizedURL,
+		links:        links,
+		baseHref:     baseHref,
+		linksLimited: linksLimited,
+		ok:           true,
+	}
 }
 
-func (d *discoverer) queueHTMLLinks(body []byte, finalURL *url.URL, depth int) {
-	links, baseHref, linksLimited := extractDiscoveryLinks(body)
+func (d *discoverer) queueExtractedLinks(
+	links []string,
+	baseHref string,
+	linksLimited bool,
+	finalURL *url.URL,
+	depth int,
+) {
 	if linksLimited {
 		d.stop("candidate_limit", "Discovery reached its candidate limit.")
 	}

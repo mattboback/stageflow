@@ -35,6 +35,7 @@ export function IssueRowCard({ issue, onSelect, showPageUrl = true, isNew = fals
 				</h3>
 				<div className="irow__meta">
 					<span className={getSeverityBadgeClass(issue.severity)}>{issue.severity}</span>
+					{issue.scope === 'origin' && <span className="igroup__sitewide">Origin-wide</span>}
 					<span className="irow__meta-item">
 						<span className="irow__meta-lab">scanner</span>
 						<b className="irow__meta-val">{scannerLabel}</b>

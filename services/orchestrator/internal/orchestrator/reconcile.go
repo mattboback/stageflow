@@ -6,16 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mattboback/stageflow/internal/artifacts"
 	"github.com/mattboback/stageflow/internal/jobstore"
-	report "github.com/mattboback/stageflow/libs/contracts/report/generated/go"
 	"github.com/mattboback/stageflow/libs/go/models"
 	"github.com/mattboback/stageflow/services/orchestrator/internal/podman"
 )
@@ -31,7 +30,7 @@ func (o *Orchestrator) ReconcileOnce(ctx context.Context) error {
 
 //nolint:gocognit,gocyclo // One durable tick orders cleanup, observation, expiry and admission under a database lease.
 func (o *Orchestrator) reconcileDurable(ctx context.Context) error {
-	jobs, err := o.config.Database.ListJobsByState(ctx, models.AllJobStates...)
+	jobs, err := o.config.Database.ListReconcilableJobs(ctx)
 	if err != nil {
 		return err
 	}
@@ -40,12 +39,7 @@ func (o *Orchestrator) reconcileDurable(ctx context.Context) error {
 
 	for _, job := range jobs {
 		if job.State.IsTerminal() && job.CleanupPending {
-			if cleanupJobErr := o.cleanupJob(ctx, job); cleanupJobErr != nil {
-				slog.Warn("Terminal cleanup will retry", "job_id", job.ID, "error", cleanupJobErr)
-				continue
-			}
-
-			if markCleanedErr := o.config.Database.MarkCleaned(ctx, job.ID); markCleanedErr != nil {
+			if markCleanedErr := o.tryCleanupTerminal(ctx, job); markCleanedErr != nil {
 				return markCleanedErr
 			}
 		}
@@ -64,7 +58,14 @@ func (o *Orchestrator) reconcileDurable(ctx context.Context) error {
 		}
 
 		if expired, stage := o.expired(job, now); expired {
-			if failErr := o.fail(ctx, job, stage, stage+" exceeded its absolute deadline"); failErr != nil {
+			var failErr error
+			if observationErr == nil {
+				failErr = o.failAndCleanup(ctx, job, stage, stage+" exceeded its absolute deadline")
+			} else {
+				failErr = o.fail(ctx, job, stage, stage+" exceeded its absolute deadline")
+			}
+
+			if failErr != nil {
 				errs = append(errs, failErr)
 			}
 
@@ -81,11 +82,19 @@ func (o *Orchestrator) reconcileDurable(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("job %s: %w", job.ID, reconcileJobErr))
 		}
 	}
-	// The database includes terminal cleanup reservations in its capacity count;
-	// timing out a job never releases memory capacity before its pod is removed.
+
+	// Claim as many queued jobs as fit inside the host memory budget in one pass.
 	if observationErr == nil {
-		if claimErr := o.claimNext(ctx, containers); claimErr != nil {
-			errs = append(errs, claimErr)
+		for range jobstore.QueueCapacity + 1 {
+			claimed, claimErr := o.claimNext(ctx, containers)
+			if claimErr != nil {
+				errs = append(errs, claimErr)
+				break
+			}
+
+			if !claimed {
+				break
+			}
 		}
 	}
 
@@ -98,6 +107,33 @@ func (o *Orchestrator) reconcileDurable(ctx context.Context) error {
 	}
 
 	return errors.Join(errs...)
+}
+
+func (o *Orchestrator) tryCleanupTerminal(ctx context.Context, job *models.Job) error {
+	if cleanupJobErr := o.cleanupJob(ctx, job); cleanupJobErr != nil {
+		slog.Warn("Terminal cleanup will retry", "job_id", job.ID, "error", cleanupJobErr)
+		return nil
+	}
+
+	if markCleanedErr := o.config.Database.MarkCleaned(ctx, job.ID); markCleanedErr != nil &&
+		!errors.Is(markCleanedErr, jobstore.ErrJobNotFound) {
+		return markCleanedErr
+	}
+
+	job.CleanupPending = false
+
+	return nil
+}
+
+func (o *Orchestrator) failAndCleanup(ctx context.Context, job *models.Job, stage, message string) error {
+	if err := o.fail(ctx, job, stage, message); err != nil {
+		return err
+	}
+
+	job.State = models.JobStateFailed
+	job.CleanupPending = true
+
+	return o.tryCleanupTerminal(ctx, job)
 }
 
 func (o *Orchestrator) expired(job *models.Job, now time.Time) (bool, string) {
@@ -164,42 +200,208 @@ func (o *Orchestrator) stageContext(ctx context.Context, job *models.Job) (conte
 
 	return context.WithDeadline(ctx, start.Add(timeout))
 }
-func (o *Orchestrator) reconcileJob(ctx context.Context, job *models.Job, containers []podman.ContainerInfo) error {
-	bounded, cancel := o.stageContext(ctx, job)
-	defer cancel()
 
-	ctx = bounded
-	if job.PodID == "" {
-		podID, err := o.runtime.CreateJobPod(ctx, job)
-		if err != nil {
+func (o *Orchestrator) reconcileJob(
+	parentCtx context.Context,
+	job *models.Job,
+	containers []podman.ContainerInfo,
+) error {
+	err := o.reconcileJobStage(parentCtx, job, containers)
+	if err != nil && parentCtx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		if expired, stage := o.expired(job, time.Now()); expired {
+			return o.failAndCleanup(parentCtx, job, stage, stage+" exceeded its absolute deadline")
+		}
+	}
+
+	return err
+}
+
+func (o *Orchestrator) ensureJobPod(ctx context.Context, job *models.Job) error {
+	if job.PodID != "" {
+		return nil
+	}
+
+	podID, err := o.runtime.CreateJobPod(ctx, job)
+	if err != nil {
+		return err
+	}
+
+	if setPodIDErr := o.config.Database.SetPodID(ctx, job.ID, podID); setPodIDErr != nil {
+		return setPodIDErr
+	}
+
+	job.PodID = podID
+
+	return nil
+}
+
+func (o *Orchestrator) enterScanningAndReconcile(
+	parentCtx, stageCtx context.Context,
+	job *models.Job,
+	containers []podman.ContainerInfo,
+) error {
+	if err := o.config.Database.BeginStage(stageCtx, job.ID, models.JobStateScanning); err != nil {
+		return err
+	}
+
+	now := time.Now().UTC()
+	if job.ScanStartedAt == nil {
+		job.ScanStartedAt = &now
+	}
+
+	job.State = models.JobStateScanning
+
+	scanCtx, cancelScan := o.stageContext(parentCtx, job)
+	defer cancelScan()
+
+	return o.reconcileScanning(scanCtx, job, containers)
+}
+
+func (o *Orchestrator) reconcilePendingJob(
+	parentCtx, setupCtx context.Context,
+	job *models.Job,
+	containers []podman.ContainerInfo,
+) error {
+	if job.InputType == models.JobInputTypeZip {
+		if err := o.config.Database.BeginStage(setupCtx, job.ID, models.JobStateExtracting); err != nil {
 			return err
 		}
 
-		if setPodIDErr := o.config.Database.SetPodID(ctx, job.ID, podID); setPodIDErr != nil {
-			return setPodIDErr
+		now := time.Now().UTC()
+		if job.ExtractionStartedAt == nil {
+			job.ExtractionStartedAt = &now
 		}
 
-		job.PodID = podID
+		job.State = models.JobStateExtracting
+
+		extractCtx, cancelExtract := o.stageContext(parentCtx, job)
+		defer cancelExtract()
+
+		return o.prepareExtracted(parentCtx, extractCtx, job, containers)
+	}
+
+	if err := o.config.Database.BeginStage(setupCtx, job.ID, models.JobStateReady); err != nil {
+		return err
+	}
+
+	job.State = models.JobStateReady
+
+	return o.enterScanningAndReconcile(parentCtx, setupCtx, job, containers)
+}
+
+func (o *Orchestrator) reconcileJobStage(
+	parentCtx context.Context,
+	job *models.Job,
+	containers []podman.ContainerInfo,
+) error {
+	setupCtx, cancelSetup := o.stageContext(parentCtx, job)
+	defer cancelSetup()
+
+	if err := o.ensureJobPod(setupCtx, job); err != nil {
+		return err
 	}
 
 	switch job.State {
 	case models.JobStatePending:
-		next := models.JobStateReady
-		if job.InputType == models.JobInputTypeZip {
-			next = models.JobStateExtracting
-		}
-
-		return o.config.Database.BeginStage(ctx, job.ID, next)
-	case models.JobStateExtracting:
-		return o.prepareExtracted(ctx, job, containers)
+		return o.reconcilePendingJob(parentCtx, setupCtx, job, containers)
 	case models.JobStateReady:
-		return o.config.Database.BeginStage(ctx, job.ID, models.JobStateScanning)
+		return o.enterScanningAndReconcile(parentCtx, setupCtx, job, containers)
+	case models.JobStateExtracting:
+		return o.prepareExtracted(parentCtx, setupCtx, job, containers)
 	case models.JobStateScanning:
-		return o.reconcileScanning(ctx, job, containers)
+		return o.reconcileScanning(setupCtx, job, containers)
 	case models.JobStateCompleting:
-		return o.aggregate(ctx, job)
+		return o.aggregate(setupCtx, job)
 	case models.JobStateDone, models.JobStateFailed:
 		return nil
+	}
+
+	return nil
+}
+
+func (o *Orchestrator) finalizeExtractedProvenance(
+	parentCtx, ctx context.Context,
+	job *models.Job,
+	data []byte,
+	containers []podman.ContainerInfo,
+) error {
+	var provenance struct {
+		JobID string            `json:"job_id"`
+		Pages []json.RawMessage `json:"pages"`
+	}
+	if decodeErr := json.Unmarshal(
+		data,
+		&provenance,
+	); decodeErr != nil || provenance.JobID != job.ID || len(provenance.Pages) == 0 ||
+		len(provenance.Pages) > 100 {
+		return o.failAndCleanup(ctx, job, "extraction", "extractor published invalid page coverage")
+	}
+
+	if writeErr := o.config.Files.Write(ctx, job.ID+"/provenance.json", bytes.NewReader(data)); writeErr != nil {
+		return writeErr
+	}
+
+	if len(job.ExpectedScanners) > 0 {
+		if updateErr := o.config.Database.UpdateScannerProgress(
+			ctx,
+			job.ID,
+			job.ExpectedScanners[0],
+			0,
+			len(provenance.Pages),
+		); updateErr != nil {
+			return updateErr
+		}
+
+		job.TotalPages = len(provenance.Pages)
+	}
+
+	if beginStageErr := o.config.Database.BeginStage(ctx, job.ID, models.JobStateReady); beginStageErr != nil {
+		return beginStageErr
+	}
+
+	job.State = models.JobStateReady
+
+	return o.enterScanningAndReconcile(parentCtx, ctx, job, containers)
+}
+
+func (o *Orchestrator) prepareExtracted(
+	parentCtx, ctx context.Context,
+	job *models.Job,
+	containers []podman.ContainerInfo,
+) error {
+	container := findContainer(containers, job.ID, "extraction-worker", "")
+	if container != nil && terminalContainer(container) {
+		return o.failAndCleanup(ctx, job, "extraction", "extractor stopped before the audit completed")
+	}
+
+	root, err := os.OpenRoot(filepath.Join(o.config.DataDir, "jobs", job.ID))
+	if errors.Is(err, os.ErrNotExist) {
+		if container == nil {
+			_, startErr := o.runtime.StartExtractionWorker(ctx, job, job.PodID)
+			return startErr
+		}
+
+		return nil
+	}
+
+	if err != nil {
+		return err
+	}
+
+	data, readErr := readBounded(root, ".provenance/provenance.json", artifacts.MaxArtifactBytes)
+	_ = root.Close()
+
+	if readErr == nil {
+		return o.finalizeExtractedProvenance(parentCtx, ctx, job, data, containers)
+	}
+
+	if !errors.Is(readErr, os.ErrNotExist) {
+		return readErr
+	}
+
+	if container == nil {
+		_, startErr := o.runtime.StartExtractionWorker(ctx, job, job.PodID)
+		return startErr
 	}
 
 	return nil
@@ -213,16 +415,40 @@ func (o *Orchestrator) reconcileScanning(
 	if job.InputType == models.JobInputTypeZip {
 		extractor := findContainer(containers, job.ID, "extraction-worker", "")
 		if extractor != nil && terminalContainer(extractor) {
-			return o.fail(ctx, job, "scanning", "static server stopped after readiness")
+			return o.failAndCleanup(ctx, job, "scanning", "static server stopped after readiness")
 		}
 	}
 
-	for _, scanner := range job.ExpectedScanners {
-		if job.ScannerResults[scanner] != nil {
+	if job.ScannerAttempts == nil {
+		job.ScannerAttempts = make(map[string]int)
+	}
+
+	if job.ScannerContainerIDs == nil {
+		job.ScannerContainerIDs = make(map[string]string)
+	}
+
+	inspected := make(map[string]*podman.ContainerInfo)
+	startedIDs := make(map[string]bool)
+
+	var toLaunch []string
+
+	for _, name := range job.ExpectedScanners {
+		if job.ScannerResults[name] != nil {
 			continue
 		}
 
-		if err := o.reconcileScanner(ctx, job, scanner, containers); err != nil {
+		needsLaunch, err := o.observeScanner(ctx, job, name, containers, inspected, startedIDs)
+		if err != nil {
+			return err
+		}
+
+		if needsLaunch {
+			toLaunch = append(toLaunch, name)
+		}
+	}
+
+	if len(toLaunch) > 0 {
+		if err := o.launchExecutionUnits(ctx, job, toLaunch, containers); err != nil {
 			return err
 		}
 	}
@@ -243,95 +469,48 @@ func (o *Orchestrator) reconcileScanning(
 	return o.aggregate(ctx, refreshed)
 }
 
-//nolint:gocyclo // Readiness gates bounded provenance and retries deterministic extractor creation.
-func (o *Orchestrator) prepareExtracted(ctx context.Context, job *models.Job, containers []podman.ContainerInfo) error {
-	container := findContainer(containers, job.ID, "extraction-worker", "")
-	if container != nil && terminalContainer(container) {
-		return o.fail(ctx, job, "extraction", "extractor stopped before the audit completed")
+func (o *Orchestrator) adoptRunningScannerContainer(
+	ctx context.Context,
+	job *models.Job,
+	name string,
+	container *podman.ContainerInfo,
+	startedIDs map[string]bool,
+) error {
+	// A create response or database write may have been lost. The labeled
+	// container proves the launch happened; adopt it without consuming an attempt.
+	if job.ScannerContainerIDs[name] != container.ID {
+		if err := o.config.Database.SetScannerContainer(ctx, job.ID, name, container.ID); err != nil {
+			return err
+		}
+
+		job.ScannerContainerIDs[name] = container.ID
 	}
 
-	root, err := os.OpenRoot(filepath.Join(o.config.DataDir, "jobs", job.ID))
-	if errors.Is(err, os.ErrNotExist) {
-		if container == nil {
-			_, startErr := o.runtime.StartExtractionWorker(ctx, job, job.PodID)
-			return startErr
+	state := string(container.State)
+	if (state == "created" || state == "configured") && !startedIDs[container.ID] {
+		startedIDs[container.ID] = true
+		if err := o.config.PodmanClient.StartContainer(ctx, container.ID); err != nil {
+			return err
 		}
-
-		return nil
-	}
-
-	if err != nil {
-		return err
-	}
-
-	defer root.Close()
-
-	data, readErr := readBounded(root, ".provenance/provenance.json", artifacts.MaxArtifactBytes)
-	if readErr == nil {
-		var provenance struct {
-			JobID string            `json:"job_id"`
-			Pages []json.RawMessage `json:"pages"`
-		}
-		if decodeErr := json.Unmarshal(
-			data,
-			&provenance,
-		); decodeErr != nil || provenance.JobID != job.ID || len(provenance.Pages) == 0 ||
-			len(provenance.Pages) > 100 {
-			return o.fail(ctx, job, "extraction", "extractor published invalid page coverage")
-		}
-
-		if writeErr := o.config.Files.Write(ctx, job.ID+"/provenance.json", bytes.NewReader(data)); writeErr != nil {
-			return writeErr
-		}
-
-		if updateScannerProgressErr := o.config.Database.UpdateScannerProgress(
-			ctx,
-			job.ID,
-			job.ExpectedScanners[0],
-			0,
-			len(provenance.Pages),
-		); updateScannerProgressErr != nil {
-			return updateScannerProgressErr
-		}
-
-		if beginStageErr := o.config.Database.BeginStage(ctx, job.ID, models.JobStateReady); beginStageErr != nil {
-			return beginStageErr
-		}
-
-		job.State = models.JobStateReady
-
-		return nil
-	}
-
-	if !errors.Is(readErr, os.ErrNotExist) {
-		return readErr
-	}
-
-	if container == nil {
-		_, startErr := o.runtime.StartExtractionWorker(ctx, job, job.PodID)
-		return startErr
 	}
 
 	return nil
 }
 
-//nolint:gocognit,gocyclo // Scanner settlement separates running adoption, verified exit and bounded launch attempts.
-func (o *Orchestrator) reconcileScanner(
+func (o *Orchestrator) observeScanner(
 	ctx context.Context,
 	job *models.Job,
 	name string,
 	containers []podman.ContainerInfo,
-) error {
-	container := findContainer(containers, job.ID, "scanner", name)
+	inspected map[string]*podman.ContainerInfo,
+	startedIDs map[string]bool,
+) (bool, error) {
+	container := findScannerContainer(containers, job, name)
 
 	if container == nil && job.ScannerContainerIDs[name] != "" {
 		recovered, err := o.recoverScanner(ctx, job, name)
-		if err != nil {
-			return err
-		}
-
-		if recovered == nil {
-			return nil
+		if err != nil || recovered == nil {
+			return false, err
 		}
 
 		container = recovered
@@ -342,53 +521,168 @@ func (o *Orchestrator) reconcileScanner(
 	}
 
 	outcome, outcomeErr := o.readOutcome(job.ID, name)
+
 	if container != nil && terminalContainer(container) {
-		return o.settleScanner(ctx, job, name, container, outcome, outcomeErr)
+		if isDOMSuiteContainer(container) {
+			return o.settleDOMSuiteScanner(ctx, job, name, container, outcome, outcomeErr, inspected)
+		}
+
+		return false, o.settleScanner(ctx, job, name, container, outcome, outcomeErr, inspected)
 	}
 
 	if container != nil {
-		// A create response or database write may have been lost. The labeled
-		// container proves the launch happened; adopt it without consuming an attempt.
-		if job.ScannerContainerIDs[name] != container.ID {
-			if err := o.config.Database.SetScannerContainer(ctx, job.ID, name, container.ID); err != nil {
-				return err
-			}
-		}
-
-		if string(container.State) == "created" || string(container.State) == "configured" {
-			return o.config.PodmanClient.StartContainer(ctx, container.ID)
-		}
-
-		return nil
+		return false, o.adoptRunningScannerContainer(ctx, job, name, container, startedIDs)
 	}
 
 	if outcomeErr == nil {
-		return o.recordFailed(ctx, job, name, "scanner exit status is unavailable")
+		return false, o.recordFailed(ctx, job, name, "scanner exit status is unavailable")
 	}
 
 	if !errors.Is(outcomeErr, os.ErrNotExist) {
-		return o.recordFailed(ctx, job, name, "scanner outcome is malformed or exceeds its limit")
+		return false, o.recordFailed(ctx, job, name, "scanner outcome is malformed or exceeds its limit")
 	}
 
-	if _, err := o.config.Database.BeginScannerAttempt(ctx, job.ID, name); err != nil {
-		if errors.Is(err, jobstore.ErrAttemptsExhausted) {
-			return o.recordFailed(ctx, job, name, "scanner could not be launched after two attempts")
+	return true, nil
+}
+
+func (o *Orchestrator) planExecutionUnitsForLaunch(
+	ctx context.Context,
+	job *models.Job,
+	toLaunch []string,
+) ([]*podman.ScannerLaunchPlan, error) {
+	plans, err := o.planner.PlanExecutionUnits(ctx, job, toLaunch, job.ScannerAttempts)
+	if err == nil {
+		return plans, nil
+	}
+
+	// Isolate per-scanner configuration errors rather than aborting sibling scanners.
+	plans = nil
+
+	for _, name := range toLaunch {
+		plan, planErr := o.planner.Plan(ctx, job, name)
+		if planErr != nil {
+			if recErr := o.recordFailed(ctx, job, name, "scanner configuration is invalid"); recErr != nil {
+				return nil, recErr
+			}
+
+			continue
 		}
 
+		plans = append(plans, plan)
+	}
+
+	return plans, nil
+}
+
+func (o *Orchestrator) reservePlanAttempts(
+	ctx context.Context,
+	job *models.Job,
+	plan *podman.ScannerLaunchPlan,
+) ([]string, error) {
+	activeScanners := make([]string, 0, len(plan.Scanners))
+
+	for _, s := range plan.Scanners {
+		attempt, attemptErr := o.config.Database.BeginScannerAttempt(ctx, job.ID, s)
+		if attemptErr != nil {
+			if errors.Is(attemptErr, jobstore.ErrAttemptsExhausted) {
+				if recErr := o.recordFailed(
+					ctx,
+					job,
+					s,
+					"scanner could not be launched after two attempts",
+				); recErr != nil {
+					return nil, recErr
+				}
+
+				continue
+			}
+
+			return nil, attemptErr
+		}
+
+		job.ScannerAttempts[s] = attempt
+		activeScanners = append(activeScanners, s)
+	}
+
+	return activeScanners, nil
+}
+
+func (o *Orchestrator) startExecutionUnit(
+	ctx context.Context,
+	job *models.Job,
+	plan *podman.ScannerLaunchPlan,
+) error {
+	launched, startErr := o.runtime.StartScanner(ctx, job, plan)
+	if startErr != nil {
+		return startErr
+	}
+
+	for _, s := range plan.Scanners {
+		if setErr := o.config.Database.SetScannerContainer(ctx, job.ID, s, launched.ContainerID); setErr != nil {
+			return setErr
+		}
+	}
+
+	return nil
+}
+
+func (o *Orchestrator) launchExecutionUnits(
+	ctx context.Context,
+	job *models.Job,
+	toLaunch []string,
+	containers []podman.ContainerInfo,
+) error {
+	plans, err := o.planExecutionUnitsForLaunch(ctx, job, toLaunch)
+	if err != nil || len(plans) == 0 {
 		return err
 	}
 
-	plan, err := o.planner.Plan(ctx, job, name)
-	if err != nil {
-		return o.recordFailed(ctx, job, name, "scanner configuration is invalid")
-	}
-
-	launched, err := o.runtime.StartScanner(ctx, job, plan)
-	if err != nil {
+	if err = o.runtime.PrepareJobWorkspace(ctx, job); err != nil {
 		return err
 	}
 
-	return o.config.Database.SetScannerContainer(ctx, job.ID, name, launched.ContainerID)
+	launchable := make([]*podman.ScannerLaunchPlan, 0, len(plans))
+
+	for _, plan := range plans {
+		activeScanners, reserveErr := o.reservePlanAttempts(ctx, job, plan)
+		if reserveErr != nil {
+			return reserveErr
+		}
+
+		if len(activeScanners) == 0 {
+			continue
+		}
+
+		plan.Scanners = activeScanners
+		plan.WorkspacePrepared = true
+		plan.KnownAbsent = findContainerByName(containers, plan.Name) == nil
+		launchable = append(launchable, plan)
+	}
+
+	var (
+		wg   sync.WaitGroup
+		mu   sync.Mutex
+		errs []error
+	)
+
+	for _, plan := range launchable {
+		wg.Add(1)
+
+		go func(p *podman.ScannerLaunchPlan) {
+			defer wg.Done()
+
+			if startErr := o.startExecutionUnit(ctx, job, p); startErr != nil {
+				mu.Lock()
+
+				errs = append(errs, startErr)
+				mu.Unlock()
+			}
+		}(plan)
+	}
+
+	wg.Wait()
+
+	return errors.Join(errs...)
 }
 
 func (o *Orchestrator) recordFailed(ctx context.Context, job *models.Job, name, message string) error {
@@ -407,36 +701,137 @@ func (o *Orchestrator) aggregate(ctx context.Context, job *models.Job) error {
 	}
 
 	if !successful {
-		return o.fail(ctx, job, "scanning", "all scanners failed")
+		return o.failAndCleanup(ctx, job, "scanning", "all scanners failed")
 	}
 
-	key, err := o.aggregator.BuildAggregatedReport(ctx, job)
+	key, totalIssues, err := o.aggregator.BuildAggregatedReport(ctx, job)
 	if err != nil {
 		return err
 	}
 
-	reader, err := o.config.Files.Open(ctx, key)
-	if err != nil {
+	if err = o.config.Database.MarkTerminal(
+		ctx,
+		job.ID,
+		models.JobStateDone,
+		key,
+		totalIssues,
+		"",
+		"",
+		"",
+	); err != nil {
 		return err
 	}
-	defer reader.Close()
 
-	var doc report.UnifiedReportV2
-	if decodeErr := json.NewDecoder(io.LimitReader(reader, artifacts.MaxArtifactBytes)).Decode(&doc); decodeErr != nil {
-		return decodeErr
+	job.State = models.JobStateDone
+	job.CleanupPending = true
+
+	return o.tryCleanupTerminal(ctx, job)
+}
+
+func containerLabels(container *podman.ContainerInfo) map[string]string {
+	if container == nil {
+		return nil
 	}
 
-	return o.config.Database.MarkTerminal(ctx, job.ID, models.JobStateDone, key, doc.Summary.TotalIssues, "", "", "")
+	if len(container.Labels) > 0 {
+		return container.Labels
+	}
+
+	return container.Config.Labels
+}
+
+func isDOMSuiteContainer(container *podman.ContainerInfo) bool {
+	return containerLabels(container)["scanner_type"] == podman.DomSuiteScannerType
+}
+
+func containsCSVToken(csv, target string) bool {
+	for _, token := range strings.Split(csv, ",") {
+		if strings.TrimSpace(token) == target {
+			return true
+		}
+	}
+
+	return false
+}
+
+func matchesSuiteScannerLabels(labels map[string]string, jobID, scanner string) bool {
+	return labels["managed_by"] == "orchestrator" &&
+		labels["job_id"] == jobID &&
+		labels["component"] == "scanner" &&
+		labels["scanner_type"] == podman.DomSuiteScannerType &&
+		containsCSVToken(labels["scanner_types"], scanner)
+}
+
+func matchesScannerLabels(labels map[string]string, jobID, scanner string) bool {
+	if labels["managed_by"] == "orchestrator" && labels["job_id"] == jobID && labels["component"] == "scanner" &&
+		labels["scanner_type"] == scanner {
+		return true
+	}
+
+	return matchesSuiteScannerLabels(labels, jobID, scanner)
+}
+
+func findRecordedScannerContainer(
+	containers []podman.ContainerInfo,
+	jobID, scanner, recordedID string,
+) *podman.ContainerInfo {
+	if recordedID == "" {
+		return nil
+	}
+
+	for i := range containers {
+		c := &containers[i]
+		if c.ID == recordedID && matchesScannerLabels(containerLabels(c), jobID, scanner) {
+			return c
+		}
+	}
+
+	return nil
+}
+
+func findScannerContainer(containers []podman.ContainerInfo, job *models.Job, scanner string) *podman.ContainerInfo {
+	recordedID := job.ScannerContainerIDs[scanner]
+	if recorded := findRecordedScannerContainer(containers, job.ID, scanner, recordedID); recorded != nil {
+		return recorded
+	}
+
+	// Prefer a dedicated per-scanner container over an earlier exited dom-suite container.
+	if standalone := findContainer(containers, job.ID, "scanner", scanner); standalone != nil {
+		return standalone
+	}
+
+	// Only adopt an unrecorded dom-suite container before Attempt 1 was recorded in DB.
+	if job.ScannerAttempts[scanner] != 0 || recordedID != "" {
+		return nil
+	}
+
+	for i := range containers {
+		c := &containers[i]
+		if matchesSuiteScannerLabels(containerLabels(c), job.ID, scanner) {
+			return c
+		}
+	}
+
+	return nil
+}
+
+func findContainerByName(containers []podman.ContainerInfo, name string) *podman.ContainerInfo {
+	for i := range containers {
+		c := &containers[i]
+
+		trimmed := strings.TrimPrefix(c.Name, "/")
+		if trimmed == name || c.ID == name {
+			return c
+		}
+	}
+
+	return nil
 }
 
 func findContainer(containers []podman.ContainerInfo, jobID, component, scanner string) *podman.ContainerInfo {
 	for index := range containers {
 		container := &containers[index]
-
-		labels := container.Labels
-		if len(labels) == 0 {
-			labels = container.Config.Labels
-		}
+		labels := containerLabels(container)
 
 		if labels["managed_by"] == "orchestrator" && labels["job_id"] == jobID && labels["component"] == component &&
 			(scanner == "" || labels["scanner_type"] == scanner) {
@@ -446,9 +841,106 @@ func findContainer(containers []podman.ContainerInfo, jobID, component, scanner 
 
 	return nil
 }
+
 func terminalContainer(container *podman.ContainerInfo) bool {
 	state := strings.ToLower(string(container.State))
 	return state == "exited" || state == "stopped" || state == "dead"
+}
+
+func (o *Orchestrator) inspectContainerCached(
+	ctx context.Context,
+	containerID string,
+	cache map[string]*podman.ContainerInfo,
+) (*podman.ContainerInfo, error) {
+	if cached, ok := cache[containerID]; ok {
+		return cached, nil
+	}
+
+	info, err := o.config.PodmanClient.InspectContainer(ctx, containerID)
+	if err != nil {
+		return nil, err
+	}
+
+	cache[containerID] = info
+
+	return info, nil
+}
+
+func (o *Orchestrator) settleDOMSuiteScanner(
+	ctx context.Context,
+	job *models.Job,
+	name string,
+	container *podman.ContainerInfo,
+	outcome *scannerOutcome,
+	outcomeErr error,
+	inspected map[string]*podman.ContainerInfo,
+) (bool, error) {
+	info, err := o.inspectContainerCached(ctx, container.ID, inspected)
+	if err != nil {
+		if podman.IsNotFound(err) {
+			return o.prepareSuiteFallbackOrFail(
+				ctx,
+				job,
+				name,
+				"previously launched dom-suite container disappeared",
+				outcome,
+			)
+		}
+
+		return false, err
+	}
+
+	// If a constituent scanner wrote a complete valid outcome + results, settle it!
+	if outcomeErr == nil {
+		if outcome.Status == "failed" {
+			return false, o.recordOutcomeFailure(ctx, job, name, outcome.Error, outcome)
+		}
+
+		if resultErr := o.validateResults(job.ID, name, outcome); resultErr == nil {
+			result := outcome.Result(name, job.ID)
+			return false, o.config.Database.RecordScannerResult(ctx, job.ID, outcome.Status, result)
+		}
+	}
+
+	message := "scanner exited without a valid complete outcome"
+	if info.ExitCode != 0 {
+		message = fmt.Sprintf("dom-suite exited with code %d", info.ExitCode)
+		if info.OOMKilled {
+			message = "dom-suite ran out of memory"
+		}
+	}
+
+	return o.prepareSuiteFallbackOrFail(ctx, job, name, message, outcome)
+}
+
+func (o *Orchestrator) prepareSuiteFallbackOrFail(
+	ctx context.Context,
+	job *models.Job,
+	name, message string,
+	outcome *scannerOutcome,
+) (bool, error) {
+	if job.ScannerAttempts[name] == 0 {
+		attempt, err := o.config.Database.BeginScannerAttempt(ctx, job.ID, name)
+		if err != nil && !errors.Is(err, jobstore.ErrAttemptsExhausted) {
+			return false, err
+		}
+
+		job.ScannerAttempts[name] = attempt
+	}
+
+	if job.ScannerAttempts[name] < 2 {
+		o.clearScannerTransientFiles(job.ID, name)
+
+		if err := o.config.Database.SetScannerContainer(ctx, job.ID, name, ""); err != nil {
+			return false, err
+		}
+
+		job.ScannerContainerIDs[name] = ""
+
+		return true, nil
+	}
+
+	return false, o.recordOutcomeFailure(ctx, job, name, message, outcome)
 }
 
 func (o *Orchestrator) settleScanner(
@@ -458,8 +950,9 @@ func (o *Orchestrator) settleScanner(
 	container *podman.ContainerInfo,
 	outcome *scannerOutcome,
 	outcomeErr error,
+	inspected map[string]*podman.ContainerInfo,
 ) error {
-	info, err := o.config.PodmanClient.InspectContainer(ctx, container.ID)
+	info, err := o.inspectContainerCached(ctx, container.ID, inspected)
 	if err != nil {
 		if podman.IsNotFound(err) {
 			return o.recordFailed(ctx, job, name, "previously launched scanner container disappeared")
@@ -510,12 +1003,11 @@ func (o *Orchestrator) recoverScanner(
 		return nil, err
 	}
 
-	container := findContainer([]podman.ContainerInfo{*recovered}, job.ID, "scanner", name)
-	if container == nil {
+	if !matchesScannerLabels(containerLabels(recovered), job.ID, name) {
 		return nil, o.recordFailed(ctx, job, name, "scanner container ownership changed")
 	}
 
-	return container, nil
+	return recovered, nil
 }
 
 func (o *Orchestrator) recordOutcomeFailure(
@@ -536,23 +1028,23 @@ func (o *Orchestrator) recordOutcomeFailure(
 	return o.config.Database.RecordScannerResult(ctx, job.ID, "failed", result)
 }
 
-func (o *Orchestrator) claimNext(ctx context.Context, containers []podman.ContainerInfo) error {
+func (o *Orchestrator) claimNext(ctx context.Context, containers []podman.ContainerInfo) (bool, error) {
 	if err := o.Health(ctx); err != nil {
 		if errors.Is(err, artifacts.ErrLowDisk) || errors.Is(err, ErrImagesMissing) {
-			return nil
+			return false, nil
 		}
 
-		return err
+		return false, err
 	}
 
-	claimed, err := o.config.Database.ClaimNext(ctx)
+	claimed, err := o.config.Database.ClaimNextWithBudget(ctx, o.config.MemoryBudgetMB)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	if claimed == nil {
-		return nil
+		return false, nil
 	}
 
-	return o.reconcileJob(ctx, claimed, containers)
+	return true, o.reconcileJob(ctx, claimed, containers)
 }

@@ -13,7 +13,10 @@ import {
 	type ScannerMetadata
 } from '../../core';
 import { waitForPageSettled } from '../../core/page-settle';
-import { extractContextSnippet } from '../../screenshots/axe/context-snippet';
+import {
+	extractContextSnippet,
+	extractContextSnippetsBatch
+} from '../../screenshots/axe/context-snippet';
 import {
 	AxeScreenshotService,
 	type PageOverviewViolation
@@ -36,6 +39,11 @@ import type { AxeNode, AxeViolationResult } from './types';
 
 export type { AxeOptions } from './options';
 
+export interface AxeScanPageOptions {
+	skipSettle?: boolean;
+	skipScreenshots?: boolean;
+}
+
 export class AxeScanner extends ScannerBase {
 	readonly metadata: ScannerMetadata = {
 		name: 'axe',
@@ -53,9 +61,13 @@ export class AxeScanner extends ScannerBase {
 		this.screenshotService = new AxeScreenshotService();
 	}
 
+	configureOptions(rawOptions?: Record<string, unknown>): void {
+		this.options = parseAxeOptions(rawOptions);
+	}
+
 	protected override async initialize(): Promise<void> {
 		await super.initialize();
-		this.options = parseAxeOptions(this.config.options);
+		this.configureOptions(this.config.options);
 		this.logger.info('Axe options', {
 			dynamicContentWaitMs: this.options.dynamicContentWaitMs,
 			disabledRules: this.options.disabledRules,
@@ -64,16 +76,20 @@ export class AxeScanner extends ScannerBase {
 	}
 
 	/**
-	 * Route-change loading bars (`role="progressbar"`) linger for a few hundred
-	 * milliseconds while they fade out. Catching one mid-fade produced a `region`
-	 * finding on some runs and not others, which churned baselines. A progressbar
-	 * that is still visible after the wait is real page content and gets scanned.
+	 * Route-change loading bars (`role="progressbar"` without `aria-valuenow` or
+	 * `aria-busy="true"`) linger for a few hundred milliseconds while they fade out.
+	 * Static determinate progress meters (`[role="progressbar"][aria-valuenow]`)
+	 * are real page content and do not trigger the 3,000ms wait.
 	 */
 	private async waitForLoadingIndicators(page: ScanContext['page']): Promise<void> {
 		await page
 			.waitForFunction(
 				() =>
-					Array.from(document.querySelectorAll('[role="progressbar"]')).every((el) => {
+					Array.from(
+						document.querySelectorAll(
+							'[role="progressbar"]:not([aria-valuenow]), [aria-busy="true"]'
+						)
+					).every((el) => {
 						const style = getComputedStyle(el);
 						return (
 							style.display === 'none' ||
@@ -87,13 +103,26 @@ export class AxeScanner extends ScannerBase {
 			.catch(() => undefined);
 	}
 
-	async scanPage(context: ScanContext): Promise<PageScanResult> {
+	async scanPage(
+		context: ScanContext,
+		scanOptions?: AxeScanPageOptions
+	): Promise<{ result: PageScanResult; overviewViolations: PageOverviewViolation[] }['result']> {
+		const { result } = await this.scanPageWithViolations(context, scanOptions);
+		return result;
+	}
+
+	async scanPageWithViolations(
+		context: ScanContext,
+		scanOptions?: AxeScanPageOptions
+	): Promise<{ result: PageScanResult; overviewViolations: PageOverviewViolation[] }> {
 		const { page, pageEntry, resultsDir, logger } = context;
 		const startedAt = new Date().toISOString();
 		const hrStart = process.hrtime.bigint();
 
 		try {
-			await waitForPageSettled(page);
+			if (!scanOptions?.skipSettle) {
+				await waitForPageSettled(page);
+			}
 
 			const waitMs = this.options.dynamicContentWaitMs ?? DEFAULT_DYNAMIC_CONTENT_WAIT_MS;
 			if (waitMs > 0) {
@@ -109,12 +138,10 @@ export class AxeScanner extends ScannerBase {
 
 			let axe = new AxeBuilder({ page }).exclude(SCRIPTLESS_FRAME_SELECTOR);
 
-			// Apply disabled rules if configured
 			if (this.options.disabledRules && this.options.disabledRules.length > 0) {
 				axe = axe.disableRules(this.options.disabledRules);
 			}
 
-			// Apply runOnly tags if configured
 			if (this.options.runOnlyTags && this.options.runOnlyTags.length > 0) {
 				axe = axe.withTags(this.options.runOnlyTags);
 			}
@@ -144,37 +171,18 @@ export class AxeScanner extends ScannerBase {
 				axeResults.incomplete as AxeViolationResult[]
 			);
 
-			await mkdir(resultsDir, { recursive: true });
-			const screenshotsDir = join(resultsDir, 'screenshots');
-			await mkdir(screenshotsDir, { recursive: true });
-
 			const issues: Issue[] = [];
-
-			// Process violations in parallel batches for better performance
-			const BATCH_SIZE = 5;
 			const ENRICHMENT_TIMEOUT = 5_000;
 
-			const processViolation = async (violation: AxeViolationResult) => {
-				const enrichedNodes = await withTimeoutFallback(
-					this.enrichNodesWithContext(page, violation.nodes ?? []),
-					ENRICHMENT_TIMEOUT,
-					() => [...(violation.nodes ?? [])]
-				);
-				return { violation, enrichedNodes };
-			};
+			const enrichedViolations = await withTimeoutFallback(
+				this.enrichViolationGroupsWithContext(page, violations),
+				ENRICHMENT_TIMEOUT,
+				() => violations.map((v) => [...(v.nodes ?? [])])
+			);
 
-			// Process in batches to avoid overwhelming the browser
-			for (let i = 0; i < violations.length; i += BATCH_SIZE) {
-				const batch = violations.slice(i, i + BATCH_SIZE);
-				const results = await Promise.allSettled(batch.map(processViolation));
-
-				for (const result of results) {
-					if (result.status === 'fulfilled') {
-						const { violation, enrichedNodes } = result.value;
-						const issue = mapViolationToIssue(violation, enrichedNodes, this.metadata.name);
-						issues.push(issue);
-					}
-				}
+			for (const [idx, violation] of violations.entries()) {
+				const enrichedNodes = enrichedViolations[idx] ?? violation.nodes ?? [];
+				issues.push(mapViolationToIssue(violation, enrichedNodes, this.metadata.name));
 			}
 
 			const incompleteIssues = await this.mapIncompleteResultsToIssues(
@@ -189,12 +197,8 @@ export class AxeScanner extends ScannerBase {
 				issues.push(...incompleteIssues);
 			}
 
-			// Capture page overview screenshot with all violations highlighted
 			const pageOverviewViolations: PageOverviewViolation[] = [
 				...violations,
-				// Incomplete results are split into one issue per node by mapIncompleteResultsToIssues.
-				// Flatten them into single-node violations here so each gets its own fingerprint,
-				// matching the IDs generated by WebServerFormatter.
 				...reportableIncompleteResults.flatMap((v) => {
 					const nodes = v.nodes ?? [];
 					if (nodes.length <= 1) {
@@ -218,42 +222,48 @@ export class AxeScanner extends ScannerBase {
 				...(v.nodes !== undefined ? { nodes: v.nodes } : {})
 			}));
 
-			const pageOverview = await this.screenshotService.capturePageOverview(
-				page,
-				pageOverviewViolations,
-				screenshotsDir,
-				pageEntry.id,
-				{ scannerId: this.metadata.name }
-			);
+			let pageOverview = null;
+			if (!scanOptions?.skipScreenshots) {
+				await mkdir(resultsDir, { recursive: true });
+				const screenshotsDir = join(resultsDir, 'screenshots');
+				await mkdir(screenshotsDir, { recursive: true });
+				pageOverview = await this.screenshotService.capturePageOverview(
+					page,
+					pageOverviewViolations,
+					screenshotsDir,
+					pageEntry.id,
+					{ scannerId: this.metadata.name }
+				);
+			}
 
 			const finishedAt = new Date().toISOString();
 			const durationNs = process.hrtime.bigint() - hrStart;
 			const durationMs = Number(durationNs) / 1e6;
 
 			return {
-				pageId: pageEntry.id,
-				finalUrl: page.url(),
-				rules: axeRuleEvaluations(axeResults, pageEntry.id),
-				url: pageEntry.url,
-				path: pageEntry.path,
-				success: true,
-				issues,
-				durationMs: Math.round(durationMs * 100) / 100,
-				startedAt,
-				finishedAt,
-				artifacts: pageOverview ? [pageOverview.screenshotPath] : [],
-				// Only the overview is read downstream. The full axe output (passes,
-				// inapplicable, node HTML) stayed in memory for every page until the
-				// scan ended, and a 26-page scan hit the container memory limit.
-				rawResults: {
-					pageOverview: pageOverview
-						? {
-								screenshotFilename: pageOverview.screenshotFilename,
-								pageWidth: pageOverview.pageWidth,
-								pageHeight: pageOverview.pageHeight,
-								elements: pageOverview.elements
-							}
-						: null
+				overviewViolations: pageOverviewViolations,
+				result: {
+					pageId: pageEntry.id,
+					finalUrl: page.url(),
+					rules: axeRuleEvaluations(axeResults, pageEntry.id),
+					url: pageEntry.url,
+					path: pageEntry.path,
+					success: true,
+					issues,
+					durationMs: Math.round(durationMs * 100) / 100,
+					startedAt,
+					finishedAt,
+					artifacts: pageOverview ? [pageOverview.screenshotPath] : [],
+					rawResults: {
+						pageOverview: pageOverview
+							? {
+									screenshotFilename: pageOverview.screenshotFilename,
+									pageWidth: pageOverview.pageWidth,
+									pageHeight: pageOverview.pageHeight,
+									elements: pageOverview.elements
+								}
+							: null
+					}
 				}
 			};
 		} catch (error) {
@@ -262,15 +272,18 @@ export class AxeScanner extends ScannerBase {
 			const durationMs = Number(durationNs) / 1e6;
 
 			return {
-				pageId: pageEntry.id,
-				url: pageEntry.url,
-				path: pageEntry.path,
-				success: false,
-				issues: [],
-				durationMs: Math.round(durationMs * 100) / 100,
-				startedAt,
-				finishedAt,
-				error: error instanceof Error ? error.message : String(error)
+				overviewViolations: [],
+				result: {
+					pageId: pageEntry.id,
+					url: pageEntry.url,
+					path: pageEntry.path,
+					success: false,
+					issues: [],
+					durationMs: Math.round(durationMs * 100) / 100,
+					startedAt,
+					finishedAt,
+					error: error instanceof Error ? error.message : String(error)
+				}
 			};
 		}
 	}
@@ -279,16 +292,20 @@ export class AxeScanner extends ScannerBase {
 		page: Page,
 		incompleteResults: AxeViolationResult[]
 	): Promise<Issue[]> {
+		if (incompleteResults.length === 0) {
+			return [];
+		}
 		const ENRICHMENT_TIMEOUT = 5_000;
-		const issues: Issue[] = [];
+		const enrichedGroups = await withTimeoutFallback(
+			this.enrichViolationGroupsWithContext(page, incompleteResults),
+			ENRICHMENT_TIMEOUT,
+			() => incompleteResults.map((r) => [...(r.nodes ?? [])])
+		);
 
-		for (const result of incompleteResults) {
+		const issues: Issue[] = [];
+		for (const [groupIdx, result] of incompleteResults.entries()) {
 			const nodes = result.nodes ?? [];
-			const enrichedNodes = await withTimeoutFallback(
-				this.enrichNodesWithContext(page, nodes),
-				ENRICHMENT_TIMEOUT,
-				() => [...nodes]
-			);
+			const enrichedNodes = enrichedGroups[groupIdx] ?? nodes;
 			nodes.forEach((node, index) => {
 				issues.push(
 					mapIncompleteNodeToIssue(result, enrichedNodes[index] ?? node, index, this.metadata.name)
@@ -300,44 +317,62 @@ export class AxeScanner extends ScannerBase {
 	}
 
 	/**
-	 * Enrich violation nodes with DOM context snippets.
-	 * Extracts contextHtml and ancestorPath for each node (up to 5).
+	 * Batch DOM snippet extraction across all violation groups in a single `page.evaluate`
+	 * for top-level CSS targets (`target.length === 1`), falling back to `extractContextSnippet`
+	 * only for multi-frame/shadow targets (`target.length > 1`).
 	 */
-	private async enrichNodesWithContext(page: Page, nodes: AxeNode[]): Promise<AxeNode[]> {
-		const enrichedNodes: AxeNode[] = [];
+	private async enrichViolationGroupsWithContext(
+		page: Page,
+		groups: AxeViolationResult[]
+	): Promise<AxeNode[][]> {
+		const batchSelectors: string[] = [];
+		const batchRefs: { groupIdx: number; nodeIdx: number }[] = [];
+		const fallbackTasks: { groupIdx: number; nodeIdx: number; selector: string }[] = [];
 
-		// Only process first 5 nodes (same limit as in mapViolationToIssue)
-		const nodesToProcess = nodes.slice(0, 5);
+		const output: AxeNode[][] = groups.map((group, groupIdx) => {
+			const nodes = group.nodes ?? [];
+			const firstFive = nodes.slice(0, 5).map((node, nodeIdx) => {
+				const target = node.target;
+				const selector = target?.[0];
+				if (selector) {
+					if (target.length === 1) {
+						batchSelectors.push(selector);
+						batchRefs.push({ groupIdx, nodeIdx });
+					} else {
+						fallbackTasks.push({ groupIdx, nodeIdx, selector });
+					}
+				}
+				return { ...node };
+			});
+			const remainder = nodes.slice(5).map((node) => (node.target ? { target: node.target } : {}));
+			return [...firstFive, ...remainder];
+		});
 
-		for (const node of nodesToProcess) {
-			const selector = node.target?.[0];
-			if (!selector) {
-				// No selector to extract context from, keep original node
-				enrichedNodes.push({ ...node });
-				continue;
-			}
-
-			try {
-				const contextResult = await extractContextSnippet(page, selector);
-				enrichedNodes.push({
-					...node,
-					...(contextResult?.contextHtml !== undefined
-						? { contextHtml: contextResult.contextHtml }
-						: {}),
-					...(contextResult?.ancestorPath !== undefined
-						? { ancestorPath: contextResult.ancestorPath }
-						: {})
-				});
-			} catch {
-				// Failed to extract context, keep original node
-				enrichedNodes.push({ ...node });
+		if (batchSelectors.length > 0) {
+			const batchResults = await extractContextSnippetsBatch(page, batchSelectors);
+			for (const [i, ref] of batchRefs.entries()) {
+				const snippet = batchResults[i];
+				const targetNode = output[ref.groupIdx]?.[ref.nodeIdx];
+				if (snippet && targetNode) {
+					targetNode.contextHtml = snippet.contextHtml;
+					targetNode.ancestorPath = snippet.ancestorPath;
+				}
 			}
 		}
 
-		// Keep every selector for comparison identity; only enrich the first five.
-		return [
-			...enrichedNodes,
-			...nodes.slice(5).map((node) => (node.target ? { target: node.target } : {}))
-		];
+		for (const task of fallbackTasks) {
+			try {
+				const snippet = await extractContextSnippet(page, task.selector);
+				const targetNode = output[task.groupIdx]?.[task.nodeIdx];
+				if (snippet && targetNode) {
+					targetNode.contextHtml = snippet.contextHtml;
+					targetNode.ancestorPath = snippet.ancestorPath;
+				}
+			} catch {
+				// Keep original node on context failure
+			}
+		}
+
+		return output;
 	}
 }

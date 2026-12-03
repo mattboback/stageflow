@@ -1,4 +1,5 @@
-import { ArrowLeftRight } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowLeftRight, Check, Copy } from 'lucide-react';
 
 import {
 	WCAG_THRESHOLDS,
@@ -6,8 +7,118 @@ import {
 	contrastRatioFromStrings,
 	formatRatio,
 	parseColor,
-	requiredLevel
+	requiredLevel,
+	suggestAccessibleColors
 } from '../../../lib/utils/contrast';
+
+export function ContrastSuggestionSwatches({
+	fg,
+	bg,
+	targetRatio,
+	onApplyFg
+}: {
+	fg: string;
+	bg: string;
+	targetRatio: number;
+	onApplyFg?: ((hex: string) => void) | undefined;
+}) {
+	const [copiedHex, setCopiedHex] = useState<string | null>(null);
+	const suggestions = suggestAccessibleColors(fg, bg, targetRatio);
+	if (!suggestions) return null;
+
+	const currentRatio = contrastRatioFromStrings(fg, bg);
+	const aaLabel = targetRatio <= 3.0 ? 'AA Large (3:1)' : 'AA (4.5:1)';
+	const aaaLabel = targetRatio <= 3.0 ? 'AAA Large (4.5:1)' : 'AAA (7:1)';
+
+	const items: { key: string; levelLabel: string; hex: string; ratio: number }[] = [];
+	if (suggestions.aa && (currentRatio === null || currentRatio < (targetRatio <= 3 ? 3 : 4.5))) {
+		items.push({
+			key: 'aa',
+			levelLabel: aaLabel,
+			hex: suggestions.aa.hex,
+			ratio: suggestions.aa.ratio
+		});
+	}
+	if (
+		suggestions.aaa &&
+		(currentRatio === null || currentRatio < (targetRatio <= 3 ? 4.5 : 7.0)) &&
+		suggestions.aaa.hex.toLowerCase() !== suggestions.aa?.hex.toLowerCase()
+	) {
+		items.push({
+			key: 'aaa',
+			levelLabel: aaaLabel,
+			hex: suggestions.aaa.hex,
+			ratio: suggestions.aaa.ratio
+		});
+	}
+
+	if (items.length === 0) return null;
+
+	const copyHex = (hex: string) => {
+		void navigator.clipboard
+			?.writeText(hex)
+			.then(() => {
+				setCopiedHex(hex);
+				window.setTimeout(() => setCopiedHex((prev) => (prev === hex ? null : prev)), 1600);
+			})
+			.catch(() => {
+				setCopiedHex(null);
+			});
+	};
+
+	return (
+		<div className="cswatch" aria-label="Suggested accessible foreground colors">
+			<p className="cswatch__label">Nearest passing text colors on {bg}</p>
+			<div className="cswatch__list">
+				{items.map((item) => (
+					<div key={item.key} className="cswatch__card">
+						<span
+							className="cswatch__sample"
+							style={{ color: item.hex, backgroundColor: bg }}
+							aria-hidden="true"
+						>
+							Aa
+						</span>
+						<div className="cswatch__meta">
+							<span className="cswatch__hex mono">{item.hex}</span>
+							<span className="cswatch__ratio num">
+								{formatRatio(item.ratio)}:1 · {item.levelLabel}
+							</span>
+						</div>
+						<div className="cswatch__actions">
+							{onApplyFg && (
+								<button
+									type="button"
+									className="btn btn--ghost btn--sm"
+									onClick={() => onApplyFg(item.hex)}
+									aria-label={`Apply ${item.hex} as text color`}
+								>
+									Try
+								</button>
+							)}
+							<button
+								type="button"
+								className="btn btn--ghost btn--sm"
+								onClick={() => copyHex(item.hex)}
+								aria-label={`Copy ${item.hex}`}
+							>
+								{copiedHex === item.hex ? (
+									<>
+										<Check size={13} aria-hidden="true" /> Copied
+									</>
+								) : (
+									<>
+										<Copy size={13} aria-hidden="true" /> Copy
+									</>
+								)}
+							</button>
+						</div>
+					</div>
+				))}
+			</div>
+		</div>
+	);
+}
 
 interface Props {
 	fg: string;
@@ -157,6 +268,13 @@ export function ContrastResult({
 				/>
 				Large text (≥24px, or bold ≥18.7px)
 			</label>
+
+			<ContrastSuggestionSwatches
+				fg={fg}
+				bg={bg}
+				targetRatio={requiredThreshold}
+				onApplyFg={onFgChange}
+			/>
 		</div>
 	);
 }

@@ -28,7 +28,8 @@ func buildAssessment(
 		PolicyVersion:      "indexing-v1",
 		DispositionByIssue: make(map[string]report.FindingDisposition),
 	}
-	severity := report.SeverityCounts{}
+
+	actionableIssues := make([]report.IssueDetail, 0, len(issues))
 
 	for _, issue := range issues {
 		disposition := report.FindingDispositionActionable
@@ -43,14 +44,15 @@ func buildAssessment(
 		default:
 			result.Actionable++
 
-			addSeverity(&severity, issue.Severity)
+			actionableIssues = append(actionableIssues, issue)
 		}
 
 		result.DispositionByIssue[issue.Id] = disposition
 	}
 
 	if summary.Score != nil {
-		score, grade := calculateAccessibilityScore(severity, pages)
+		originCount := distinctOriginsCount(nil, issues)
+		score, grade := calculateIssuesScore(actionableIssues, pages, originCount)
 		result.Score = intPtr(score)
 		result.ScoreGrade = stringPtr(grade)
 	}
@@ -59,6 +61,15 @@ func buildAssessment(
 }
 
 func expectedIndexingRestriction(issue report.IssueDetail) bool {
+	if issue.Scanner == "seo" {
+		switch strings.TrimPrefix(issue.RuleId, "seo-") {
+		case "noindex-detected", "robots-blocks-indexing":
+			return true
+		}
+
+		return false
+	}
+
 	if issue.Scanner != "lighthouse" || issue.RuleId != "is-crawlable" {
 		return false
 	}

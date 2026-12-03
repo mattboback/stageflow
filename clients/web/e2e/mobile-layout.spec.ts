@@ -117,9 +117,9 @@ for (const width of [360, 390, 412]) {
 					.evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)
 			).toBe(1);
 			await dialog.getByRole('tab', { name: 'Evidence', exact: true }).click();
-			await dialog.getByLabel('Review note (optional)').fill('Checked on a phone.');
-			await dialog.getByRole('button', { name: 'Save note', exact: true }).click();
-			await expect(dialog.getByText('Note saved.')).toBeVisible();
+			const copyMarkdown = dialog.getByRole('button', { name: /Copy as Markdown/ });
+			await copyMarkdown.scrollIntoViewIfNeeded();
+			await expect(copyMarkdown).toBeVisible();
 			expect(await content.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
 			await expect(close).toBeInViewport();
 			await expect(dialog.getByRole('tab', { name: 'Fix', exact: true })).toBeInViewport();
@@ -135,7 +135,7 @@ for (const width of [360, 390, 412]) {
 			await expect(page).not.toHaveURL(/[?&]issue=/);
 			expect(await page.evaluate(() => document.body.style.overflow)).not.toBe('hidden');
 			await page.goto(demoIssueUrl);
-			await expect(dialog.getByLabel('Review note (optional)')).toHaveValue('Checked on a phone.');
+			await expect(dialog.getByRole('button', { name: /Copy as Markdown/ })).toBeVisible();
 			await page.keyboard.press('Escape');
 			await expect(dialog).toHaveCount(0);
 		});
@@ -187,6 +187,6 @@ test('desktop keeps the two-column homepage and pinned report notes', async ({ p
 	const dialog = page.getByRole('dialog', { name: 'Issue details' });
 	await expect(dialog).toBeVisible();
 	await expect(dialog.locator('.imodal__content')).toHaveCSS('display', 'contents');
-	await expect(dialog.getByRole('button', { name: 'Save note', exact: true })).toBeInViewport();
+	await expect(dialog.getByRole('button', { name: /Copy as Markdown/ })).toBeInViewport();
 	await expect(dialog.getByRole('button', { name: 'Close modal' })).toBeInViewport();
 });

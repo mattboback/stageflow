@@ -6,8 +6,10 @@ import {
 	ISSUE_SORTS,
 	ISSUE_SORT_LABELS,
 	filterIssues,
+	formatCategoryLabel,
 	groupIssuesByRule,
 	isIssueSortKey,
+	scannerLabel,
 	sortIssues,
 	type IssueSortKey
 } from '../../lib/report';
@@ -23,6 +25,9 @@ interface Props {
 	activeSeverity: string | null;
 	activePage: string | null;
 	activeCategory: string | null;
+	activeDomain?: string | null;
+	activeDisposition?: string | null;
+	activeVerdict?: string | null;
 	searchQuery: string;
 	sortKey: IssueSortKey;
 	groupByRule: boolean;
@@ -33,6 +38,9 @@ interface Props {
 	onSeverityChange: (next: string | null) => void;
 	onPageChange: (next: string | null) => void;
 	onCategoryChange: (next: string | null) => void;
+	onDomainChange?: ((next: string | null) => void) | undefined;
+	onDispositionChange?: ((next: string | null) => void) | undefined;
+	onVerdictChange?: ((next: string | null) => void) | undefined;
 	onSearchChange: (next: string) => void;
 	onSortChange: (next: IssueSortKey) => void;
 	onGroupToggle: (next: boolean) => void;
@@ -41,12 +49,27 @@ interface Props {
 	getReviewVerdict?: ((issueId: string) => ReviewVerdict | null) | undefined;
 }
 
+const DISPOSITION_CHIP_LABELS: Record<string, string> = {
+	actionable: 'Actionable',
+	'needs-review': 'Needs review',
+	expected: 'Expected'
+};
+
+const VERDICT_CHIP_LABELS: Record<string, string> = {
+	unreviewed: 'Unreviewed',
+	pass: 'Passed',
+	fail: 'Verified fail'
+};
+
 export function IssuesView({
 	report,
 	activeScanner,
 	activeSeverity,
 	activePage,
 	activeCategory,
+	activeDomain = null,
+	activeDisposition = null,
+	activeVerdict = null,
 	searchQuery,
 	sortKey,
 	groupByRule,
@@ -57,6 +80,9 @@ export function IssuesView({
 	onSeverityChange,
 	onPageChange,
 	onCategoryChange,
+	onDomainChange,
+	onDispositionChange,
+	onVerdictChange,
 	onSearchChange,
 	onSortChange,
 	onGroupToggle,
@@ -91,15 +117,25 @@ export function IssuesView({
 					pageId: activePage,
 					severity: activeSeverity,
 					category: activeCategory,
+					domain: activeDomain,
+					disposition: activeDisposition,
+					dispositionByIssue: report.assessment?.dispositionByIssue,
+					verdict: activeVerdict,
+					getReviewVerdict,
 					query: searchQuery
 				}
 			),
 		[
 			report.issues,
+			report.assessment?.dispositionByIssue,
 			activeScanner,
 			activePage,
 			activeSeverity,
 			activeCategory,
+			activeDomain,
+			activeDisposition,
+			activeVerdict,
+			getReviewVerdict,
 			searchQuery,
 			newOnly,
 			newIssueIds
@@ -131,10 +167,16 @@ export function IssuesView({
 			label: activeSeverity,
 			onClear: () => onSeverityChange(null)
 		});
+	if (activeDomain && onDomainChange)
+		activeChips.push({
+			key: 'domain',
+			label: formatCategoryLabel(activeDomain),
+			onClear: () => onDomainChange(null)
+		});
 	if (activeScanner)
 		activeChips.push({
 			key: 'scanner',
-			label: activeScanner,
+			label: scannerLabel(activeScanner),
 			onClear: () => onScannerChange(null)
 		});
 	if (activePage) {
@@ -148,8 +190,20 @@ export function IssuesView({
 	if (activeCategory)
 		activeChips.push({
 			key: 'category',
-			label: activeCategory,
+			label: formatCategoryLabel(activeCategory),
 			onClear: () => onCategoryChange(null)
+		});
+	if (activeDisposition && onDispositionChange)
+		activeChips.push({
+			key: 'disposition',
+			label: DISPOSITION_CHIP_LABELS[activeDisposition] ?? activeDisposition,
+			onClear: () => onDispositionChange(null)
+		});
+	if (activeVerdict && onVerdictChange)
+		activeChips.push({
+			key: 'verdict',
+			label: VERDICT_CHIP_LABELS[activeVerdict] ?? activeVerdict,
+			onClear: () => onVerdictChange(null)
 		});
 
 	const sidebar = (
@@ -161,6 +215,9 @@ export function IssuesView({
 			activeSeverity={activeSeverity}
 			activePage={activePage}
 			activeCategory={activeCategory}
+			activeDomain={activeDomain}
+			activeDisposition={activeDisposition}
+			activeVerdict={activeVerdict}
 			searchQuery={searchQuery}
 			totalCount={totalCount}
 			filteredCount={filteredCount}
@@ -168,6 +225,9 @@ export function IssuesView({
 			onSeverityChange={onSeverityChange}
 			onPageChange={onPageChange}
 			onCategoryChange={onCategoryChange}
+			onDomainChange={onDomainChange}
+			onDispositionChange={onDispositionChange}
+			onVerdictChange={onVerdictChange}
 			onSearchChange={onSearchChange}
 			onClear={onClear}
 		/>

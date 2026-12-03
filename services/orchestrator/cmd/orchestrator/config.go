@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mattboback/stageflow/internal/jobstore"
 	"github.com/mattboback/stageflow/libs/go/config"
 )
 
@@ -24,6 +25,7 @@ type Config struct {
 	PodNetnsMode                string   // Pod network namespace mode (bridge|host). Host mode is local-only.
 	PodHostMappings             []string // Custom host:ip mappings for pods (e.g., "mysite.com:169.254.1.2")
 	PageLoadTimeout             int
+	MemoryBudgetMB              int
 }
 
 func loadConfig() *Config {
@@ -64,6 +66,7 @@ func loadConfig() *Config {
 		PodNetnsMode:                strings.TrimSpace(config.GetEnv("POD_NETNS_MODE", "bridge")),
 		PodHostMappings:             podHostMappings,
 		PageLoadTimeout:             config.GetEnvInt("PAGE_LOAD_TIMEOUT", 15000),
+		MemoryBudgetMB:              config.GetEnvInt("ORCHESTRATOR_MEMORY_BUDGET_MB", jobstore.DefaultMemoryBudgetMB),
 	}
 }
 
@@ -97,6 +100,10 @@ func (c *Config) Validate() error {
 
 	if c.PageLoadTimeout < 0 {
 		errs = append(errs, errors.New("PAGE_LOAD_TIMEOUT must be >= 0"))
+	}
+
+	if c.MemoryBudgetMB < 0 {
+		errs = append(errs, errors.New("ORCHESTRATOR_MEMORY_BUDGET_MB must be >= 0"))
 	}
 
 	errs = append(errs, c.validatePodmanConfig()...)

@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
 	BlockedTargetError,
 	type TargetAddressResolver,
 	buildTargetValidationPolicy,
+	createCachedAddressResolver,
 	validateTargetURLForPolicy,
 	validateRuntimeTargetURL
 } from '../../src/core/target-validation';
@@ -254,5 +255,69 @@ describe('target validation', () => {
 		await expect(validateTargetURLForPolicy(targetURL, policy)).rejects.toBeInstanceOf(
 			BlockedTargetError
 		);
+	});
+
+	describe('bounded TTL DNS cache', () => {
+		afterEach(() => {
+			vi.useRealTimers();
+		});
+
+		it('deduplicates concurrent in-flight lookups and caches within TTL', async () => {
+			vi.useFakeTimers();
+			let resolveLookup!: (ips: string[]) => void;
+			const lookupMock = vi.fn().mockImplementation(
+				() =>
+					new Promise<string[]>((resolve) => {
+						resolveLookup = resolve;
+					})
+			);
+
+			const resolver = createCachedAddressResolver(lookupMock, {
+				ttlMs: 30_000,
+				maxEntries: 2_000
+			});
+
+			const p1 = resolver.resolve('Example.COM');
+			const p2 = resolver.resolve('example.com');
+			expect(lookupMock).toHaveBeenCalledTimes(1);
+
+			resolveLookup(['93.184.216.34']);
+			await expect(Promise.all([p1, p2])).resolves.toEqual([['93.184.216.34'], ['93.184.216.34']]);
+
+			// Cached within 30s TTL
+			await vi.advanceTimersByTimeAsync(29_000);
+			await expect(resolver.resolve('example.com')).resolves.toEqual(['93.184.216.34']);
+			expect(lookupMock).toHaveBeenCalledTimes(1);
+
+			// Expired after 30s TTL
+			lookupMock.mockResolvedValueOnce(['93.184.216.35']);
+			await vi.advanceTimersByTimeAsync(2_000);
+			await expect(resolver.resolve('example.com')).resolves.toEqual(['93.184.216.35']);
+			expect(lookupMock).toHaveBeenCalledTimes(2);
+		});
+
+		it('evicts failed lookups so transient DNS errors do not poison the cache, and bounds max entries', async () => {
+			const lookupMock = vi
+				.fn()
+				.mockRejectedValueOnce(new Error('EAI_AGAIN'))
+				.mockResolvedValue(['93.184.216.34']);
+
+			const resolver = createCachedAddressResolver(lookupMock, {
+				ttlMs: 30_000,
+				maxEntries: 3
+			});
+
+			await expect(resolver.resolve('flaky.example')).rejects.toThrow('EAI_AGAIN');
+			expect(resolver.cacheSize()).toBe(0);
+
+			await expect(resolver.resolve('flaky.example')).resolves.toEqual(['93.184.216.34']);
+			await resolver.resolve('host-2.example');
+			await resolver.resolve('host-3.example');
+			await resolver.resolve('host-4.example');
+
+			expect(resolver.cacheSize()).toBe(3);
+			resolver.clearCache();
+			expect(resolver.cacheSize()).toBe(0);
+		});
 	});
 });

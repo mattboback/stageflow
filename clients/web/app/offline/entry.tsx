@@ -7,13 +7,24 @@ import {
 } from '../lib/portable-audit';
 import { createReviewContext } from '../lib/report/review-context';
 import { createReviewVerdictStore } from '../lib/report/review-verdict-store';
+import { THEME_STORAGE_KEY } from '../lib/theme';
 import { OfflineAudit } from './OfflineAudit';
 /* The in-app report gets these two from route links(), which this entry never
    renders. Without them the exported audit opened as unstyled text. */
 import '../styles/instrument.css';
 import '../styles/report.css';
 import '../routes/scan-report.css';
+import '../styles/print.css';
 import './offline.css';
+
+try {
+	const savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
+	if (savedTheme === 'dark' || savedTheme === 'light') {
+		document.documentElement.dataset.theme = savedTheme;
+	}
+} catch {
+	// Sandboxed or file:// contexts without localStorage follow prefers-color-scheme.
+}
 
 async function startOfflineAudit() {
 	const root = document.getElementById('stageflow-offline-root');

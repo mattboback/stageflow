@@ -1273,7 +1273,8 @@ describe('LighthouseScanner', () => {
 	});
 
 	describe('scanPage resilience', () => {
-		it('continues when re-navigation and screenshot capture fail', async () => {
+		it('continues without re-navigating Playwright and redacts screenshot errors when SCAN_HAS_AXE is not set', async () => {
+			delete process.env.SCAN_HAS_AXE;
 			const testScanner = new LighthouseScanner();
 			const canary = 'lighthouse-literal-canary-42';
 			const logger = createMockLogger();
@@ -1283,7 +1284,9 @@ describe('LighthouseScanner', () => {
 				requestedUrl: 'https://example.com/page',
 				finalUrl: 'https://example.com/page',
 				fetchTime: new Date().toISOString(),
-				categories: {},
+				categories: {
+					seo: { id: 'seo', title: 'SEO', score: 0.91, auditRefs: [] }
+				},
 				audits: {}
 			});
 			const issues: Issue[] = [
@@ -1317,9 +1320,7 @@ describe('LighthouseScanner', () => {
 				capturePageOverview: vi.fn().mockRejectedValue(new Error(`screenshot failed ${canary}`))
 			};
 
-			const page = createMockPage({
-				goto: vi.fn().mockRejectedValue(new Error(`navigation failed ${canary}`))
-			});
+			const page = createMockPage();
 			const context = createMockContext({
 				page,
 				logger,
@@ -1331,6 +1332,8 @@ describe('LighthouseScanner', () => {
 			expect(
 				JSON.stringify([vi.mocked(logger.debug).mock.calls, vi.mocked(logger.warn).mock.calls])
 			).not.toContain(canary);
+			expect(page.goto).not.toHaveBeenCalled();
+
 			const rawResults = result.rawResults as {
 				pageOverview: unknown;
 				categories?: unknown;
@@ -1339,13 +1342,10 @@ describe('LighthouseScanner', () => {
 			expect(result.success).toBe(true);
 			expect(result.issues).toHaveLength(1);
 			expect(result.artifacts).toEqual([]);
+			expect(result.lighthouseCategories).toEqual([{ id: 'seo', title: 'SEO', avgScore: 0.91 }]);
 			expect(rawResults.pageOverview).toBeNull();
 			expect(Object.keys(rawResults).sort()).toEqual(['categories', 'pageOverview']);
 			expect(result.finalUrl).toBe('https://example.com/page');
-			expect(logger.warn).toHaveBeenCalledWith(
-				'Failed to re-navigate page after Lighthouse, continuing with stale page',
-				expect.objectContaining({ error: 'navigation failed [REDACTED]' })
-			);
 			expect(logger.warn).toHaveBeenCalledWith(
 				'Screenshot capture failed or timed out, continuing without screenshot',
 				expect.objectContaining({ error: 'screenshot failed [REDACTED]' })
@@ -1368,62 +1368,117 @@ describe('LighthouseScanner', () => {
 			expect(result.issues).toEqual([]);
 		});
 
-		it('re-navigates through BrowserManager with the scan target policy', async () => {
-			const testScanner = new LighthouseScanner();
-			const logger = createMockLogger();
-			(testScanner as unknown as { logger: ScannerLogger }).logger = logger;
+		it('skips screenshots and accessibility enrichment when SCAN_HAS_AXE=true, and hydrates CDP only once across pages', async () => {
+			const prevScanHasAxe = process.env.SCAN_HAS_AXE;
+			process.env.SCAN_HAS_AXE = 'true';
 
-			(
-				testScanner as unknown as {
-					runLighthouse: (page: Page, url: string) => Promise<unknown>;
+			try {
+				const testScanner = new LighthouseScanner();
+				const logger = createMockLogger();
+				(testScanner as unknown as { logger: ScannerLogger }).logger = logger;
+
+				const setStorageState = vi.fn().mockResolvedValue(undefined);
+				const cdpClose = vi.fn().mockResolvedValue(undefined);
+				const connectOverCDPSpy = vi.spyOn(chromium, 'connectOverCDP').mockResolvedValue({
+					contexts: () => [{ setStorageState }],
+					close: cdpClose
+				} as never);
+
+				const lighthouseMock = vi.fn().mockResolvedValue({
+					lhr: {
+						requestedUrl: 'https://example.com/p1',
+						finalUrl: 'https://example.com/p1',
+						fetchTime: new Date().toISOString(),
+						categories: {
+							accessibility: {
+								id: 'accessibility',
+								title: 'Accessibility',
+								score: 0.85,
+								auditRefs: [{ id: 'color-contrast', weight: 1 }]
+							}
+						},
+						audits: {
+							'color-contrast': {
+								id: 'color-contrast',
+								title: 'Contrast',
+								description: 'Desc',
+								score: 0,
+								scoreDisplayMode: 'binary',
+								details: { items: [{ node: { selector: '.low' } }] }
+							}
+						}
+					}
+				});
+
+				(
+					testScanner as unknown as {
+						loadLighthouseModule: () => Promise<{ default: typeof lighthouseMock }>;
+					}
+				).loadLighthouseModule = vi.fn().mockResolvedValue({ default: lighthouseMock });
+				(
+					testScanner as unknown as {
+						ensureChrome: () => Promise<{ port: number; kill: () => Promise<void> }>;
+					}
+				).ensureChrome = vi.fn().mockResolvedValue({
+					port: 9222,
+					kill: vi.fn()
+				});
+
+				const capturePageOverview = vi.fn();
+				(
+					testScanner as unknown as {
+						screenshotService: { capturePageOverview: typeof capturePageOverview };
+					}
+				).screenshotService = { capturePageOverview };
+
+				const locatorMock = vi.fn();
+				const page = createMockPage({
+					locator: locatorMock as never,
+					context: vi.fn().mockReturnValue({
+						storageState: vi.fn().mockResolvedValue({
+							cookies: [
+								{
+									name: 'sid',
+									value: '1',
+									domain: 'example.com',
+									path: '/',
+									expires: -1,
+									httpOnly: true,
+									secure: true,
+									sameSite: 'Lax' as const
+								}
+							],
+							origins: []
+						})
+					})
+				});
+
+				const r1 = await testScanner.scanPage(createMockContext({ page, logger }));
+				const r2 = await testScanner.scanPage(
+					createMockContext({
+						page,
+						logger,
+						pageEntry: { id: 'page-2', url: 'https://example.com/p2', path: '/p2' }
+					})
+				);
+
+				expect(r1.success).toBe(true);
+				expect(r2.success).toBe(true);
+				// CDP hydrated only ONCE across both pages!
+				expect(connectOverCDPSpy).toHaveBeenCalledTimes(1);
+				// Screenshot capture and a11y DOM enrichment skipped when SCAN_HAS_AXE=true!
+				expect(capturePageOverview).not.toHaveBeenCalled();
+				expect(locatorMock).not.toHaveBeenCalled();
+				expect(r1.lighthouseCategories).toEqual([
+					{ id: 'accessibility', title: 'Accessibility', avgScore: 0.85 }
+				]);
+			} finally {
+				if (prevScanHasAxe === undefined) {
+					delete process.env.SCAN_HAS_AXE;
+				} else {
+					process.env.SCAN_HAS_AXE = prevScanHasAxe;
 				}
-			).runLighthouse = vi.fn().mockResolvedValue({
-				requestedUrl: 'https://example.com/page',
-				finalUrl: 'https://example.com/page',
-				fetchTime: new Date().toISOString(),
-				categories: {},
-				audits: {}
-			});
-
-			(
-				testScanner as unknown as {
-					extractIssues: (result: unknown) => Issue[];
-				}
-			).extractIssues = vi.fn().mockReturnValue([]);
-
-			(
-				testScanner as unknown as {
-					screenshotService: {
-						capturePageOverview: (...args: unknown[]) => Promise<unknown>;
-					};
-				}
-			).screenshotService = {
-				capturePageOverview: vi.fn().mockResolvedValue(null)
-			};
-
-			const navigateToPage = vi.fn().mockResolvedValue(undefined);
-			(
-				testScanner as unknown as {
-					browserManager: { navigateToPage: typeof navigateToPage };
-				}
-			).browserManager = { navigateToPage };
-
-			const page = createMockPage();
-			// A ZIP job's policy: without it the extractor's loopback origin is blocked.
-			const targetValidationPolicy = { allowedOrigins: ['http://127.0.0.1:43210'] };
-			const context = { ...createMockContext({ page, logger }), targetValidationPolicy };
-
-			const result = await testScanner.scanPage(context);
-
-			expect(result.success).toBe(true);
-			expect(navigateToPage).toHaveBeenCalledWith(
-				page,
-				context.pageEntry.url,
-				{ type: 'domcontentloaded' },
-				targetValidationPolicy,
-				expect.any(Function)
-			);
-			expect(page.goto).not.toHaveBeenCalled();
+			}
 		});
 	});
 });

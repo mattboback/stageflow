@@ -9,20 +9,23 @@
       "durationMs": 12000,
       "scanContext": {
         "expectedPages": [
-          "page-v2-home"
+          "page-v2-home",
+          "page-v2-about"
         ],
         "identityScope": "path",
         "scannerConfigFingerprints": {
           "axe": "settings"
         },
         "pageConfigFingerprints": {
-          "page-v2-home": "page-settings"
+          "page-v2-home": "page-settings",
+          "page-v2-about": "about-settings"
         },
         "scannerConfigurations": {
           "axe": {}
         },
         "verificationEligiblePages": {
-          "page-v2-home": true
+          "page-v2-home": true,
+          "page-v2-about": true
         },
         "viewport": {
           "width": 1280,
@@ -96,6 +99,11 @@
                 ]
               }
             ]
+          },
+          {
+            "pageId": "page-v2-about",
+            "status": "success",
+            "finalUrl": "https://example.com/about"
           }
         ]
       }
@@ -116,6 +124,20 @@
         "durationMs": 6500,
         "startedAt": "2025-12-22T00:00:00Z",
         "finishedAt": "2025-12-22T00:00:06Z"
+      },
+      {
+        "id": "page-v2-about",
+        "url": "https://example.com/about",
+        "path": "/about",
+        "issueCount": 0,
+        "durationMs": 5500,
+        "bySeverity": {
+          "critical": 0,
+          "serious": 0,
+          "moderate": 0,
+          "minor": 0,
+          "info": 0
+        }
       }
     ],
     "issues": [
@@ -409,6 +431,88 @@
         "limited": true,
         "verification": "unverified"
       }
+    }
+  ],
+  "scoreCases": [
+    {
+      "name": "reordered viewport keys",
+      "viewport": {
+        "height": 720,
+        "width": 1280
+      },
+      "expectedPages": [
+        "page-v2-home",
+        "page-v2-about"
+      ],
+      "comparable": true
+    },
+    {
+      "name": "changed viewport width",
+      "viewport": {
+        "width": 1024,
+        "height": 720
+      },
+      "expectedPages": [
+        "page-v2-home",
+        "page-v2-about"
+      ],
+      "comparable": false
+    },
+    {
+      "name": "changed viewport height",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "expectedPages": [
+        "page-v2-home",
+        "page-v2-about"
+      ],
+      "comparable": false
+    },
+    {
+      "name": "missing viewport",
+      "expectedPages": [
+        "page-v2-home",
+        "page-v2-about"
+      ],
+      "comparable": false
+    },
+    {
+      "name": "reordered expected pages",
+      "viewport": {
+        "width": 1280,
+        "height": 720
+      },
+      "expectedPages": [
+        "page-v2-about",
+        "page-v2-home"
+      ],
+      "comparable": true
+    },
+    {
+      "name": "omitted expected page",
+      "viewport": {
+        "width": 1280,
+        "height": 720
+      },
+      "expectedPages": [
+        "page-v2-home"
+      ],
+      "comparable": false
+    },
+    {
+      "name": "duplicate expected page",
+      "viewport": {
+        "width": 1280,
+        "height": 720
+      },
+      "expectedPages": [
+        "page-v2-home",
+        "page-v2-about",
+        "page-v2-home"
+      ],
+      "comparable": false
     }
   ]
 }

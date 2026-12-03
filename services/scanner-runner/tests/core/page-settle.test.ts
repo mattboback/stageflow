@@ -90,4 +90,51 @@ describe('waitForPageSettled', () => {
 		await waiting;
 		expect(mocks.waitForFunction).not.toHaveBeenCalled();
 	});
+
+	it('overlaps networkidle and 300ms DOM stability window so quiet pages settle in ~500ms', async () => {
+		let trackerInstalledBeforeNetworkIdle = false;
+		let networkIdleDone = false;
+
+		const evaluate = vi.fn(() => {
+			if (!networkIdleDone) {
+				trackerInstalledBeforeNetworkIdle = true;
+			}
+			return Promise.resolve(undefined);
+		});
+
+		const waitForLoadState = vi.fn(
+			() =>
+				new Promise<void>((resolve) => {
+					setTimeout(() => {
+						networkIdleDone = true;
+						resolve();
+					}, 500);
+				})
+		);
+
+		const waitForFunction = vi.fn().mockResolvedValue(undefined);
+		const { page } = createPage({
+			evaluate,
+			waitForLoadState,
+			waitForFunction
+		});
+
+		let settled = false;
+		const waiting = waitForPageSettled(page).then(() => {
+			settled = true;
+		});
+
+		// Advance 500ms: networkidle resolves AND 500ms >= NETWORK_QUIET_MS (500ms),
+		// so waitForFunction runs immediately with TEXT_STABLE_MS = 300!
+		await vi.advanceTimersByTimeAsync(500);
+		await waiting;
+
+		expect(settled).toBe(true);
+		expect(trackerInstalledBeforeNetworkIdle).toBe(true);
+		expect(waitForFunction).toHaveBeenCalledWith(
+			expect.any(Function),
+			300,
+			expect.objectContaining({ polling: 100 })
+		);
+	});
 });

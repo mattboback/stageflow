@@ -165,20 +165,23 @@ describe('specialist rule coverage', () => {
 				'<html lang="en"><head><title>Links</title><base href="https://example.com/docs/"></head><body><span id="label">Help</span><a id="first" href="about#one" aria-labelledby="label"></a><a id="second" href="about#two">About</a><a id="empty-href" href="">Reload</a><a id="no-href">Section</a><a id="placeholder" href="#">Placeholder</a><a id="script" href="JavaScript:void(0)">Action</a><a id="decorative" href="/image"><img alt="" src="data:,x"></a></body></html>'
 			);
 			const scanner = new LinkCheckerScanner() as unknown as {
-				extractLinks: (page: Page, baseURL: string) => Promise<LinkInfo[]>;
-				checkEmptyLinks: (page: Page) => Promise<{ selector: string }[]>;
-				checkLinksWithoutText: (page: Page) => Promise<{ selector: string }[]>;
+				extractPageLinkData: (
+					page: Page,
+					baseURL: string
+				) => Promise<{
+					links: LinkInfo[];
+					emptyLinks: { selector: string }[];
+					noTextLinks: { selector: string }[];
+				}>;
 			};
-			const links = await scanner.extractLinks(page, 'https://example.com/');
+			const { links, emptyLinks, noTextLinks } = await scanner.extractPageLinkData(
+				page,
+				'https://example.com/'
+			);
 			expect(links.every(({ href }) => href.startsWith('https://'))).toBe(true);
 			expect(links.filter(({ href }) => href === 'https://example.com/docs/about')).toHaveLength(2);
-			expect((await scanner.checkEmptyLinks(page)).map(({ selector }) => selector)).toEqual([
-				'#placeholder',
-				'#script'
-			]);
-			expect((await scanner.checkLinksWithoutText(page)).map(({ selector }) => selector)).toEqual([
-				'#decorative'
-			]);
+			expect(emptyLinks.map(({ selector }) => selector)).toEqual(['#placeholder', '#script']);
+			expect(noTextLinks.map(({ selector }) => selector)).toEqual(['#decorative']);
 		} finally {
 			await context.close();
 		}

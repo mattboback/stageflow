@@ -4,9 +4,17 @@
  * Analyzes HTTP security headers and detects common security misconfigurations.
  */
 
+import type { IssueRemediation, PageSecuritySnapshot } from '@stageflow/contracts-report';
 import type { APIResponse, Page } from 'playwright';
 
-import type { Issue, IssueSeverity, PageScanResult, ScanContext } from '../../core/types';
+import type {
+	Issue,
+	IssueSeverity,
+	PageScanResult,
+	Provenance,
+	ProvenanceMode,
+	ScanContext
+} from '../../core/types';
 
 import { ScannerBase } from '../../core/scanner-base';
 import { followValidatedRedirects } from '../../core/redirect-guard';
@@ -15,6 +23,8 @@ import { SCANNER_VERSION } from '../version';
 
 interface SecurityHeader {
 	name: string;
+	displayName: string;
+	recommendedValue: string;
 	severity: IssueSeverity;
 	title: string;
 	description: string;
@@ -39,6 +49,9 @@ const HEADER_FIXES: Record<string, string> = {
 const SECURITY_HEADERS: SecurityHeader[] = [
 	{
 		name: 'content-security-policy',
+		displayName: 'Content-Security-Policy',
+		recommendedValue:
+			"default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
 		severity: 'serious',
 		title: 'Missing Content Security Policy',
 		description:
@@ -47,6 +60,8 @@ const SECURITY_HEADERS: SecurityHeader[] = [
 	},
 	{
 		name: 'strict-transport-security',
+		displayName: 'Strict-Transport-Security',
+		recommendedValue: 'max-age=31536000',
 		severity: 'serious',
 		title: 'Missing HSTS Header',
 		description:
@@ -55,6 +70,8 @@ const SECURITY_HEADERS: SecurityHeader[] = [
 	},
 	{
 		name: 'x-frame-options',
+		displayName: 'X-Frame-Options',
+		recommendedValue: 'SAMEORIGIN',
 		severity: 'moderate',
 		title: 'Missing X-Frame-Options',
 		description:
@@ -63,6 +80,8 @@ const SECURITY_HEADERS: SecurityHeader[] = [
 	},
 	{
 		name: 'x-content-type-options',
+		displayName: 'X-Content-Type-Options',
+		recommendedValue: 'nosniff',
 		severity: 'moderate',
 		title: 'Missing X-Content-Type-Options',
 		description:
@@ -72,6 +91,8 @@ const SECURITY_HEADERS: SecurityHeader[] = [
 	},
 	{
 		name: 'referrer-policy',
+		displayName: 'Referrer-Policy',
+		recommendedValue: 'strict-origin-when-cross-origin',
 		severity: 'minor',
 		title: 'Missing Referrer Policy',
 		description:
@@ -80,6 +101,8 @@ const SECURITY_HEADERS: SecurityHeader[] = [
 	},
 	{
 		name: 'permissions-policy',
+		displayName: 'Permissions-Policy',
+		recommendedValue: 'camera=(), microphone=(), geolocation=()',
 		severity: 'minor',
 		title: 'Missing Permissions Policy',
 		description:
@@ -88,14 +111,62 @@ const SECURITY_HEADERS: SecurityHeader[] = [
 	}
 ];
 
+function buildHeaderRemediation(
+	check: Partial<SecurityHeader> & { name: string }
+): IssueRemediation {
+	const known = SECURITY_HEADERS.find((h) => h.name === check.name);
+	const header = check.displayName ?? known?.displayName ?? check.name;
+	const value = check.recommendedValue ?? known?.recommendedValue ?? '';
+	const escapedForDoubleQuotes = value.replaceAll('"', '\\"');
+	const escapedForSingleQuotes = value.replaceAll("'", "\\'");
+	const summary = HEADER_FIXES[check.name] ?? `Send ${header}: ${value}.`;
+
+	return {
+		summary,
+		snippets: [
+			{
+				label: 'Nginx',
+				language: 'nginx',
+				code: `add_header ${header} "${escapedForDoubleQuotes}" always;`
+			},
+			{
+				label: 'Caddy',
+				language: 'caddyfile',
+				code: `header ${header} "${escapedForDoubleQuotes}"`
+			},
+			{
+				label: 'Cloudflare / _headers',
+				language: 'text',
+				code: `/*\n  ${header}: ${value}`
+			},
+			{
+				label: 'Next.js',
+				language: 'javascript',
+				code: `// next.config.js\nasync headers() {\n  return [\n    {\n      source: '/:path*',\n      headers: [{ key: '${header}', value: '${escapedForSingleQuotes}' }]\n    }\n  ];\n}`
+			}
+		]
+	};
+}
+
+function normalizeHeaders(raw: Record<string, string>): Record<string, string> {
+	const normalized: Record<string, string> = {};
+	for (const [key, value] of Object.entries(raw)) {
+		const lower = key.toLowerCase();
+		if (lower in normalized) {
+			normalized[lower] = `${normalized[lower]}\n${value}`;
+		} else {
+			normalized[lower] = value;
+		}
+	}
+	return normalized;
+}
+
 async function fetchWithValidatedRedirects(
 	page: Page,
 	url: string,
 	targetValidationPolicy: TargetValidationPolicy
 ): Promise<{ response: APIResponse; finalURL: string; redirects: string[] }> {
 	return followValidatedRedirects<APIResponse>(url, targetValidationPolicy, async (currentURL) => {
-		// maxRedirects: 0 keeps Playwright from following hops itself, which would
-		// bypass the per-hop policy check.
 		const response = await page.request.fetch(currentURL, {
 			method: 'GET',
 			timeout: 30_000,
@@ -117,11 +188,19 @@ export class SecurityHeadersScanner extends ScannerBase {
 		description: 'HTTP security headers analysis'
 	};
 
+	private provenanceMode: ProvenanceMode | undefined;
+
+	protected override validateProvenance(provenance: Provenance): void {
+		super.validateProvenance(provenance);
+		this.provenanceMode = provenance.mode;
+	}
+
 	async scanPage(context: ScanContext): Promise<PageScanResult> {
 		const { page, pageEntry, logger } = context;
 		const startTime = Date.now();
 		const issues: Issue[] = [];
 		const rules: NonNullable<PageScanResult['rules']> = [];
+		const isStaticMode = (context.provenanceMode ?? this.provenanceMode) === 'static';
 
 		try {
 			const currentPageURL = page.url();
@@ -130,30 +209,118 @@ export class SecurityHeadersScanner extends ScannerBase {
 					? currentPageURL
 					: pageEntry.url;
 
-			const { response, finalURL, redirects } = await fetchWithValidatedRedirects(
-				page,
-				targetURL,
-				context.targetValidationPolicy ?? { allowedOrigins: [] }
-			);
+			// Static ZIP uploads are served by StageFlow's internal local extractor container.
+			// Skip synthetic HTTP response header checks while still checking DOM mixed content.
+			if (isStaticMode) {
+				for (const check of SECURITY_HEADERS) {
+					rules.push(
+						{ ruleId: `${this.metadata.name}-missing-${check.name}`, outcome: 'inapplicable' },
+						{ ruleId: `${this.metadata.name}-invalid-${check.name}`, outcome: 'inapplicable' }
+					);
+				}
 
-			const headers = response.headers();
-			const headerKeys = new Set(Object.keys(headers).map((k) => k.toLowerCase()));
-			const statusCode = response.status();
+				const allowedOrigins = new Set(context.targetValidationPolicy?.allowedOrigins ?? []);
+				const rawMixedContent = await this.checkMixedContent(page);
+				const mixedContent = rawMixedContent.filter((resourceUrl) => {
+					try {
+						return !allowedOrigins.has(new URL(resourceUrl).origin);
+					} catch {
+						return true;
+					}
+				});
+
+				if (mixedContent.length > 0) {
+					issues.push({
+						id: `${this.metadata.name}-mixed-content`,
+						scanner: this.metadata.name,
+						severity: 'serious',
+						category: 'security',
+						scope: 'page',
+						title: 'Mixed Content Detected',
+						description: `Page loads ${mixedContent.length} insecure resource(s) over HTTP. This can compromise the security of HTTPS pages.`,
+						helpUrl: 'https://developer.mozilla.org/en-US/docs/Web/Security/Mixed_content',
+						howToFix:
+							'Replace each http:// resource URL with a working https:// URL, or serve the resource from your HTTPS origin.',
+						metadata: {
+							resources: mixedContent.slice(0, 10),
+							totalCount: mixedContent.length
+						}
+					});
+				}
+
+				rules.push(
+					{
+						ruleId: `${this.metadata.name}-mixed-content`,
+						outcome: mixedContent.length ? 'fail' : 'pass'
+					},
+					{
+						ruleId: `${this.metadata.name}-insecure-cookies`,
+						outcome: 'inapplicable'
+					}
+				);
+
+				return {
+					pageId: pageEntry.id,
+					url: pageEntry.url,
+					path: pageEntry.path,
+					success: true,
+					finalUrl: targetURL,
+					rules,
+					issues,
+					durationMs: Date.now() - startTime,
+					startedAt: new Date(startTime).toISOString(),
+					finishedAt: new Date().toISOString()
+				};
+			}
+
+			let headers: Record<string, string>;
+			let statusCode: number;
+			let finalURL: string;
+			let redirects: string[];
+
+			if (context.navigationResponse) {
+				headers = normalizeHeaders(context.navigationResponse.headers);
+				statusCode = context.navigationResponse.status;
+				finalURL = context.navigationResponse.url || targetURL;
+				redirects = context.navigationResponse.redirectChain;
+			} else {
+				const fetched = await fetchWithValidatedRedirects(
+					page,
+					targetURL,
+					context.targetValidationPolicy ?? { allowedOrigins: [] }
+				);
+				headers = normalizeHeaders(fetched.response.headers());
+				statusCode = fetched.response.status();
+				finalURL = fetched.finalURL;
+				redirects = fetched.redirects;
+			}
+
+			const headerKeys = new Set(Object.keys(headers));
+			const presentHeaders: Record<string, string> = {};
+			const missingHeaders: string[] = [];
+			const hasCspFrameAncestors = /(?:^|;)\s*frame-ancestors\s+[^;]+/i.test(
+				headers['content-security-policy'] ?? ''
+			);
 
 			for (const check of SECURITY_HEADERS) {
 				const headerName = check.name.toLowerCase();
 				const hasHeader = headerKeys.has(headerName);
 				const headerValue = headers[headerName];
 
-				if (
-					headerName === 'x-frame-options' &&
-					/(?:^|;)\s*frame-ancestors\s+[^;]+/i.test(headers['content-security-policy'] ?? '')
-				) {
+				if (hasHeader && headerValue !== undefined) {
+					presentHeaders[headerName] = headerValue;
+				}
+
+				if (headerName === 'x-frame-options' && hasCspFrameAncestors) {
 					rules.push(
 						{ ruleId: `${this.metadata.name}-missing-${check.name}`, outcome: 'pass' },
 						{ ruleId: `${this.metadata.name}-invalid-${check.name}`, outcome: 'pass' }
 					);
 					continue;
+				}
+
+				if (!hasHeader) {
+					missingHeaders.push(headerName);
 				}
 
 				rules.push(
@@ -185,6 +352,7 @@ export class SecurityHeadersScanner extends ScannerBase {
 					scanner: this.metadata.name,
 					severity: 'serious',
 					category: 'security',
+					scope: 'page',
 					title: 'Mixed Content Detected',
 					description: `Page loads ${mixedContent.length} insecure resource(s) over HTTP. This can compromise the security of HTTPS pages.`,
 					helpUrl: 'https://developer.mozilla.org/en-US/docs/Web/Security/Mixed_content',
@@ -204,6 +372,7 @@ export class SecurityHeadersScanner extends ScannerBase {
 					scanner: this.metadata.name,
 					severity: 'moderate',
 					category: 'security',
+					scope: 'origin',
 					title: 'Insecure Cookie Configuration',
 					description: `Found ${insecureCookies.length} cookie(s) without recommended security flags (Secure, SameSite).`,
 					helpUrl: 'https://developer.mozilla.org/en-US/docs/Web/HTTP/Cookies#security',
@@ -238,12 +407,19 @@ export class SecurityHeadersScanner extends ScannerBase {
 				statusCode
 			});
 
+			const securityHeadersSnapshot: PageSecuritySnapshot = {
+				statusCode,
+				presentHeaders,
+				missingHeaders
+			};
+
 			return {
 				pageId: pageEntry.id,
 				url: pageEntry.url,
 				path: pageEntry.path,
 				success: true,
 				finalUrl: finalURL,
+				securityHeaders: securityHeadersSnapshot,
 				rules:
 					statusCode >= 400 ? rules.map((rule) => ({ ...rule, outcome: 'error' as const })) : rules,
 				issues,
@@ -282,10 +458,12 @@ export class SecurityHeadersScanner extends ScannerBase {
 			scanner: this.metadata.name,
 			severity: check.severity,
 			category: 'security-headers',
+			scope: 'origin',
 			title,
 			description,
 			helpUrl: check.helpUrl,
 			...(HEADER_FIXES[check.name] ? { howToFix: HEADER_FIXES[check.name] } : {}),
+			remediation: buildHeaderRemediation(check),
 			metadata: {
 				headerName: check.name,
 				...(value && { headerValue: value })

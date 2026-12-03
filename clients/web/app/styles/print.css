@@ -1,0 +1,132 @@
+/* ============================================================================
+   StageFlow — Print / Save-as-PDF Stylesheet
+   Produces a crisp, high-contrast executive report when printing or exporting
+   to PDF from the browser (`window.print()`).
+   ============================================================================ */
+
+@media print {
+	@page {
+		margin: 14mm 12mm;
+	}
+
+	:root,
+	:root[data-theme='dark'],
+	:root[data-theme='light'] {
+		color-scheme: light !important;
+		--ground: #ffffff !important;
+		--ground-deep: #f4f6f8 !important;
+		--surface: #ffffff !important;
+		--surface-sunk: #f6f8fa !important;
+		--ink-strong: #0f172a !important;
+		--ink: #1e293b !important;
+		--ink-muted: #475569 !important;
+		--ink-faint: #64748b !important;
+		--line: #cbd5e1 !important;
+		--line-strong: #94a3b8 !important;
+		--shadow-sm: none !important;
+		--shadow-md: none !important;
+		--shadow-pop: none !important;
+	}
+
+	body {
+		background: #ffffff !important;
+		color: #0f172a !important;
+		font-size: 10pt;
+		-webkit-print-color-adjust: exact;
+		print-color-adjust: exact;
+	}
+
+	/* Hide interactive navigation, toolbars, filter sidebars, and footer chrome */
+	.skip-link,
+	.site-header,
+	.site-footer,
+	.report-job-actions,
+	.offline-audit-banner__actions,
+	.offline-audit-banner .themepick,
+	.rnav,
+	.iview__toolbar,
+	.iview__side,
+	.iview__backdrop,
+	.ilist__sort,
+	.pgrid__toolbar,
+	.pcard__foot,
+	.vrev__stage-bar,
+	.codebox__copy,
+	.imodal__nav,
+	.imodal__foot,
+	.local-baseline__actions {
+		display: none !important;
+	}
+
+	.wrap,
+	.wrap--app,
+	.wrap--wide {
+		width: 100% !important;
+		max-width: none !important;
+		padding-inline: 0 !important;
+	}
+
+	.report {
+		padding-block: 0 !important;
+	}
+
+	/* Disable sticky positioning & viewport scroll clipping */
+	.rhead,
+	.iview,
+	.isidebar,
+	.vrev,
+	.vrev__pages,
+	.vrev__stage,
+	.vrev__issues,
+	.vrev__viewport,
+	.vrev__issues-body,
+	.imodal__backdrop,
+	.imodal,
+	.imodal__body,
+	.imodal__content {
+		position: static !important;
+		height: auto !important;
+		max-height: none !important;
+		overflow: visible !important;
+	}
+
+	.iview {
+		display: block !important;
+		margin-top: 12pt !important;
+	}
+
+	.rhead {
+		grid-template-columns: 1fr 16rem !important;
+		padding: 12pt !important;
+		border: 1px solid #cbd5e1 !important;
+		break-inside: avoid;
+	}
+
+	/* Expand rule groups and keep cards intact across page breaks */
+	.igroup__body {
+		display: block !important;
+	}
+
+	.fix-first,
+	.fix-first__item,
+	.irow,
+	.igroup,
+	.pcard,
+	.seocard,
+	.evcard,
+	.baseline-diff,
+	.lh {
+		break-inside: avoid;
+		page-break-inside: avoid;
+		box-shadow: none !important;
+	}
+
+	.vrev {
+		grid-template-columns: 1fr !important;
+		gap: 12pt !important;
+	}
+
+	.vrev__pages {
+		display: none !important;
+	}
+}

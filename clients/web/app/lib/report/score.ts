@@ -1,4 +1,10 @@
-import type { IssueDetail, IssueSeverity, UnifiedReport } from '../types/unified-report';
+import type {
+	CategoryScoreSummary,
+	DomainCategory,
+	IssueDetail,
+	IssueSeverity,
+	UnifiedReport
+} from '../types/unified-report';
 import { rawIssueId } from './occurrence-mode';
 import { incompleteScanners } from './scanner-status';
 import { tallySeverities, type SeverityLevel } from './severity';
@@ -138,4 +144,268 @@ export function sharePercents(shares: readonly number[]): number[] {
 		missing -= 1;
 	}
 	return percents;
+}
+
+export function scoreGradeFor(score: number): string {
+	if (score >= 97) return 'A+';
+	if (score >= 93) return 'A';
+	if (score >= 90) return 'A-';
+	if (score >= 87) return 'B+';
+	if (score >= 83) return 'B';
+	if (score >= 80) return 'B-';
+	if (score >= 77) return 'C+';
+	if (score >= 73) return 'C';
+	if (score >= 70) return 'C-';
+	if (score >= 67) return 'D+';
+	if (score >= 63) return 'D';
+	if (score >= 60) return 'D-';
+	return 'F';
+}
+
+export function domainForIssue(
+	issue: Pick<IssueDetail, 'scanner' | 'category' | 'wcagTags'>
+): DomainCategory {
+	if (issue.scanner === 'axe') return 'accessibility';
+	if (issue.scanner === 'seo') return 'seo';
+	if (issue.scanner === 'security-headers') return 'security';
+	if (issue.scanner === 'link-checker') {
+		return issue.category === 'accessibility' ? 'accessibility' : 'links';
+	}
+	if (issue.scanner === 'lighthouse') {
+		if (issue.category === 'accessibility' || (issue.wcagTags?.length ?? 0) > 0) {
+			return 'accessibility';
+		}
+		if (issue.category === 'seo') return 'seo';
+		if (issue.category === 'security') return 'security';
+		return 'best-practices';
+	}
+	const cat = issue.category?.toLowerCase() ?? '';
+	if (cat.includes('seo') || cat === 'meta' || cat === 'headings' || cat === 'social') return 'seo';
+	if (cat.includes('security')) return 'security';
+	if (cat.includes('link')) return 'links';
+	if (cat.includes('best-practice')) return 'best-practices';
+	return 'accessibility';
+}
+
+export function isOriginScopedIssue(
+	issue: Pick<IssueDetail, 'scope' | 'scanner' | 'ruleId'>
+): boolean {
+	if (issue.scope === 'origin') return true;
+	if (issue.scope === 'element' || issue.scope === 'page') return false;
+	return issue.scanner === 'security-headers' && issue.ruleId !== 'security-headers-mixed-content';
+}
+
+function originOfUrl(rawUrl: string | undefined): string {
+	if (!rawUrl) return 'default';
+	try {
+		return new URL(rawUrl).origin.toLowerCase();
+	} catch {
+		return 'default';
+	}
+}
+
+const DOMAIN_DEFS: readonly {
+	category: DomainCategory;
+	label: string;
+	scanners: readonly string[];
+}[] = [
+	{ category: 'accessibility', label: 'Accessibility', scanners: ['axe', 'lighthouse'] },
+	{ category: 'seo', label: 'SEO', scanners: ['seo', 'lighthouse'] },
+	{ category: 'security', label: 'Security', scanners: ['security-headers'] },
+	{ category: 'links', label: 'Links', scanners: ['link-checker'] }
+];
+
+function scoreFromNormalizedPenalty(penalty: number): number {
+	if (penalty <= 0) return 100;
+	const scaled = Math.min(100, 20 * Math.log10(penalty + 1) + penalty * 0.25);
+	return Math.max(0, Math.trunc(100 - scaled + 0.5));
+}
+
+function domainForScannerRule(scannerId: string, ruleId: string): DomainCategory | null {
+	if (scannerId === 'axe') return 'accessibility';
+	if (scannerId === 'seo') return 'seo';
+	if (scannerId === 'security-headers') return 'security';
+	if (scannerId === 'link-checker') return 'links';
+	if (scannerId === 'lighthouse') {
+		if (
+			ruleId === 'meta-description' ||
+			ruleId === 'document-title' ||
+			ruleId === 'is-crawlable' ||
+			ruleId === 'robots-txt' ||
+			ruleId === 'canonical' ||
+			ruleId === 'hreflang' ||
+			ruleId === 'crawlable-anchors' ||
+			ruleId === 'link-text' ||
+			ruleId === 'http-status-code'
+		) {
+			return 'seo';
+		}
+		return null;
+	}
+	return null;
+}
+
+/**
+ * Returns domain sub-scores from the contract when present (`v2.3.0+`), or
+ * computes backward-compatible domain sub-scores client-side for `v2.2.0`
+ * reports (deduplicating server-wide `security-headers` rules per origin).
+ */
+export function computeCategoryScores(report: UnifiedReport): CategoryScoreSummary[] {
+	if (shownSiteScore(report) === null) return [];
+	if (report.assessment?.categoryScores && report.assessment.categoryScores.length > 0) {
+		return report.assessment.categoryScores;
+	}
+	if (report.summary.categoryScores && report.summary.categoryScores.length > 0) {
+		return report.summary.categoryScores;
+	}
+
+	const pageOrigins = new Map<string, string>();
+	const origins = new Set<string>();
+	for (const page of report.pages) {
+		const origin = originOfUrl(page.url);
+		pageOrigins.set(page.id, origin);
+		origins.add(origin);
+	}
+	const originsCount = Math.max(1, origins.size);
+	const pagesScanned = Math.max(1, report.pages.length);
+
+	// Deduplicate expanded occurrence items back to stored issue IDs so raw and
+	// occurrence-expanded reports produce identical domain scores.
+	const uniqueIssues: IssueDetail[] = [];
+	const seenRawIds = new Set<string>();
+	for (const issue of report.issues) {
+		const rawId = rawIssueId(issue.id);
+		if (seenRawIds.has(rawId)) continue;
+		seenRawIds.add(rawId);
+		uniqueIssues.push(issue);
+	}
+
+	const assessment = report.assessment;
+	const actionableIssues = uniqueIssues.filter((issue) =>
+		assessment
+			? (assessment.dispositionByIssue[issue.id] ??
+					assessment.dispositionByIssue[rawIssueId(issue.id)] ??
+					'actionable') === 'actionable'
+			: issue.scannerData?.axeIncomplete !== true && issue.scannerData?.lighthouseManual !== true
+	);
+
+	// Compute pass counts per domain from scanner rule evaluations.
+	const passCountByDomain = new Map<DomainCategory, number>();
+	const seenOriginPasses = new Set<string>();
+	for (const scanner of report.scanners) {
+		for (const pageCov of scanner.pages ?? []) {
+			const origin = pageOrigins.get(pageCov.pageId) ?? originOfUrl(pageCov.finalUrl);
+			for (const rule of pageCov.rules ?? []) {
+				if (rule.outcome !== 'pass') continue;
+				const domain = domainForScannerRule(scanner.id, rule.ruleId);
+				if (!domain) continue;
+				if (scanner.id === 'security-headers' && rule.ruleId !== 'security-headers-mixed-content') {
+					const key = `${origin}|${rule.ruleId}`;
+					if (seenOriginPasses.has(key)) continue;
+					seenOriginPasses.add(key);
+				}
+				passCountByDomain.set(domain, (passCountByDomain.get(domain) ?? 0) + 1);
+			}
+		}
+	}
+
+	const ranScanners = new Set(
+		report.scanners.filter((scanner) => scanner.status === 'success').map((scanner) => scanner.id)
+	);
+
+	const results: CategoryScoreSummary[] = [];
+	for (const def of DOMAIN_DEFS) {
+		const domainIssues = actionableIssues.filter((issue) => domainForIssue(issue) === def.category);
+		const scannerRan = def.scanners.some((id) => {
+			if (!ranScanners.has(id)) return false;
+			if (id === 'lighthouse' && def.category === 'seo') {
+				return (
+					(report.summary.lighthouseCategories ?? []).some((cat) => cat.id === 'seo') ||
+					domainIssues.length > 0
+				);
+			}
+			return true;
+		});
+		if (!scannerRan && domainIssues.length === 0) continue;
+
+		const seenOriginRule = new Set<string>();
+		const pageIssues: IssueDetail[] = [];
+		const originIssues: IssueDetail[] = [];
+
+		for (const issue of domainIssues) {
+			if (isOriginScopedIssue(issue)) {
+				const origin = pageOrigins.get(issue.pageId) ?? originOfUrl(issue.pageUrl);
+				const key = `${origin}|${issue.ruleId}`;
+				if (seenOriginRule.has(key)) continue;
+				seenOriginRule.add(key);
+				originIssues.push(issue);
+			} else {
+				pageIssues.push(issue);
+			}
+		}
+
+		let score: number;
+		if (originIssues.length === 0) {
+			score = computeSiteScore(tallySeverities(pageIssues), pagesScanned);
+		} else if (pageIssues.length === 0) {
+			score = computeSiteScore(tallySeverities(originIssues), originsCount);
+		} else {
+			const penaltyOf = (list: IssueDetail[]) =>
+				list.reduce((sum, item) => sum + PENALTY[item.severity], 0);
+			const normalized =
+				penaltyOf(originIssues) / originsCount + penaltyOf(pageIssues) / pagesScanned;
+			score = scoreFromNormalizedPenalty(normalized);
+		}
+
+		const passCount = passCountByDomain.get(def.category);
+		results.push({
+			category: def.category,
+			label: def.label,
+			score,
+			scoreGrade: scoreGradeFor(score),
+			issueCount: originIssues.length + pageIssues.length,
+			...(passCount !== undefined && passCount > 0 ? { passCount } : {})
+		});
+	}
+
+	return results;
+}
+
+/**
+ * Returns `summary.passedRulesCount` when present (`v2.3.0+`), or counts
+ * `outcome === 'pass'` evaluations across `scanners[].pages[].rules` (with
+ * origin deduplication for server-wide `security-headers` checks).
+ */
+export function getPassedRulesCount(report: UnifiedReport): number {
+	if (typeof report.summary.passedRulesCount === 'number') {
+		return report.summary.passedRulesCount;
+	}
+	const pageOrigins = new Map<string, string>();
+	for (const page of report.pages) {
+		pageOrigins.set(page.id, originOfUrl(page.url));
+	}
+	let total = 0;
+	const seenOriginPasses = new Set<string>();
+	for (const scanner of report.scanners) {
+		for (const pageCov of scanner.pages ?? []) {
+			const origin = pageOrigins.get(pageCov.pageId) ?? originOfUrl(pageCov.finalUrl);
+			for (const rule of pageCov.rules ?? []) {
+				if (rule.outcome !== 'pass') continue;
+				if (scanner.id === 'security-headers' && rule.ruleId !== 'security-headers-mixed-content') {
+					const key = `${origin}|${rule.ruleId}`;
+					if (seenOriginPasses.has(key)) continue;
+					seenOriginPasses.add(key);
+				}
+				total += 1;
+			}
+		}
+	}
+	return total;
+}
+
+export function hasSeoPreviewSection(report: UnifiedReport): boolean {
+	return (
+		report.scanners.some((scanner) => scanner.id === 'seo') ||
+		report.pages.some((page) => Boolean(page.seo))
+	);
 }

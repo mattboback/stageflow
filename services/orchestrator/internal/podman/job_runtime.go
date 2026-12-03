@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mattboback/stageflow/libs/go/logging"
@@ -44,6 +45,9 @@ type JobRuntime struct {
 	podNetwork      string
 	podNetnsMode    string
 	podHostMappings []string
+
+	volumeMu sync.Mutex
+	volumes  map[string]*VolumeInfo
 }
 
 type ContainerLaunchResult struct {
@@ -79,6 +83,7 @@ func NewJobRuntime(config JobRuntimeConfig) *JobRuntime {
 		podNetwork:      config.PodNetwork,
 		podNetnsMode:    podNetnsMode,
 		podHostMappings: config.PodHostMappings,
+		volumes:         make(map[string]*VolumeInfo),
 	}
 }
 func (r *JobRuntime) PodNetnsMode() string {
@@ -246,6 +251,7 @@ func (r *JobRuntime) StartExtractionWorker(
 	return r.ensureContainerStarted(
 		ctx,
 		req,
+		false,
 		"failed to create extraction worker container",
 		"failed to start extraction worker container",
 	)
@@ -254,16 +260,19 @@ func (r *JobRuntime) StartExtractionWorker(
 func (r *JobRuntime) ensureContainerStarted(
 	ctx context.Context,
 	req *ContainerCreateRequest,
+	knownAbsent bool,
 	createErrMessage, startErrMessage string,
 ) (*ContainerLaunchResult, error) {
 	if req == nil || req.Name == "" {
 		return nil, errors.New("container name is required")
 	}
 
-	if existing, inspectErr := r.client.InspectContainer(ctx, req.Name); inspectErr == nil {
-		return r.startExistingContainer(ctx, existing, req.Labels, startErrMessage)
-	} else if !isAPIStatus(inspectErr, 404) {
-		return nil, fmt.Errorf("failed to inspect existing container %s: %w", req.Name, inspectErr)
+	if !knownAbsent {
+		if existing, inspectErr := r.client.InspectContainer(ctx, req.Name); inspectErr == nil {
+			return r.startExistingContainer(ctx, existing, req.Labels, startErrMessage)
+		} else if !isAPIStatus(inspectErr, 404) {
+			return nil, fmt.Errorf("failed to inspect existing container %s: %w", req.Name, inspectErr)
+		}
 	}
 
 	containerResp, err := retryContainerCreate(ctx, r.client, req)
@@ -298,7 +307,7 @@ func (r *JobRuntime) startExistingContainer(
 
 	actualLabels := container.labels()
 
-	for _, key := range []string{"managed_by", "job_id", "component", "scanner_type"} {
+	for _, key := range []string{"managed_by", "job_id", "component", "scanner_type", "scanner_types"} {
 		expected := expectedLabels[key]
 		if expected == "" {
 			continue
@@ -363,6 +372,20 @@ func (r *JobRuntime) startCreatedContainer(
 	return result, nil
 }
 
+// PrepareJobWorkspace creates and chowns per-job directories and writes URL
+// provenance once before launching multiple scanner containers in parallel.
+func (r *JobRuntime) PrepareJobWorkspace(ctx context.Context, job *models.Job) error {
+	if job == nil {
+		return errors.New("job is nil")
+	}
+
+	if _, err := r.jobSource(ctx, job.ID); err != nil {
+		return err
+	}
+
+	return r.publishURLProvenance(ctx, job)
+}
+
 func (r *JobRuntime) StartScanner(
 	ctx context.Context,
 	job *models.Job,
@@ -378,13 +401,27 @@ func (r *JobRuntime) StartScanner(
 
 	scannerType := plan.Labels["scanner_type"]
 
-	jobSource, err := r.jobSource(ctx, job.ID)
-	if err != nil {
-		return nil, err
-	}
+	var (
+		jobSource string
+		err       error
+	)
 
-	if publishURLProvenanceErr := r.publishURLProvenance(ctx, job); publishURLProvenanceErr != nil {
-		return nil, publishURLProvenanceErr
+	if plan.WorkspacePrepared {
+		vol, volErr := r.ensureVolume(ctx, r.dataVolume)
+		if volErr != nil {
+			return nil, volErr
+		}
+
+		jobSource = filepath.Join(vol.Mountpoint, "jobs", job.ID)
+	} else {
+		jobSource, err = r.jobSource(ctx, job.ID)
+		if err != nil {
+			return nil, err
+		}
+
+		if publishURLProvenanceErr := r.publishURLProvenance(ctx, job); publishURLProvenanceErr != nil {
+			return nil, publishURLProvenanceErr
+		}
 	}
 
 	mounts, err := r.resolveVolumeMounts(ctx, plan.Volumes)
@@ -417,12 +454,14 @@ func (r *JobRuntime) StartScanner(
 			MemorySwapMB:  plan.ResourceLimits.MemorySwapMB,
 			CPUQuota:      plan.ResourceLimits.CPUQuota,
 			CPUPeriod:     cpuPeriod,
+			CPUShares:     plan.ResourceLimits.CPUShares,
 		},
 	}
 
 	return r.ensureContainerStarted(
 		ctx,
 		req,
+		plan.KnownAbsent,
 		fmt.Sprintf("failed to create %s scanner container", scannerType),
 		fmt.Sprintf("failed to start %s scanner container", scannerType),
 	)
@@ -456,7 +495,7 @@ func (r *JobRuntime) jobSource(ctx context.Context, jobID string) (string, error
 		return "", err
 	}
 
-	for _, name := range append([]string{"", "site", ".provenance"}, scannercatalog.IDs()...) {
+	for _, name := range append([]string{"", "site", ".provenance", ".shared"}, scannercatalog.IDs()...) {
 		dir := filepath.Join(r.dataDir, "jobs", jobID, name)
 		if mkdirAllErr := os.MkdirAll(dir, 0o700); mkdirAllErr != nil {
 			return "", mkdirAllErr
@@ -471,15 +510,34 @@ func (r *JobRuntime) jobSource(ctx context.Context, jobID string) (string, error
 }
 
 func (r *JobRuntime) ensureVolume(ctx context.Context, name string) (*VolumeInfo, error) {
-	if info, err := r.client.InspectVolume(ctx, name); err == nil {
-		return info, nil
+	r.volumeMu.Lock()
+	if cached, ok := r.volumes[name]; ok && cached != nil {
+		r.volumeMu.Unlock()
+		return cached, nil
+	}
+	r.volumeMu.Unlock()
+
+	info, err := r.client.InspectVolume(ctx, name)
+	if err != nil {
+		if createErr := r.client.CreateVolume(ctx, name); createErr != nil {
+			return nil, createErr
+		}
+
+		info, err = r.client.InspectVolume(ctx, name)
+		if err != nil {
+			return nil, err
+		}
 	}
 
-	if err := r.client.CreateVolume(ctx, name); err != nil {
-		return nil, err
+	r.volumeMu.Lock()
+	if r.volumes == nil {
+		r.volumes = make(map[string]*VolumeInfo)
 	}
 
-	return r.client.InspectVolume(ctx, name)
+	r.volumes[name] = info
+	r.volumeMu.Unlock()
+
+	return info, nil
 }
 
 func (r *JobRuntime) resolveVolumeMounts(

@@ -1,91 +1,309 @@
 import type { Page } from 'playwright';
 
-import type { HeadingData, ImageData, LinkData, PageSEOData } from './types';
+import type { NavigationResponseInfo, ProvenanceMode } from '../../core/types';
+import type {
+	CanonicalTagData,
+	HeadingData,
+	HreflangTagData,
+	ImageData,
+	LinkData,
+	MetaRobotsTagData,
+	PageSEOData,
+	StructuredDataBlock
+} from './types';
 
-export async function extractSEOData(page: Page, url: string): Promise<PageSEOData> {
-	return page.evaluate((pageUrl) => {
+function parseLinkHeaderEntries(linkHeader: string | null): {
+	canonicals: CanonicalTagData[];
+	hreflangs: HreflangTagData[];
+} {
+	const canonicals: CanonicalTagData[] = [];
+	const hreflangs: HreflangTagData[] = [];
+	if (!linkHeader) {
+		return { canonicals, hreflangs };
+	}
+
+	// Split comma-separated Link header values outside angle brackets
+	const entries = linkHeader.split(/,(?=\s*<)/);
+	for (const rawEntry of entries) {
+		const urlMatch = /<([^>]+)>/.exec(rawEntry);
+		if (!urlMatch?.[1]) {
+			continue;
+		}
+		const href = urlMatch[1].trim();
+		const paramsPart = rawEntry.slice(urlMatch.index + urlMatch[0].length);
+		const relMatch = /;\s*rel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;]+))/i.exec(paramsPart);
+		const relTokens = (relMatch?.[1] ?? relMatch?.[2] ?? relMatch?.[3] ?? '')
+			.toLowerCase()
+			.split(/\s+/)
+			.filter(Boolean);
+
+		if (relTokens.includes('canonical')) {
+			canonicals.push({
+				href,
+				inHead: true,
+				source: 'header'
+			});
+		}
+
+		if (relTokens.includes('alternate')) {
+			const hreflangMatch = /;\s*hreflang\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;]+))/i.exec(
+				paramsPart
+			);
+			const hreflang = (
+				hreflangMatch?.[1] ??
+				hreflangMatch?.[2] ??
+				hreflangMatch?.[3] ??
+				''
+			).trim();
+			if (hreflang) {
+				hreflangs.push({
+					hreflang,
+					href,
+					source: 'header'
+				});
+			}
+		}
+	}
+
+	return { canonicals, hreflangs };
+}
+
+export async function extractSEOData(
+	page: Page,
+	url: string,
+	options?: {
+		navigationResponse?: NavigationResponseInfo;
+		provenanceMode?: ProvenanceMode;
+	}
+): Promise<PageSEOData> {
+	const domData = await page.evaluate((pageUrl) => {
+		const cssPath = (el: Element): string => {
+			const parts: string[] = [];
+			let node: Element | null = el;
+			while (node?.nodeType === 1 && node !== document.documentElement && parts.length < 6) {
+				if (node.id) {
+					parts.unshift(`#${CSS.escape(node.id)}`);
+					break;
+				}
+				let part = node.tagName.toLowerCase();
+				const parent: Element | null = node.parentElement;
+				if (parent) {
+					const nodeTag = node.tagName;
+					const sameTag = Array.from(parent.children).filter((c) => c.tagName === nodeTag);
+					if (sameTag.length > 1) {
+						part += `:nth-of-type(${sameTag.indexOf(node) + 1})`;
+					}
+				}
+				parts.unshift(part);
+				node = node.parentElement;
+			}
+			return parts.join(' > ');
+		};
+
 		const getMeta = (name: string): string | null => {
 			const el =
-				document.querySelector(`meta[name="${name}"]`) ??
-				document.querySelector(`meta[property="${name}"]`);
+				document.querySelector(`meta[name="${name}" i]`) ??
+				document.querySelector(`meta[property="${name}" i]`);
 			return el?.getAttribute('content') ?? null;
 		};
 
-		const headings: HeadingData[] = [];
-		for (const el of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
-			headings.push({
-				level: Number.parseInt(el.tagName.substring(1), 10),
-				text: (el.textContent || '').trim().slice(0, 100)
-			});
-		}
+		const collectHeadings = (): HeadingData[] => {
+			const out: HeadingData[] = [];
+			for (const el of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
+				const rawText = el.textContent.trim();
+				const ariaLabel = (el.getAttribute('aria-label') ?? '').trim();
+				const imgAlt =
+					Array.from(el.querySelectorAll('img[alt]'))
+						.map((img) => (img.getAttribute('alt') ?? '').trim())
+						.find((alt) => alt.length > 0) ?? '';
+				const svgTitle = (el.querySelector('svg title')?.textContent ?? '').trim();
+				const accessible = [rawText, ariaLabel, imgAlt, svgTitle].find((s) => s.length > 0) ?? '';
+				out.push({
+					level: Number.parseInt(el.tagName.substring(1), 10),
+					text: accessible.slice(0, 100),
+					isEmpty: accessible.length === 0,
+					selector: cssPath(el),
+					html: el.outerHTML.slice(0, 200)
+				});
+			}
+			return out;
+		};
 
-		const images: ImageData[] = [];
-		for (const el of document.querySelectorAll('img')) {
-			images.push({
-				src: el.src,
-				// `alt=""` marks a decorative image and is correct; only an absent
-				// attribute is missing alt text.
-				alt: el.getAttribute('alt'),
-				width: el.naturalWidth || null,
-				height: el.naturalHeight || null
-			});
-		}
+		const collectImages = (): ImageData[] => {
+			const out: ImageData[] = [];
+			for (const el of document.querySelectorAll('img')) {
+				out.push({
+					src: el.src,
+					alt: el.getAttribute('alt'),
+					width: el.naturalWidth || null,
+					height: el.naturalHeight || null,
+					selector: cssPath(el),
+					html: el.outerHTML.slice(0, 200)
+				});
+			}
+			return out;
+		};
 
-		const links: LinkData[] = [];
-		const currentHost = new URL(pageUrl).host;
-		for (const el of document.querySelectorAll('a[href]')) {
-			const href = el.getAttribute('href') ?? '';
-			let isInternal: boolean;
+		const collectLinks = (): LinkData[] => {
+			const out: LinkData[] = [];
+			let currentHost: string;
 			try {
-				const linkUrl = new URL(href, pageUrl);
-				isInternal = linkUrl.host === currentHost;
+				currentHost = new URL(pageUrl).host;
 			} catch {
-				isInternal = href.startsWith('/') || href.startsWith('#');
+				currentHost = '';
+			}
+			for (const el of document.querySelectorAll('a[href]')) {
+				const href = el.getAttribute('href') ?? '';
+				let isInternal: boolean;
+				let resolvedUrl: string | undefined;
+				try {
+					const linkUrl = new URL(href, pageUrl);
+					isInternal = linkUrl.host === currentHost;
+					if (linkUrl.protocol === 'http:' || linkUrl.protocol === 'https:') {
+						linkUrl.hash = '';
+						resolvedUrl = linkUrl.toString();
+					}
+				} catch {
+					isInternal = href.startsWith('/') || href.startsWith('#');
+				}
+
+				const rawText = el.textContent.trim();
+				const ariaLabel = (el.getAttribute('aria-label') ?? '').trim();
+				const imgAlt =
+					Array.from(el.querySelectorAll('img[alt]'))
+						.map((img) => (img.getAttribute('alt') ?? '').trim())
+						.find((alt) => alt.length > 0) ?? '';
+				const accessibleText = [ariaLabel, rawText, imgAlt].find((s) => s.length > 0) ?? '';
+				const relTokens = (el.getAttribute('rel') ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+
+				out.push({
+					href,
+					...(resolvedUrl !== undefined ? { resolvedUrl } : {}),
+					text: rawText.slice(0, 100),
+					accessibleText: accessibleText.slice(0, 150),
+					isInternal,
+					hasNofollow: relTokens.includes('nofollow'),
+					selector: cssPath(el),
+					html: el.outerHTML.slice(0, 200)
+				});
+			}
+			return out;
+		};
+
+		const collectSocialAndStructured = () => {
+			const ogTags: Record<string, string> = {};
+			for (const el of document.querySelectorAll('meta[property^="og:" i]')) {
+				const property = el.getAttribute('property')?.toLowerCase();
+				const content = el.getAttribute('content');
+				if (property && content) {
+					ogTags[property] = content;
+				}
 			}
 
-			links.push({
-				href,
-				text: (el.textContent || '').trim().slice(0, 100),
-				isInternal,
-				hasNofollow: (el.getAttribute('rel') ?? '').trim().includes('nofollow')
-			});
-		}
-
-		const ogTags: Record<string, string> = {};
-		for (const el of document.querySelectorAll('meta[property^="og:"]')) {
-			const property = el.getAttribute('property');
-			const content = el.getAttribute('content');
-			if (property && content) {
-				ogTags[property] = content;
+			const twitterTags: Record<string, string> = {};
+			for (const el of document.querySelectorAll(
+				'meta[name^="twitter:" i], meta[property^="twitter:" i]'
+			)) {
+				const name = (el.getAttribute('name') ?? el.getAttribute('property'))?.toLowerCase();
+				const content = el.getAttribute('content');
+				if (name && content) {
+					twitterTags[name] = content;
+				}
 			}
-		}
 
-		const twitterTags: Record<string, string> = {};
-		for (const el of document.querySelectorAll('meta[name^="twitter:"]')) {
-			const name = el.getAttribute('name');
-			const content = el.getAttribute('content');
-			if (name && content) {
-				twitterTags[name] = content;
+			const structuredData: unknown[] = [];
+			const structuredDataBlocks: StructuredDataBlock[] = [];
+			for (const el of document.querySelectorAll('script[type="application/ld+json" i]')) {
+				const raw = el.textContent.trim();
+				const selector = cssPath(el);
+				const html = el.outerHTML.slice(0, 240);
+				try {
+					const parsed: unknown = JSON.parse(raw);
+					structuredData.push(parsed);
+					structuredDataBlocks.push({ raw, parsed, selector, html });
+				} catch (err) {
+					structuredDataBlocks.push({
+						raw,
+						parseError: err instanceof Error ? err.message : String(err),
+						selector,
+						html
+					});
+				}
 			}
-		}
 
-		const structuredData: unknown[] = [];
-		for (const el of document.querySelectorAll('script[type="application/ld+json"]')) {
-			try {
-				structuredData.push(JSON.parse(el.textContent || ''));
-			} catch {
-				// Invalid JSON, skip
+			return { ogTags, twitterTags, structuredData, structuredDataBlocks };
+		};
+
+		const collectIndexingAndAlternates = () => {
+			const metaRobotsTags: MetaRobotsTagData[] = [];
+			for (const el of document.querySelectorAll(
+				'meta[name="robots" i], meta[name="googlebot" i], meta[name="bingbot" i]'
+			)) {
+				const name = (el.getAttribute('name') ?? '').toLowerCase();
+				const content = el.getAttribute('content') ?? '';
+				metaRobotsTags.push({
+					name,
+					content,
+					selector: cssPath(el),
+					html: el.outerHTML.slice(0, 200)
+				});
 			}
-		}
 
-		const bodyText = document.body.innerText || '';
+			const canonicalTags: CanonicalTagData[] = [];
+			for (const el of document.querySelectorAll('link[rel]')) {
+				const relTokens = (el.getAttribute('rel') ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+				if (relTokens.includes('canonical')) {
+					canonicalTags.push({
+						href: (el.getAttribute('href') ?? '').trim(),
+						inHead: Boolean(el.closest('head')),
+						source: 'html',
+						selector: cssPath(el),
+						html: el.outerHTML.slice(0, 200)
+					});
+				}
+			}
+
+			const hreflangTags: HreflangTagData[] = [];
+			for (const el of document.querySelectorAll('link[rel][hreflang]')) {
+				const relTokens = (el.getAttribute('rel') ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+				if (relTokens.includes('alternate')) {
+					hreflangTags.push({
+						hreflang: (el.getAttribute('hreflang') ?? '').trim(),
+						href: (el.getAttribute('href') ?? '').trim(),
+						source: 'html',
+						selector: cssPath(el),
+						html: el.outerHTML.slice(0, 200)
+					});
+				}
+			}
+
+			return { metaRobotsTags, canonicalTags, hreflangTags };
+		};
+
+		const headings = collectHeadings();
+		const images = collectImages();
+		const links = collectLinks();
+		const { ogTags, twitterTags, structuredData, structuredDataBlocks } =
+			collectSocialAndStructured();
+		const { metaRobotsTags, canonicalTags, hreflangTags } = collectIndexingAndAlternates();
+
+		const body = document.body as HTMLElement | null;
+		const bodyText = body ? body.innerText || '' : '';
 		const wordCount = bodyText.split(/\s+/).filter((word) => word.length > 0).length;
+		const headCanonical = canonicalTags.find((tag) => tag.inHead && tag.href.length > 0)?.href;
+		const anyCanonical = canonicalTags.find((tag) => tag.href.length > 0)?.href;
 
 		return {
 			title: document.title || null,
 			description: getMeta('description'),
-			canonical: document.querySelector('link[rel="canonical"]')?.getAttribute('href') ?? null,
+			canonical: headCanonical ?? anyCanonical ?? null,
 			robots: getMeta('robots'),
+			googlebot: getMeta('googlebot'),
+			bingbot: getMeta('bingbot'),
+			metaRobotsTags,
+			canonicalTags,
+			hreflangTags,
+			structuredDataBlocks,
 			viewport: getMeta('viewport'),
 			charset:
 				document.characterSet ||
@@ -101,4 +319,35 @@ export async function extractSEOData(page: Page, url: string): Promise<PageSEODa
 			url: pageUrl
 		};
 	}, url);
+
+	const rawHeaders = options?.navigationResponse?.headers ?? {};
+	const lowerHeaders: Record<string, string> = {};
+	for (const [k, v] of Object.entries(rawHeaders)) {
+		const lower = k.toLowerCase();
+		lowerHeaders[lower] = lower in lowerHeaders ? `${lowerHeaders[lower]}, ${v}` : v;
+	}
+
+	const xRobotsTag = lowerHeaders['x-robots-tag'] ?? null;
+	const linkHeader = lowerHeaders.link ?? null;
+	const parsedLinkHeader = parseLinkHeaderEntries(linkHeader);
+
+	const mergedCanonicals = [...domData.canonicalTags, ...parsedLinkHeader.canonicals];
+	const mergedHreflangs = [...domData.hreflangTags, ...parsedLinkHeader.hreflangs];
+	const effectiveCanonical = domData.canonical ?? parsedLinkHeader.canonicals[0]?.href ?? null;
+
+	return {
+		...domData,
+		canonical: effectiveCanonical,
+		xRobotsTag,
+		linkHeader,
+		canonicalTags: mergedCanonicals,
+		hreflangTags: mergedHreflangs,
+		...(options?.navigationResponse?.status !== undefined
+			? { statusCode: options.navigationResponse.status }
+			: {}),
+		...(options?.navigationResponse?.redirectChain !== undefined
+			? { redirectChain: options.navigationResponse.redirectChain }
+			: {}),
+		...(options?.provenanceMode !== undefined ? { provenanceMode: options.provenanceMode } : {})
+	};
 }

@@ -38,7 +38,8 @@ export function ScoreExplainer({ model, scanners, excludesExpected }: Props) {
 				</p>
 				<p>
 					It counts every scanner, so it differs from Lighthouse’s scores, which grade only
-					Lighthouse’s own audits.{' '}
+					Lighthouse’s own audits. Domain sub-scores grade Accessibility, SEO, Security, and Links
+					individually (deduplicating origin-wide HTTP headers per server origin).{' '}
 					{excludesExpected
 						? 'Expected staging observations and findings that need a human check are left out.'
 						: 'Findings that need a human check are left out.'}

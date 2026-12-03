@@ -10,37 +10,27 @@ import (
 const issueSortOrder = "severity_desc, scanner_asc, rule_id_asc, page_url_asc, id_asc"
 
 func ValidatedIssueSelection(
-	issues []report.IssueDetail,
+	doc report.UnifiedReportV2,
 	opts Options,
 ) ([]report.IssueDetail, IssueFilters, error) {
-	if _, err := normalizeSeverities(opts.Severities); err != nil {
-		return nil, IssueFilters{}, err
-	}
-
-	if _, err := normalizeCategories(opts.Categories); err != nil {
-		return nil, IssueFilters{}, err
-	}
-
 	if opts.FailSeverity != "" {
 		if _, err := normalizeSeverities([]string{opts.FailSeverity}); err != nil {
 			return nil, IssueFilters{}, err
 		}
 	}
 
-	filtered := issues
-	if len(opts.Severities) > 0 {
-		filtered = filterBySeverity(filtered, opts.Severities)
+	docFiltered, filters, err := FilterReport(doc, FilterOptions{
+		MaxIssues:  opts.MaxIssues,
+		Severities: opts.Severities,
+		Categories: opts.Categories,
+		Scanners:   opts.Scanners,
+		Page:       opts.Page,
+	})
+	if err != nil {
+		return nil, IssueFilters{}, err
 	}
 
-	if len(opts.Categories) > 0 {
-		filtered = filterByCategory(filtered, opts.Categories)
-	}
-
-	selectedIssues, filters := selectIssues(filtered, opts.MaxIssues)
-	filters.Severities = opts.Severities
-	filters.Categories = opts.Categories
-
-	return selectedIssues, filters, nil
+	return docFiltered.Issues, filters, nil
 }
 
 func ShouldFailForSeverity(issues []report.IssueDetail, threshold string) (bool, error) {

@@ -164,6 +164,103 @@ func TestRender_JSONAndText(t *testing.T) {
 	if !strings.Contains(buf.String(), "## Regression Diff") {
 		t.Fatalf("markdown missing heading: %s", buf.String())
 	}
+
+	if !strings.Contains(buf.String(), "<!-- stageflow-diff -->") {
+		t.Fatalf("markdown missing marker: %s", buf.String())
+	}
+}
+
+func TestRender_FixedIssuesCategoryDeltasAndReportLink(t *testing.T) {
+	fixNote := "Provide an alt attribute describing the image."
+	selector := "#hero-img"
+	baseDoc := report.UnifiedReportV2{
+		Summary: report.ReportSummary{
+			CategoryScores: []report.CategoryScoreSummary{
+				{Category: report.DomainCategoryAccessibility, Label: "Accessibility", Score: 80},
+				{Category: report.DomainCategorySeo, Label: "SEO", Score: 70},
+			},
+		},
+	}
+	curDoc := report.UnifiedReportV2{
+		Summary: report.ReportSummary{
+			CategoryScores: []report.CategoryScoreSummary{
+				{Category: report.DomainCategoryAccessibility, Label: "Accessibility", Score: 75},
+				{Category: report.DomainCategorySeo, Label: "SEO", Score: 82},
+			},
+		},
+	}
+
+	env := WithReportMetadata(
+		Envelope{
+			Schema:   "stageflow/diff@v1",
+			Baseline: BaselineMeta{Score: intPtr(85)},
+			Current:  CurrentMeta{Score: intPtr(80)},
+			Delta:    Delta{ScoreDelta: intPtr(-5), NewIssues: 1, FixedIssues: 1, UnchangedIssues: 4},
+			New: []report.IssueDetail{
+				{
+					Severity:    report.IssueSeverityCritical,
+					Title:       "Missing alt text",
+					Scanner:     "axe",
+					RuleId:      "image-alt",
+					PageUrl:     "https://example.com/new",
+					HowToFix:    &fixNote,
+					Occurrences: []report.IssueOccurrence{{Selector: &selector}},
+				},
+			},
+			Fixed: []report.IssueDetail{
+				{
+					Severity: report.IssueSeveritySerious,
+					Title:    "Missing page title",
+					Scanner:  "seo",
+					RuleId:   "seo-title",
+					PageUrl:  "https://example.com/old",
+				},
+			},
+		},
+		baseDoc,
+		curDoc,
+		"https://stageflow.org",
+		"job-live-99",
+	)
+
+	var textBuf bytes.Buffer
+	if err := Render(&textBuf, env, FormatText); err != nil {
+		t.Fatal(err)
+	}
+
+	textOut := textBuf.String()
+	for _, want := range []string{
+		"Domain scores: Accessibility 80 → 75 (-5) · SEO 70 → 82 (+12)",
+		"New Issues (Regressions):",
+		"Fixed Issues:",
+		"Missing page title (seo/seo-title)",
+	} {
+		if !strings.Contains(textOut, want) {
+			t.Fatalf("text diff missing %q:\n%s", want, textOut)
+		}
+	}
+
+	var mdBuf bytes.Buffer
+	if err := Render(&mdBuf, env, FormatMarkdown); err != nil {
+		t.Fatal(err)
+	}
+
+	mdOut := mdBuf.String()
+	for _, want := range []string{
+		"<!-- stageflow-diff -->",
+		"| Domain | Baseline | Current | Delta |",
+		"| Accessibility | 80 | 75 | -5 |",
+		"| SEO | 70 | 82 | +12 |",
+		"### New Issues (Regressions)",
+		"Fix: Provide an alt attribute describing the image.",
+		"### Fixed Issues",
+		"**[Serious] Missing page title**",
+		"[View full report (24h)](https://stageflow.org/scan/job-live-99/report)",
+	} {
+		if !strings.Contains(mdOut, want) {
+			t.Fatalf("markdown diff missing %q:\n%s", want, mdOut)
+		}
+	}
 }
 
 func TestRender_ScoreFormat(t *testing.T) {

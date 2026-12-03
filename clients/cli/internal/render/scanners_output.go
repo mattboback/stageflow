@@ -12,19 +12,22 @@ import (
 )
 
 func Scanners(out io.Writer, response apiclient.ScannersResponse, format Format) error {
-	if format == FormatJSON {
+	switch format {
+	case FormatJSON:
 		encoder := json.NewEncoder(out)
 		encoder.SetIndent("", "  ")
 		encoder.SetEscapeHTML(false)
 
 		return encoder.Encode(response)
-	}
-
-	if format == FormatMarkdown {
+	case FormatMarkdown:
 		return writeScannersMarkdown(out, response)
+	case FormatText:
+		return writeScannersSummary(out, response)
+	case FormatSARIF:
+		return fmt.Errorf("unsupported output format %q", format)
+	default:
+		return fmt.Errorf("unsupported output format %q", format)
 	}
-
-	return writeScannersSummary(out, response)
 }
 
 func writeScannersSummary(out io.Writer, response apiclient.ScannersResponse) error {

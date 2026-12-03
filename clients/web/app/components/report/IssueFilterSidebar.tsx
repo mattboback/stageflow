@@ -1,5 +1,10 @@
 import type { PageSummary, ScannerSummary } from '../../lib/types/unified-report';
-import { SCANNER_META, SEVERITY_LEVELS, getSeverityChipClass } from '../../lib/report';
+import {
+	SCANNER_META,
+	SEVERITY_LEVELS,
+	formatCategoryLabel,
+	getSeverityChipClass
+} from '../../lib/report';
 
 interface Props {
 	scanners: ScannerSummary[];
@@ -9,6 +14,9 @@ interface Props {
 	activeSeverity: string | null;
 	activePage: string | null;
 	activeCategory: string | null;
+	activeDomain?: string | null;
+	activeDisposition?: string | null;
+	activeVerdict?: string | null;
 	searchQuery: string;
 	totalCount: number;
 	filteredCount: number;
@@ -16,9 +24,20 @@ interface Props {
 	onSeverityChange: (next: string | null) => void;
 	onPageChange: (next: string | null) => void;
 	onCategoryChange: (next: string | null) => void;
+	onDomainChange?: ((next: string | null) => void) | undefined;
+	onDispositionChange?: ((next: string | null) => void) | undefined;
+	onVerdictChange?: ((next: string | null) => void) | undefined;
 	onSearchChange: (next: string) => void;
 	onClear: () => void;
 }
+
+const DOMAIN_OPTIONS = [
+	{ value: 'accessibility', label: 'Accessibility' },
+	{ value: 'seo', label: 'SEO' },
+	{ value: 'security', label: 'Security' },
+	{ value: 'links', label: 'Links' },
+	{ value: 'best-practices', label: 'Best Practices' }
+] as const;
 
 export function IssueFilterSidebar({
 	scanners,
@@ -28,6 +47,9 @@ export function IssueFilterSidebar({
 	activeSeverity,
 	activePage,
 	activeCategory,
+	activeDomain = null,
+	activeDisposition = null,
+	activeVerdict = null,
 	searchQuery,
 	totalCount,
 	filteredCount,
@@ -35,6 +57,9 @@ export function IssueFilterSidebar({
 	onSeverityChange,
 	onPageChange,
 	onCategoryChange,
+	onDomainChange,
+	onDispositionChange,
+	onVerdictChange,
 	onSearchChange,
 	onClear
 }: Props) {
@@ -43,6 +68,9 @@ export function IssueFilterSidebar({
 		!!activeSeverity ||
 		!!activePage ||
 		!!activeCategory ||
+		!!activeDomain ||
+		!!activeDisposition ||
+		!!activeVerdict ||
 		searchQuery.trim().length > 0;
 
 	return (
@@ -52,7 +80,7 @@ export function IssueFilterSidebar({
 				<input
 					type="search"
 					className="isidebar__search"
-					placeholder="Title · rule · page…"
+					placeholder="Title · rule · selector · HTML…"
 					value={searchQuery}
 					onChange={(e) => onSearchChange(e.target.value)}
 					aria-label="Search findings"
@@ -86,6 +114,25 @@ export function IssueFilterSidebar({
 					})}
 				</div>
 			</div>
+
+			{onDomainChange && (
+				<div className="isidebar__group">
+					<h3>Domain</h3>
+					<select
+						className="isidebar__select"
+						value={activeDomain ?? ''}
+						onChange={(e) => onDomainChange(e.target.value || null)}
+						aria-label="Filter by domain"
+					>
+						<option value="">All domains</option>
+						{DOMAIN_OPTIONS.map((opt) => (
+							<option key={opt.value} value={opt.value}>
+								{opt.label}
+							</option>
+						))}
+					</select>
+				</div>
+			)}
 
 			<div className="isidebar__group">
 				<h3>Scanner</h3>
@@ -138,9 +185,43 @@ export function IssueFilterSidebar({
 						<option value="">All categories</option>
 						{categories.map((cat) => (
 							<option key={cat} value={cat}>
-								{cat}
+								{formatCategoryLabel(cat)}
 							</option>
 						))}
+					</select>
+				</div>
+			)}
+
+			{onDispositionChange && (
+				<div className="isidebar__group">
+					<h3>Disposition</h3>
+					<select
+						className="isidebar__select"
+						value={activeDisposition ?? ''}
+						onChange={(e) => onDispositionChange(e.target.value || null)}
+						aria-label="Filter by disposition"
+					>
+						<option value="">All dispositions</option>
+						<option value="actionable">Actionable</option>
+						<option value="needs-review">Needs review</option>
+						<option value="expected">Expected</option>
+					</select>
+				</div>
+			)}
+
+			{onVerdictChange && (
+				<div className="isidebar__group">
+					<h3>Review Verdict</h3>
+					<select
+						className="isidebar__select"
+						value={activeVerdict ?? ''}
+						onChange={(e) => onVerdictChange(e.target.value || null)}
+						aria-label="Filter by review verdict"
+					>
+						<option value="">All verdicts</option>
+						<option value="unreviewed">Unreviewed</option>
+						<option value="pass">Passed</option>
+						<option value="fail">Verified fail</option>
 					</select>
 				</div>
 			)}

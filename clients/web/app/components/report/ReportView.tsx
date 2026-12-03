@@ -15,12 +15,14 @@ import { ManualChecksPanel } from './ManualChecksPanel';
 import { ReportHeader } from './ReportHeader';
 import { ReportSectionNav, type ReportSection } from './ReportSectionNav';
 import { PagesView } from './PagesView';
+import { SeoPreviewPanel } from './SeoPreviewPanel';
 import { VisualReviewPanel } from './VisualReviewPanel';
 import { useHydrated } from '../../lib/hooks/useHydrated';
 import { useReviewVerdicts } from '../../lib/hooks/useReviewVerdicts';
 import {
 	buildOccurrenceModeReport,
 	explainScore,
+	hasSeoPreviewSection,
 	incompleteScanners,
 	isIssueSortKey,
 	needsHumanReview,
@@ -31,7 +33,7 @@ import {
 import type { ScanStatus, ScreenshotArtifact } from '../../lib/types/scan';
 import type { UnifiedReport } from '../../lib/types/unified-report';
 
-const SECTIONS: readonly ReportSection[] = ['review', 'pages', 'issues', 'artifacts'];
+const SECTIONS: readonly ReportSection[] = ['review', 'pages', 'seo', 'issues', 'artifacts'];
 const NO_QUERY = new URLSearchParams();
 
 function isSection(value: string | null): value is ReportSection {
@@ -42,8 +44,9 @@ function isSection(value: string | null): value is ReportSection {
    is a real section again, but only when there is more than one page to compare --
    a one-page report resolves it back to review rather than showing an empty tab
    somebody deep-linked to. */
-function resolveSection(raw: string | null, pageCount: number): ReportSection {
+function resolveSection(raw: string | null, pageCount: number, hasSeo: boolean): ReportSection {
 	if (raw === 'pages') return pageCount > 1 ? 'pages' : 'review';
+	if (raw === 'seo') return hasSeo ? 'seo' : 'review';
 	if (isSection(raw)) return raw;
 	return 'review';
 }
@@ -89,20 +92,6 @@ export interface ReportViewProps {
 	onVerify?: (issue: IssueDetail) => void;
 }
 
-/*
- * Everything about presenting a report, and nothing about obtaining one.
- *
- * The seam matters because the report viewer is the most substantial thing in
- * this codebase and it used to be reachable only by starting a scan and
- * waiting a minute and a half for it. The slots are required rather than
- * optional: under exactOptionalPropertyTypes an optional ReactNode plus a
- * possibly-null value is a type-error dance for nothing, and ReactNode already
- * admits null.
- *
- * useSearchParams stays here. Which section is open, which issue is expanded
- * and how the list is filtered are presentation, and both routes want the same
- * deep links to work.
- */
 export function ReportView({
 	sourceUrlMode = 'link',
 	jobId,
@@ -160,14 +149,19 @@ export function ReportView({
 	const hasComparison = comparison != null || newIssueIds != null;
 	const onlyNew = hasComparison && searchParams.get('new') === '1';
 
+	const hasSeo = displayReport ? hasSeoPreviewSection(displayReport) : false;
 	const section: ReportSection = resolveSection(
 		searchParams.get('section'),
-		displayReport?.pages.length ?? 0
+		displayReport?.pages.length ?? 0,
+		hasSeo
 	);
 	const activeScanner = searchParams.get('scanner');
 	const activeSeverity = searchParams.get('severity');
 	const activePage = searchParams.get('page');
 	const activeCategory = searchParams.get('category');
+	const activeDomain = searchParams.get('domain');
+	const activeDisposition = searchParams.get('disposition');
+	const activeVerdict = searchParams.get('verdict');
 	const searchQuery = searchParams.get('q') ?? '';
 	const rawSort = searchParams.get('sort');
 	const sortKey: IssueSortKey = isIssueSortKey(rawSort) ? rawSort : 'severity';
@@ -255,11 +249,19 @@ export function ReportView({
 							reviewProgress={reviewProgress}
 							onReviewSeverity={(severity) => updateParams({ section: 'issues', severity })}
 							onSelectScanner={(scannerId) =>
-								updateParams({ section: 'issues', scanner: scannerId })
+								updateParams({ section: 'issues', scanner: scannerId, domain: null })
+							}
+							onSelectDomain={(domain) =>
+								updateParams({ section: 'issues', domain, scanner: null })
 							}
 							onTriageSelect={(kind) => {
-								if (kind === 'review') updateParams({ section: null });
-								else updateParams({ section: 'issues' });
+								const disposition =
+									kind === 'review'
+										? 'needs-review'
+										: kind === 'expected'
+											? 'expected'
+											: 'actionable';
+								updateParams({ section: 'issues', disposition });
 							}}
 						/>
 						{comparisonPanel}
@@ -362,6 +364,19 @@ export function ReportView({
 									/* Straight into visual review for that page, which is the
 									   question the card was asked. */
 									onSelectPage={(pageId) => updateParams({ section: null, page: pageId })}
+									onFilterPage={(pageId) => updateParams({ section: 'issues', page: pageId })}
+								/>
+							</section>
+						)}
+
+						{section === 'seo' && (
+							<section id="report-panel-seo" role="tabpanel" aria-labelledby="report-tab-seo">
+								<SeoPreviewPanel
+									report={displayReport}
+									sourceUrlMode={sourceUrlMode}
+									activePage={activePage}
+									onSelectPage={(pageId) => updateParams({ page: pageId })}
+									onIssueSelect={(issue) => updateParams({ issue: issue.id })}
 								/>
 							</section>
 						)}
@@ -377,6 +392,9 @@ export function ReportView({
 									activeSeverity={activeSeverity}
 									activePage={activePage}
 									activeCategory={activeCategory}
+									activeDomain={activeDomain}
+									activeDisposition={activeDisposition}
+									activeVerdict={activeVerdict}
 									searchQuery={searchQuery}
 									sortKey={sortKey}
 									groupByRule={groupByRule}
@@ -384,6 +402,9 @@ export function ReportView({
 									onSeverityChange={(v) => updateParams({ severity: v })}
 									onPageChange={(v) => updateParams({ page: v })}
 									onCategoryChange={(v) => updateParams({ category: v })}
+									onDomainChange={(v) => updateParams({ domain: v })}
+									onDispositionChange={(v) => updateParams({ disposition: v })}
+									onVerdictChange={(v) => updateParams({ verdict: v })}
 									onSearchChange={(v) => updateParams({ q: v.trim() ? v : null })}
 									onSortChange={(v) => updateParams({ sort: v === 'severity' ? null : v })}
 									onGroupToggle={(v) => updateParams({ group: v ? null : 'flat' })}
@@ -393,6 +414,9 @@ export function ReportView({
 											severity: null,
 											page: null,
 											category: null,
+											domain: null,
+											disposition: null,
+											verdict: null,
 											q: null,
 											new: null
 										})

@@ -8,6 +8,10 @@ import type { BrowserContext, Page } from 'playwright';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('node:dns/promises', () => ({
+	lookup: vi.fn().mockResolvedValue([{ address: '93.184.216.34', family: 4 }])
+}));
+
 import type { PageEntry, ScanContext, ScannerConfig, ScannerLogger } from '../../../src/core/types';
 
 import { SecurityHeadersScanner } from '../../../src/scanners/security-headers';
@@ -467,6 +471,80 @@ describe('SecurityHeadersScanner', () => {
 					error: 'fetch failed'
 				})
 			);
+		});
+
+		it('uses context.navigationResponse without calling page.request.fetch, emits PageSecuritySnapshot, and attaches origin scope + 4-platform remediation snippets', async () => {
+			const { page, fetchMock } = createMockPage();
+			const context = createMockContext({
+				page,
+				navigationResponse: {
+					status: 200,
+					url: 'https://example.com/page',
+					headers: {
+						'X-Content-Type-Options': 'nosniff',
+						'Referrer-Policy': 'strict-origin-when-cross-origin'
+					},
+					redirectChain: []
+				}
+			});
+
+			const result = await new SecurityHeadersScanner().scanPage(context);
+
+			expect(result.success).toBe(true);
+			expect(fetchMock).not.toHaveBeenCalled();
+			expect(result.securityHeaders).toEqual({
+				statusCode: 200,
+				presentHeaders: {
+					'x-content-type-options': 'nosniff',
+					'referrer-policy': 'strict-origin-when-cross-origin'
+				},
+				missingHeaders: [
+					'content-security-policy',
+					'strict-transport-security',
+					'x-frame-options',
+					'permissions-policy'
+				]
+			});
+
+			const cspIssue = result.issues.find(
+				(i) => i.id === 'security-headers-missing-content-security-policy'
+			);
+			expect(cspIssue?.scope).toBe('origin');
+			expect(cspIssue?.remediation?.snippets?.map((s) => s.label)).toEqual([
+				'Nginx',
+				'Caddy',
+				'Cloudflare / _headers',
+				'Next.js'
+			]);
+		});
+
+		it('skips synthetic HTTP response header checks in static ZIP mode while still checking DOM mixed content', async () => {
+			const { page, fetchMock } = createMockPage({
+				currentUrl: 'http://127.0.0.1:43210/index.html',
+				mixedContent: ['http://127.0.0.1:43210/local.js', 'http://insecure.cdn.example/legacy.js']
+			});
+			const context = createMockContext({
+				page,
+				provenanceMode: 'static',
+				targetValidationPolicy: { allowedOrigins: ['http://127.0.0.1:43210'] }
+			});
+
+			const result = await new SecurityHeadersScanner().scanPage(context);
+
+			expect(result.success).toBe(true);
+			expect(fetchMock).not.toHaveBeenCalled();
+			expect(result.securityHeaders).toBeUndefined();
+			expect(result.issues.map((i) => i.id)).toEqual(['security-headers-mixed-content']);
+			expect(result.issues[0]?.metadata?.resources).toEqual([
+				'http://insecure.cdn.example/legacy.js'
+			]);
+			expect(
+				result.rules?.find((r) => r.ruleId === 'security-headers-missing-content-security-policy')
+					?.outcome
+			).toBe('inapplicable');
+			expect(
+				result.rules?.find((r) => r.ruleId === 'security-headers-mixed-content')?.outcome
+			).toBe('fail');
 		});
 	});
 

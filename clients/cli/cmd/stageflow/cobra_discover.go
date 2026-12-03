@@ -71,9 +71,10 @@ func newDiscoverCmd(root *rootOptions) *cobra.Command {
 				return err
 			}
 
-			if format == render.FormatJSON {
+			switch format {
+			case render.FormatJSON:
 				err = json.NewEncoder(cmd.OutOrStdout()).Encode(result)
-			} else {
+			case render.FormatText, render.FormatMarkdown:
 				for _, target := range result.URLs {
 					if _, err = fmt.Fprintln(cmd.OutOrStdout(), target); err != nil {
 						return err
@@ -81,6 +82,10 @@ func newDiscoverCmd(root *rootOptions) *cobra.Command {
 				}
 
 				writeDiscoveryNotice(cmd.ErrOrStderr(), result)
+			case render.FormatSARIF:
+				return exitcode.Error{Code: 2, Err: fmt.Errorf("unsupported output format %q", format)}
+			default:
+				return exitcode.Error{Code: 2, Err: fmt.Errorf("unsupported output format %q", format)}
 			}
 
 			if err != nil {

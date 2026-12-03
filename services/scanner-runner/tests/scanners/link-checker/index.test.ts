@@ -7,6 +7,10 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('node:dns/promises', () => ({
+	lookup: vi.fn().mockResolvedValue([{ address: '93.184.216.34', family: 4 }])
+}));
+
 import { LinkCheckerScanner } from '../../../src/scanners/link-checker';
 import {
 	checkSingleLink,
@@ -191,6 +195,34 @@ describe('LinkCheckerScanner', () => {
 			expect(result.status).toBe(200);
 			expect(result.error).toBeNull();
 			expect(mockFetch).toHaveBeenCalled();
+		});
+
+		it('does not retry HEAD with GET when HEAD fails due to DNS (ENOTFOUND/EAI_AGAIN) or AbortError timeout', async () => {
+			const dnsErr = Object.assign(new TypeError('fetch failed'), {
+				cause: Object.assign(new Error('getaddrinfo ENOTFOUND dead.example'), {
+					code: 'ENOTFOUND'
+				})
+			});
+			const dnsFetch = vi.fn().mockRejectedValue(dnsErr);
+			globalThis.fetch = dnsFetch;
+
+			const dnsRes = await checkSingleLink('https://dead.example/path', {
+				allowedOrigins: ['https://dead.example']
+			});
+			expect(dnsRes.status).toBeNull();
+			expect(dnsFetch).toHaveBeenCalledTimes(1);
+
+			const abortErr = Object.assign(new Error('The operation was aborted'), {
+				name: 'AbortError'
+			});
+			const abortFetch = vi.fn().mockRejectedValue(abortErr);
+			globalThis.fetch = abortFetch;
+
+			const abortRes = await checkSingleLink('https://slow.example/path', {
+				allowedOrigins: ['https://slow.example']
+			});
+			expect(abortRes.status).toBeNull();
+			expect(abortFetch).toHaveBeenCalledTimes(1);
 		});
 	});
 

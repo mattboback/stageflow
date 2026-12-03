@@ -4,7 +4,10 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/spf13/cobra"
+
 	"github.com/mattboback/stageflow/clients/cli/internal/exitcode"
+	"github.com/mattboback/stageflow/clients/cli/internal/testsupport"
 )
 
 func TestWrapRenderError_NilReturnsNil(t *testing.T) {
@@ -52,4 +55,44 @@ func TestWrapRenderError_ExitCode2IsWrappedAsCode2(t *testing.T) {
 	if ece.Code != 2 {
 		t.Errorf("expected exit code 2, got %d", ece.Code)
 	}
+}
+
+func TestBindReportFlags_VisibilityAndOptions(t *testing.T) {
+	var flags ReportFlags
+
+	cmd := &cobra.Command{Use: "scan"}
+	BindReportFlags(cmd, &flags, true)
+
+	for _, visibleFlag := range []string{
+		"severity",
+		"category",
+		"summary-only",
+		"scanner",
+		"page",
+		"no-color",
+	} {
+		f := cmd.Flags().Lookup(visibleFlag)
+		if f == nil {
+			t.Fatalf("missing flag --%s", visibleFlag)
+		}
+
+		if f.Hidden {
+			t.Fatalf("expected --%s to be visible on scan, got Hidden=true", visibleFlag)
+		}
+	}
+
+	maxOcc := cmd.Flags().Lookup("max-occurrences")
+	if maxOcc == nil || !maxOcc.Hidden {
+		t.Fatal("expected --max-occurrences to remain hidden when hideAdvanced=true")
+	}
+
+	testsupport.RequireNoErr(t, cmd.Flags().Set("scanner", "axe,seo"))
+	testsupport.RequireNoErr(t, cmd.Flags().Set("page", "/pricing"))
+	testsupport.RequireNoErr(t, cmd.Flags().Set("no-color", "true"))
+
+	opts := flags.RenderOptions(FormatSARIF)
+	testsupport.RequireEqual(t, opts.Format, FormatSARIF, "opts.Format")
+	testsupport.RequireDeepEqual(t, opts.Scanners, []string{"axe", "seo"}, "opts.Scanners")
+	testsupport.RequireEqual(t, opts.Page, "/pricing", "opts.Page")
+	testsupport.RequireEqual(t, opts.NoColor, true, "opts.NoColor")
 }
