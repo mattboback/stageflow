@@ -123,7 +123,11 @@ export function extractIssuesFromResult(deps: {
 			});
 			continue;
 		}
-		if (audit.score === null || audit.scoreDisplayMode === 'notApplicable') {
+		if (
+			audit.score === null ||
+			audit.scoreDisplayMode === 'notApplicable' ||
+			audit.scoreDisplayMode === 'error'
+		) {
 			skippedNotApplicable++;
 			continue;
 		}

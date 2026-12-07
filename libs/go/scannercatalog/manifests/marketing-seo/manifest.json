@@ -1,0 +1,29 @@
+{
+	"id": "marketing-seo",
+	"name": "Local & Marketing SEO Scanner",
+	"version": "1.0.0",
+	"description": "Audits local business and marketing pages for real Google SERP pixel truncation, NAP & clickable tel:/CTA presence, duplicate social card images across landing pages, URL/Title/H1/intro topic & geo alignment, and hero LCP/CLS image attributes.",
+	"aliases": ["local-seo", "serp", "marketing"],
+	"author": "Stageflow",
+	"license": "MIT",
+	"capabilities": {
+		"categories": ["seo"],
+		"outputFormats": ["json", "html"],
+		"supportsScreenshots": false,
+		"supportsConcurrency": true,
+		"requiresBrowser": true,
+		"supportsOffline": false,
+		"maxConcurrency": 10,
+		"estimatedTimePerPage": 2500
+	},
+	"requirements": {
+		"resources": {
+			"maxMemoryMB": 512,
+			"cpus": 1
+		}
+	},
+	"entry": {
+		"module": "./index.js",
+		"exportName": "MarketingSEOScanner"
+	}
+}

@@ -200,7 +200,11 @@ func writeMarkdownDomainAndLighthouseTables(out io.Writer, doc report.UnifiedRep
 		return err
 	}
 
-	return writeMarkdownLighthouseTable(out, doc)
+	if err := writeMarkdownLighthouseTable(out, doc); err != nil {
+		return err
+	}
+
+	return writeMarkdownCoreWebVitalsTable(out, doc)
 }
 
 func writeMarkdownDomainScoresTable(out io.Writer, doc report.UnifiedReportV2) error {
@@ -259,6 +263,35 @@ func writeMarkdownLighthouseTable(out io.Writer, doc report.UnifiedReportV2) err
 			"| %s | %d |\n",
 			markdownCell(cat.Title),
 			scorePct,
+		); err != nil {
+			return err
+		}
+	}
+
+	_, err := fmt.Fprintln(out)
+
+	return err
+}
+
+func writeMarkdownCoreWebVitalsTable(out io.Writer, doc report.UnifiedReportV2) error {
+	metrics := summarizeCoreWebVitals(doc.Pages)
+	if len(metrics) == 0 {
+		return nil
+	}
+
+	if _, err := fmt.Fprintln(
+		out,
+		"### Core Web Vitals\n\n| Metric | Value |\n| --- | --- |",
+	); err != nil {
+		return err
+	}
+
+	for _, m := range metrics {
+		if _, err := fmt.Fprintf(
+			out,
+			"| %s | %s |\n",
+			markdownCell(m.label),
+			markdownCell(m.value),
 		); err != nil {
 			return err
 		}

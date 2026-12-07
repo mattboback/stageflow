@@ -3,9 +3,9 @@
  *
  * Launches a single Playwright Chromium instance, hydrates authentication once,
  * navigates and settles each page once (`concurrency: 4` default), executes all
- * requested DOM scanners (`axe`, `seo`, `security-headers`, `link-checker`) in
- * isolated `try/catch` blocks BEFORE screenshot style mutations, captures a single
- * full-page WebP screenshot per page while resolving all scanners' element bounding
+ * requested DOM scanners (`axe`, `seo`, `schema-seo`, `marketing-seo`,
+ * `sitemap-seo`, `security-headers`, `link-checker`) in isolated `try/catch`
+ * blocks BEFORE screenshot style mutations, captures a single full-page WebP screenshot per page while resolving all scanners' element bounding
  * boxes in one batched `page.evaluate`, and writes isolated `progress.jsonl`,
  * `results.json`, and `outcome.json` directories for every constituent scanner.
  */
@@ -18,8 +18,11 @@ import sharp from 'sharp';
 import type { AxeScanner } from '../scanners/axe';
 import type { LinkCheckerScanner } from '../scanners/link-checker';
 import type { LinkCheckResult } from '../scanners/link-checker/types';
+import type { MarketingSEOScanner } from '../scanners/marketing-seo';
+import type { SchemaSEOScanner } from '../scanners/schema-seo';
 import type { SecurityHeadersScanner } from '../scanners/security-headers';
 import type { SEOScanner } from '../scanners/seo';
+import type { SitemapSEOScanner } from '../scanners/sitemap-seo';
 import { loadAxeScreenshotConfig } from '../screenshots/axe/config';
 import { saveScreenshot } from '../screenshots/axe/image';
 import {
@@ -82,7 +85,15 @@ import {
 } from './types';
 import { WebServerFormatter } from './web-server-formatter';
 
-export const DOM_SUITE_SCANNER_IDS = ['axe', 'link-checker', 'security-headers', 'seo'] as const;
+export const DOM_SUITE_SCANNER_IDS = [
+	'axe',
+	'link-checker',
+	'marketing-seo',
+	'schema-seo',
+	'security-headers',
+	'seo',
+	'sitemap-seo'
+] as const;
 
 export type DomSuiteScannerId = (typeof DOM_SUITE_SCANNER_IDS)[number];
 
@@ -243,6 +254,14 @@ export class DomSuiteRunner {
 				const seoScanner = item.scanner as SEOScanner;
 				seoScanner.resetState();
 				seoScanner.setSharedLinkCache(sharedLinkCache);
+			} else if (item.id === 'schema-seo') {
+				(item.scanner as SchemaSEOScanner).resetState();
+			} else if (item.id === 'marketing-seo') {
+				(item.scanner as MarketingSEOScanner).resetState();
+			} else if (item.id === 'sitemap-seo') {
+				const sitemapScanner = item.scanner as SitemapSEOScanner;
+				sitemapScanner.resetState();
+				sitemapScanner.setSharedLinkCache(sharedLinkCache);
 			}
 
 			states.set(item.id, {
@@ -280,20 +299,33 @@ export class DomSuiteRunner {
 			});
 			const pageIterationMs = Date.now() - pageIterStart;
 
-			// Post-page hooks (e.g. SEO cross-page, canonical/social probes, crawler files)
-			const seoState = states.get('seo');
-			if (seoState) {
-				try {
-					seoState.pageResults = await (seoState.scanner as SEOScanner).finalizePageResults(
-						provenance,
-						seoState.pageResults
-					);
-				} catch (err) {
-					this.logger.warn('SEO post-page finalization failed; keeping per-page results', {
-						error: redactError(err instanceof Error ? err.message : String(err))
-					});
-				}
-			}
+			// Post-page hooks (cross-page entity graphs, social cards, canonical probes, crawler/sitemap files)
+			const finalizableIds = ['seo', 'schema-seo', 'marketing-seo', 'sitemap-seo'] as const;
+			await Promise.all(
+				finalizableIds.map(async (id) => {
+					const state = states.get(id);
+					if (!state) {
+						return;
+					}
+					const finalizer = state.scanner as unknown as {
+						finalizePageResults?: (
+							prov: Provenance,
+							pages: PageScanResult[]
+						) => Promise<PageScanResult[]>;
+					};
+					if (typeof finalizer.finalizePageResults !== 'function') {
+						return;
+					}
+					try {
+						state.pageResults = await finalizer.finalizePageResults(provenance, state.pageResults);
+					} catch (err) {
+						this.logger.warn(`${id} post-page finalization failed; keeping per-page results`, {
+							scanner: id,
+							error: redactError(err instanceof Error ? err.message : String(err))
+						});
+					}
+				})
+			);
 
 			const writeStart = Date.now();
 			const resultsByScanner: Record<string, ScanResults> = {};
@@ -634,9 +666,10 @@ export class DomSuiteRunner {
 			const pageHrStart = process.hrtime.bigint();
 
 			try {
-				page = await context.newPage();
+				const activePage = await context.newPage();
+				page = activePage;
 				if (pageEntry.viewport) {
-					await page.setViewportSize(pageEntry.viewport);
+					await activePage.setViewportSize(pageEntry.viewport);
 				}
 
 				const waitStrategy: WaitStrategy =
@@ -680,21 +713,13 @@ export class DomSuiteRunner {
 				const scannerViolations = new Map<DomSuiteScannerId, PageOverviewViolation[]>();
 
 				// Run all active DOM scanners in isolated try/catch blocks BEFORE screenshot style mutations!
-				const executionOrder: DomSuiteScannerId[] = [
-					'axe',
-					'seo',
-					'security-headers',
-					'link-checker'
-				];
-
-				for (const scannerId of executionOrder) {
-					const state = states.get(scannerId);
-					if (!state) {
-						continue;
-					}
+				// Axe runs first so axe-core analyses the untouched DOM exclusively; remaining read-only
+				// DOM/header/link passes execute concurrently on the shared settled page.
+				const axeState = states.get('axe');
+				if (axeState) {
 					await this.runScannerModuleOnPage({
-						scannerId,
-						state,
+						scannerId: 'axe',
+						state: axeState,
 						page,
 						context,
 						pageEntry,
@@ -709,6 +734,40 @@ export class DomSuiteRunner {
 						scannerViolations
 					});
 				}
+
+				const concurrentPassIds: DomSuiteScannerId[] = [
+					'seo',
+					'schema-seo',
+					'marketing-seo',
+					'sitemap-seo',
+					'security-headers',
+					'link-checker'
+				];
+
+				await Promise.all(
+					concurrentPassIds.map(async (scannerId) => {
+						const state = states.get(scannerId);
+						if (!state) {
+							return;
+						}
+						await this.runScannerModuleOnPage({
+							scannerId,
+							state,
+							page: activePage,
+							context,
+							pageEntry,
+							provenanceMode: provenance.mode,
+							navigationResponse,
+							navigationStatus,
+							baseAuthWallIssue,
+							targetValidationPolicy,
+							redactedLogger,
+							redact,
+							scannerResults,
+							scannerViolations
+						});
+					})
+				);
 
 				// Capture 1 shared WebP screenshot and resolve ALL scanners' element bounding boxes in 1 evaluate!
 				const anyModuleSucceeded = [...scannerResults.values()].some((r) => r.success);
@@ -846,6 +905,21 @@ export class DomSuiteRunner {
 					skipSettle: true
 				});
 				scannerViolations.set('seo', issuesToPageOverviewViolations(res.issues));
+			} else if (scannerId === 'schema-seo') {
+				res = await (state.scanner as SchemaSEOScanner).scanPage(scanContext, {
+					skipSettle: true
+				});
+				scannerViolations.set('schema-seo', issuesToPageOverviewViolations(res.issues));
+			} else if (scannerId === 'marketing-seo') {
+				res = await (state.scanner as MarketingSEOScanner).scanPage(scanContext, {
+					skipSettle: true
+				});
+				scannerViolations.set('marketing-seo', issuesToPageOverviewViolations(res.issues));
+			} else if (scannerId === 'sitemap-seo') {
+				res = await (state.scanner as SitemapSEOScanner).scanPage(scanContext, {
+					skipSettle: true
+				});
+				scannerViolations.set('sitemap-seo', issuesToPageOverviewViolations(res.issues));
 			} else if (scannerId === 'security-headers') {
 				res = await (state.scanner as SecurityHeadersScanner).scanPage(scanContext);
 				scannerViolations.set('security-headers', issuesToPageOverviewViolations(res.issues));

@@ -22,9 +22,11 @@ import { LighthouseScanner } from '../../../src/scanners/lighthouse';
 import { getHelpUrl } from '../../../src/scanners/lighthouse/issue-mapper';
 import {
 	extractAuditNodes,
+	extractPageCoreWebVitals,
 	getAuditCategory,
 	mapScoreToSeverity
 } from '../../../src/scanners/lighthouse/result-parser';
+import { WebServerFormatter } from '../../../src/core/web-server-formatter';
 
 const scanner = new LighthouseScanner();
 
@@ -982,7 +984,7 @@ describe('LighthouseScanner', () => {
 			await callPrivateMethod(testScanner, 'initialize');
 
 			const options = (testScanner as unknown as { options: { categories?: string[] } }).options;
-			expect(options.categories).toEqual(['accessibility', 'best-practices', 'seo']);
+			expect(options.categories).toEqual(['performance', 'accessibility', 'best-practices', 'seo']);
 		});
 
 		it('falls back to defaults when category list has no valid values', async () => {
@@ -1000,7 +1002,7 @@ describe('LighthouseScanner', () => {
 			await callPrivateMethod(testScanner, 'initialize');
 
 			const options = (testScanner as unknown as { options: { categories?: string[] } }).options;
-			expect(options.categories).toEqual(['accessibility', 'best-practices', 'seo']);
+			expect(options.categories).toEqual(['performance', 'accessibility', 'best-practices', 'seo']);
 		});
 
 		it('retains only supported categories from mixed input', async () => {
@@ -1018,7 +1020,117 @@ describe('LighthouseScanner', () => {
 			await callPrivateMethod(testScanner, 'initialize');
 
 			const options = (testScanner as unknown as { options: { categories?: string[] } }).options;
-			expect(options.categories).toEqual(['seo']);
+			expect(options.categories).toEqual(['performance', 'seo']);
+		});
+
+		it('extracts and rounds Core Web Vitals and forwards them through WebServerFormatter', () => {
+			const cwv = extractPageCoreWebVitals({
+				requestedUrl: 'https://example.com',
+				finalUrl: 'https://example.com',
+				fetchTime: new Date().toISOString(),
+				audits: {
+					'largest-contentful-paint': {
+						id: 'largest-contentful-paint',
+						title: 'LCP',
+						description: 'LCP',
+						score: 0.92,
+						scoreDisplayMode: 'numeric',
+						numericValue: 1842.37
+					},
+					'cumulative-layout-shift': {
+						id: 'cumulative-layout-shift',
+						title: 'CLS',
+						description: 'CLS',
+						score: 0.99,
+						scoreDisplayMode: 'numeric',
+						numericValue: 0.041289
+					},
+					'total-blocking-time': {
+						id: 'total-blocking-time',
+						title: 'TBT',
+						description: 'TBT',
+						score: 0.95,
+						scoreDisplayMode: 'numeric',
+						numericValue: 85.44
+					},
+					'first-contentful-paint': {
+						id: 'first-contentful-paint',
+						title: 'FCP',
+						description: 'FCP',
+						score: 0.98,
+						scoreDisplayMode: 'numeric',
+						numericValue: 912.06
+					},
+					'speed-index': {
+						id: 'speed-index',
+						title: 'SI',
+						description: 'SI',
+						score: 0.9,
+						scoreDisplayMode: 'numeric',
+						numericValue: 1410.81
+					},
+					'server-response-time': {
+						id: 'server-response-time',
+						title: 'TTFB',
+						description: 'TTFB',
+						score: 1,
+						scoreDisplayMode: 'numeric',
+						numericValue: 123.45
+					}
+				}
+			});
+
+			expect(cwv).toEqual({
+				lcpMs: 1842.4,
+				cls: 0.0413,
+				tbtMs: 85.4,
+				fcpMs: 912.1,
+				speedIndexMs: 1410.8,
+				ttfbMs: 123.5
+			});
+
+			const formatted = new WebServerFormatter().format(
+				{
+					version: '1.0.0',
+					job_id: 'cwv-job',
+					base_url: 'https://example.com',
+					pages: [{ id: 'page-1', url: 'https://example.com', path: '/' }]
+				},
+				{
+					jobId: 'cwv-job',
+					scanner: 'lighthouse',
+					version: '0.2.0',
+					totalPages: 1,
+					pages: [
+						{
+							pageId: 'page-1',
+							url: 'https://example.com',
+							path: '/',
+							success: true,
+							issues: [],
+							durationMs: 100,
+							startedAt: '2026-01-01T00:00:00.000Z',
+							finishedAt: '2026-01-01T00:00:00.100Z',
+							...(cwv ? { coreWebVitals: cwv } : {})
+						}
+					],
+					summary: {
+						totalIssues: 0,
+						bySeverity: { critical: 0, serious: 0, moderate: 0, minor: 0, info: 0 },
+						byCategory: {},
+						pagesScanned: 1,
+						pagesFailed: 0,
+						pagesWithIssues: 0,
+						avgDurationMs: 100
+					},
+					startedAt: '2026-01-01T00:00:00.000Z',
+					completedAt: '2026-01-01T00:00:00.100Z',
+					durationMs: 100
+				},
+				scanner.metadata
+			);
+
+			expect(formatted.pages[0]?.coreWebVitals).toEqual(cwv);
 		});
 	});
 

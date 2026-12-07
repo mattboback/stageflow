@@ -70,9 +70,24 @@ function userGroupLabel(group: string): string {
 }
 
 function getDomainStandardMeta(issue: IssueDetail): { heading: string; value: string } {
-	const domain = domainForIssue(issue);
 	if (issue.wcagTags && issue.wcagTags.length > 0) {
 		return { heading: 'WCAG standard', value: issue.wcagTags.join(' · ') };
+	}
+	if (issue.scanner === 'schema-seo') {
+		return { heading: 'Standard', value: 'Google Rich Results / Schema.org' };
+	}
+	if (issue.scanner === 'marketing-seo') {
+		return { heading: 'Standard', value: 'Google SERP & Local Conversion' };
+	}
+	if (issue.scanner === 'sitemap-seo') {
+		return { heading: 'Standard', value: 'Sitemaps.org & Google Image Sitemap' };
+	}
+	const domain = domainForIssue(issue);
+	if (
+		(issue.scanner === 'lighthouse' && issue.category === 'performance') ||
+		domain === 'performance'
+	) {
+		return { heading: 'Standard', value: 'Core Web Vitals / Performance' };
 	}
 	if (domain === 'accessibility') {
 		return { heading: 'WCAG standard', value: 'Best practice (not WCAG-mapped)' };
@@ -82,8 +97,11 @@ function getDomainStandardMeta(issue: IssueDetail): { heading: string; value: st
 		if (rule.includes('og') || issue.category === 'social') {
 			return { heading: 'Standard', value: 'Open Graph / Social Preview' };
 		}
-		if (rule.includes('structured')) {
+		if (rule.includes('structured') || rule.includes('schema')) {
 			return { heading: 'Standard', value: 'Schema.org / JSON-LD' };
+		}
+		if (rule.includes('sitemap')) {
+			return { heading: 'Standard', value: 'Sitemaps.org & Google Image Sitemap' };
 		}
 		return { heading: 'Standard', value: 'Google Search / Open Graph / Schema.org' };
 	}

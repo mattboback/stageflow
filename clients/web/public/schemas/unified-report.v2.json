@@ -346,6 +346,9 @@
           "items": {
             "$ref": "#/definitions/LighthouseCategorySummary"
           }
+        },
+        "coreWebVitals": {
+          "$ref": "#/definitions/PageCoreWebVitals"
         }
       }
     },
@@ -1056,8 +1059,39 @@
         "seo",
         "security",
         "links",
-        "best-practices"
+        "best-practices",
+        "performance"
       ]
+    },
+    "PageCoreWebVitals": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lcpMs": {
+          "type": "number",
+          "minimum": 0
+        },
+        "cls": {
+          "type": "number",
+          "minimum": 0
+        },
+        "tbtMs": {
+          "type": "number",
+          "minimum": 0
+        },
+        "fcpMs": {
+          "type": "number",
+          "minimum": 0
+        },
+        "speedIndexMs": {
+          "type": "number",
+          "minimum": 0
+        },
+        "ttfbMs": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
     },
     "CategoryScoreSummary": {
       "type": "object",

@@ -9,7 +9,13 @@ import type {
 	PageSummary,
 	UnifiedReport
 } from '../../lib/types/unified-report';
-import { getSeverityBadgeClass } from '../../lib/report';
+import {
+	getSeverityBadgeClass,
+	isOriginScopedIssue,
+	isSeoScanner,
+	scannerLabel
+} from '../../lib/report';
+import { CoreWebVitalsStrip } from './CoreWebVitalsStrip';
 
 interface Props {
 	report: UnifiedReport;
@@ -131,17 +137,40 @@ export function SeoPreviewPanel({
 		return report.issues.filter((issue) => issue.pageId === selectedPage.id);
 	}, [report.issues, selectedPage]);
 
-	const seoIssues = useMemo(
-		() =>
-			pageIssues.filter(
-				(issue) =>
-					issue.scanner === 'seo' ||
-					(issue.scanner === 'lighthouse' && issue.category === 'seo') ||
-					issue.ruleId === 'document-title' ||
-					issue.ruleId === 'heading-order'
-			),
-		[pageIssues]
-	);
+	const seoIssues = useMemo(() => {
+		if (!selectedPage) return [];
+		const list: IssueDetail[] = [];
+		const seenIds = new Set<string>();
+		const seenOriginRules = new Set<string>();
+
+		for (const issue of pageIssues) {
+			if (
+				isSeoScanner(issue.scanner) ||
+				(issue.scanner === 'lighthouse' && issue.category === 'seo') ||
+				issue.ruleId === 'document-title' ||
+				issue.ruleId === 'heading-order'
+			) {
+				seenIds.add(issue.id);
+				if (isOriginScopedIssue(issue)) {
+					seenOriginRules.add(`${issue.scanner}|${issue.ruleId}`);
+				}
+				list.push(issue);
+			}
+		}
+
+		for (const issue of report.issues) {
+			if (seenIds.has(issue.id)) continue;
+			if (issue.scanner === 'sitemap-seo' && isOriginScopedIssue(issue)) {
+				const ruleKey = `${issue.scanner}|${issue.ruleId}`;
+				if (seenOriginRules.has(ruleKey)) continue;
+				seenOriginRules.add(ruleKey);
+				seenIds.add(issue.id);
+				list.push(issue);
+			}
+		}
+
+		return list;
+	}, [pageIssues, report.issues, selectedPage]);
 
 	const securityIssues = useMemo(
 		() => pageIssues.filter((issue) => issue.scanner === 'security-headers'),
@@ -178,11 +207,65 @@ export function SeoPreviewPanel({
 	const structuredDataIssue = seoIssues.find(
 		(issue) => issue.ruleId === 'seo-missing-structured-data'
 	);
-	const robotsTxtIssue = report.issues.find((issue) => issue.ruleId === 'robots-txt');
-	const sitemapIssues = report.issues.filter((issue) =>
-		issue.ruleId.toLowerCase().includes('sitemap')
+	const schemaIssues = seoIssues.filter(
+		(issue) =>
+			issue.scanner === 'schema-seo' ||
+			(issue.id !== structuredDataIssue?.id &&
+				/\b(?:schema|structured|json-ld|rich-result)/i.test(issue.ruleId))
 	);
+	const serpMarketingIssues = seoIssues.filter((issue) => {
+		if (issue.scanner !== 'marketing-seo') return false;
+		const rule = issue.ruleId.toLowerCase();
+		const isSocial =
+			issue.category === 'social' ||
+			rule.includes('og') ||
+			rule.includes('social') ||
+			rule.includes('twitter');
+		return !isSocial;
+	});
+	const socialMarketingIssues = seoIssues.filter((issue) => {
+		if (issue.scanner !== 'marketing-seo') return false;
+		const rule = issue.ruleId.toLowerCase();
+		return (
+			issue.category === 'social' ||
+			rule.includes('og') ||
+			rule.includes('social') ||
+			rule.includes('twitter')
+		);
+	});
+	const robotsTxtIssue = report.issues.find((issue) => issue.ruleId === 'robots-txt');
+	const sitemapIssues = (() => {
+		const seen = new Set<string>();
+		return report.issues.filter((issue) => {
+			if (issue.scanner !== 'sitemap-seo' && !issue.ruleId.toLowerCase().includes('sitemap')) {
+				return false;
+			}
+			const dedupeKey = isOriginScopedIssue(issue) ? `${issue.scanner}|${issue.ruleId}` : issue.id;
+			if (seen.has(dedupeKey)) return false;
+			seen.add(dedupeKey);
+			return true;
+		});
+	})();
 	const llmsIssues = report.issues.filter((issue) => issue.ruleId.toLowerCase().includes('llms'));
+	const schemaScannerSucceeded = report.scanners.some(
+		(scanner) => scanner.id === 'schema-seo' && scanner.status === 'success'
+	);
+	const sitemapScannerSucceeded = report.scanners.some(
+		(scanner) => scanner.id === 'sitemap-seo' && scanner.status === 'success'
+	);
+	const detectedSchemaTypes = (() => {
+		const types = new Set<string>(snapshot?.structuredDataTypes ?? []);
+		for (const issue of schemaIssues) {
+			const raw = issue.scannerData?.['@type'] ?? issue.scannerData?.schemaType;
+			if (typeof raw === 'string' && raw.trim()) types.add(raw.trim());
+			if (Array.isArray(raw)) {
+				for (const entry of raw) {
+					if (typeof entry === 'string' && entry.trim()) types.add(entry.trim());
+				}
+			}
+		}
+		return [...types];
+	})();
 
 	const rawTitle = snapshot?.title?.trim() ?? '';
 	const effectiveTitle = rawTitle
@@ -302,6 +385,18 @@ export function SeoPreviewPanel({
 				)}
 			</div>
 
+			{selectedPage.coreWebVitals && (
+				<section className="seocard seocard--vitals" aria-labelledby="page-cwv-heading">
+					<CoreWebVitalsStrip
+						vitals={selectedPage.coreWebVitals}
+						heading="Core Web Vitals"
+						headingId="page-cwv-heading"
+						headingLevel="h3"
+						caption={`Lighthouse lab metrics captured on ${selectedPage.path || host}`}
+					/>
+				</section>
+			)}
+
 			<div className="seopanel__grid">
 				{/* 1. Google SERP Snippet Preview */}
 				<section className="seocard" aria-labelledby="serp-preview-heading">
@@ -395,6 +490,30 @@ export function SeoPreviewPanel({
 							</span>
 						)}
 						{titleIsFallback && <span className="seopill">Derived from URL (v2.2 report)</span>}
+						{serpMarketingIssues.map((issue) => {
+							const px =
+								typeof issue.scannerData?.pixelWidth === 'number'
+									? Math.round(issue.scannerData.pixelWidth)
+									: null;
+							const maxPx =
+								typeof issue.scannerData?.maxRecommendedPx === 'number'
+									? Math.round(issue.scannerData.maxRecommendedPx)
+									: null;
+							const pillText =
+								px !== null && maxPx !== null
+									? `SERP width: ${px}px / ${maxPx}px ↗`
+									: `${truncateSerp(issue.title, 42)} ↗`;
+							return (
+								<button
+									key={issue.id}
+									type="button"
+									className="seopill seopill--warn seopill--btn"
+									onClick={() => onIssueSelect(issue)}
+								>
+									{pillText}
+								</button>
+							);
+						})}
 					</div>
 				</section>
 
@@ -449,6 +568,21 @@ export function SeoPreviewPanel({
 								</li>
 							))}
 						</ul>
+					)}
+					{socialMarketingIssues.length > 0 && (
+						<div className="seocard__issue-links">
+							{socialMarketingIssues.map((issue) => (
+								<button
+									key={issue.id}
+									type="button"
+									className="seocard__issue-btn"
+									onClick={() => onIssueSelect(issue)}
+								>
+									<span className={getSeverityBadgeClass(issue.severity)}>{issue.severity}</span>
+									<span className="seocard__issue-title">{issue.title}</span>
+								</button>
+							))}
+						</div>
 					)}
 				</section>
 
@@ -539,14 +673,19 @@ export function SeoPreviewPanel({
 					<div className="seocard__divider" />
 					<div className="seocard__meta-grid">
 						<div>
-							<span className="seocard__meta-lab">Structured Data (JSON-LD)</span>
-							{snapshot?.structuredDataTypes && snapshot.structuredDataTypes.length > 0 ? (
+							<span className="seocard__meta-lab">
+								Structured Data (JSON-LD &amp; Rich Results)
+							</span>
+							{detectedSchemaTypes.length > 0 ? (
 								<div className="seocard__pills">
-									{snapshot.structuredDataTypes.map((schemaType) => (
+									{detectedSchemaTypes.map((schemaType) => (
 										<span key={schemaType} className="seopill seopill--ok mono">
 											{schemaType}
 										</span>
 									))}
+									{schemaScannerSucceeded && schemaIssues.length === 0 && (
+										<span className="seopill seopill--ok">Rich Results valid</span>
+									)}
 								</div>
 							) : structuredDataIssue ? (
 								<button
@@ -561,9 +700,26 @@ export function SeoPreviewPanel({
 									{hasSnapshot ? 'None detected' : 'No structured data issues flagged'}
 								</p>
 							)}
+							{schemaIssues.length > 0 && (
+								<div className="seocard__issue-links seocard__issue-links--compact">
+									{schemaIssues.map((issue) => (
+										<button
+											key={issue.id}
+											type="button"
+											className="seocard__issue-btn"
+											onClick={() => onIssueSelect(issue)}
+										>
+											<span className={getSeverityBadgeClass(issue.severity)}>
+												{issue.severity}
+											</span>
+											<span className="seocard__issue-title">{issue.title}</span>
+										</button>
+									))}
+								</div>
+							)}
 						</div>
 						<div>
-							<span className="seocard__meta-lab">Crawler &amp; Discovery Files</span>
+							<span className="seocard__meta-lab">Crawler &amp; Sitemap Files</span>
 							<div className="seocard__pills">
 								{robotsTxtIssue ? (
 									<button
@@ -586,6 +742,8 @@ export function SeoPreviewPanel({
 									>
 										sitemap.xml ({sitemapIssues.length}) ↗
 									</button>
+								) : sitemapScannerSucceeded ? (
+									<span className="seopill seopill--ok">Sitemap &amp; Image SEO OK</span>
 								) : (
 									<span className="seopill">sitemap.xml checked</span>
 								)}
@@ -601,6 +759,23 @@ export function SeoPreviewPanel({
 									</button>
 								)}
 							</div>
+							{sitemapIssues.length > 0 && (
+								<div className="seocard__issue-links seocard__issue-links--compact">
+									{sitemapIssues.slice(0, 4).map((issue) => (
+										<button
+											key={issue.id}
+											type="button"
+											className="seocard__issue-btn"
+											onClick={() => onIssueSelect(issue)}
+										>
+											<span className={getSeverityBadgeClass(issue.severity)}>
+												{issue.severity}
+											</span>
+											<span className="seocard__issue-title">{issue.title}</span>
+										</button>
+									))}
+								</div>
+							)}
 						</div>
 					</div>
 				</section>
@@ -673,6 +848,7 @@ export function SeoPreviewPanel({
 							>
 								<span className={getSeverityBadgeClass(issue.severity)}>{issue.severity}</span>
 								<span className="seocard__issue-title">{issue.title}</span>
+								<span className="seopill">{scannerLabel(issue.scanner)}</span>
 								<span className="mono muted">{issue.ruleId}</span>
 							</button>
 						))}

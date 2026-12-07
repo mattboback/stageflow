@@ -14,7 +14,7 @@ export type ScanProfile = "production" | "staging";
  * This interface was referenced by `UnifiedReportV2`'s JSON-Schema
  * via the `definition` "DomainCategory".
  */
-export type DomainCategory = "accessibility" | "seo" | "security" | "links" | "best-practices";
+export type DomainCategory = "accessibility" | "seo" | "security" | "links" | "best-practices" | "performance";
 /**
  * This interface was referenced by `UnifiedReportV2`'s JSON-Schema
  * via the `definition` "ScannerStatus".
@@ -220,6 +220,7 @@ export interface PageSummary {
   seo?: PageSEOSnapshot;
   securityHeaders?: PageSecuritySnapshot;
   lighthouseCategories?: LighthouseCategorySummary[];
+  coreWebVitals?: PageCoreWebVitals;
 }
 /**
  * This interface was referenced by `UnifiedReportV2`'s JSON-Schema
@@ -290,6 +291,18 @@ export interface PageSecuritySnapshot {
     [k: string]: string;
   };
   missingHeaders?: string[];
+}
+/**
+ * This interface was referenced by `UnifiedReportV2`'s JSON-Schema
+ * via the `definition` "PageCoreWebVitals".
+ */
+export interface PageCoreWebVitals {
+  lcpMs?: number;
+  cls?: number;
+  tbtMs?: number;
+  fcpMs?: number;
+  speedIndexMs?: number;
+  ttfbMs?: number;
 }
 /**
  * This interface was referenced by `UnifiedReportV2`'s JSON-Schema

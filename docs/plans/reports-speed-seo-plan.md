@@ -252,6 +252,21 @@ All new checks live inside the existing `seo` scanner (`maxMemoryMB: 640`), comb
 
 ---
 
+### 7. Wave 2 — Dedicated Standalone SEO Scanners & Core Web Vitals (8-Scanner Catalog)
+
+Expand StageFlow's selectable scanner catalog from **5 → 8 first-class scanners** (all bundled inside `scanner-dom-suite` so running all 7 Playwright DOM scanners together adds zero extra Chromium browsers) and enable Lighthouse **Core Web Vitals**:
+
+- **`schema-seo` (*Rich Results & Schema.org*)** — [`libs/go/scannercatalog/manifests/schema-seo/manifest.json`](../../libs/go/scannercatalog/manifests/schema-seo/manifest.json):
+  - Deep Google Rich Result & Schema.org entity validation (`LocalBusiness`, `Service`, `FAQPage`, `BreadcrumbList`, `ImageObject`, `Product`, `Article`, `Organization`), storefront vs service-area `streetAddress`/`postalCode` & `priceRange`, E.164 international phone numbers, `sameAs` entity authority links, `ImageObject` license `#fragment` anchor verification, and cross-page `@id` entity graph integrity.
+- **`marketing-seo` (*Local & Marketing SEO*)** — [`libs/go/scannercatalog/manifests/marketing-seo/manifest.json`](../../libs/go/scannercatalog/manifests/marketing-seo/manifest.json):
+  - Real Chromium Canvas-measured Google SERP pixel-width truncation (`580px` title / `920px` description), local NAP & clickable `tel:` / `mailto:` / conversion CTA checks (`tel:` vs JSON-LD phone consistency), cross-page generic `og:image` reuse on pages with unique content imagery, URL slug ↔ `<title>` ↔ `<h1>` ↔ opening copy alignment, above-the-fold hero LCP (`loading="lazy"` / `fetchpriority="high"`) & `<img>` `width`/`height` CLS checks, and `<main>` internal link anchor diversity.
+- **`sitemap-seo` (*Sitemap & Image-Sitemap*)** — [`libs/go/scannercatalog/manifests/sitemap-seo/manifest.json`](../../libs/go/scannercatalog/manifests/sitemap-seo/manifest.json):
+  - Deep origin-level audit of `sitemap.xml`, `<sitemapindex>`, and Google Image Sitemap (`xmlns:image` `<image:loc>`, `<image:title>`, `<image:caption>`), probing `<loc>` and `<image:loc>` HTTP status & `image/*` `Content-Type`, canonical mismatches, missing scanned indexable pages, deprecated `<priority>`/`<changefreq>` tags, and uniform boilerplate `<lastmod>` timestamps.
+- **Core Web Vitals in `lighthouse`** — [`libs/go/scannercatalog/manifests/lighthouse/manifest.json`](../../libs/go/scannercatalog/manifests/lighthouse/manifest.json):
+  - Enable `performance` alongside `accessibility`, `best-practices`, and `seo` by default; record `PageCoreWebVitals` (`lcpMs`, `cls`, `tbtMs`, `fcpMs`, `speedIndexMs`, `ttfbMs`) on `PageSummary.coreWebVitals` and `"performance"` in `DomainCategory`; and surface Core Web Vitals cards across Web and CLI reports.
+
+---
+
 ## Phased Execution Order
 
 1. **Phase 1 — Contract Schema (`v2.3.0`)**: Update `unified-report.v2.schema.json`, regenerate Go & TypeScript contract types via `devtools/scripts/generate-contracts.sh`, and update schema validation tests.

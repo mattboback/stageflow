@@ -10,16 +10,22 @@ import {
 	AxeScanner,
 	LighthouseScanner,
 	LinkCheckerScanner,
+	MarketingSEOScanner,
+	SchemaSEOScanner,
 	SecurityHeadersScanner,
-	SEOScanner
+	SEOScanner,
+	SitemapSEOScanner
 } from './index';
 
 export const BUILTIN_SCANNER_IDS = [
 	'axe',
 	'lighthouse',
 	'link-checker',
+	'marketing-seo',
+	'schema-seo',
 	'security-headers',
-	'seo'
+	'seo',
+	'sitemap-seo'
 ] as const;
 
 type BuiltinScannerId = (typeof BUILTIN_SCANNER_IDS)[number];
@@ -44,8 +50,11 @@ const BUILTIN_SCANNERS: readonly BuiltinScannerDefinition[] = [
 	{ id: 'axe', create: () => new AxeScanner() },
 	{ id: 'lighthouse', create: () => new LighthouseScanner() },
 	{ id: 'link-checker', create: () => new LinkCheckerScanner() },
+	{ id: 'marketing-seo', create: () => new MarketingSEOScanner() },
+	{ id: 'schema-seo', create: () => new SchemaSEOScanner() },
 	{ id: 'security-headers', create: () => new SecurityHeadersScanner() },
-	{ id: 'seo', create: () => new SEOScanner() }
+	{ id: 'seo', create: () => new SEOScanner() },
+	{ id: 'sitemap-seo', create: () => new SitemapSEOScanner() }
 ];
 
 export class BuiltinScannerRegistry {

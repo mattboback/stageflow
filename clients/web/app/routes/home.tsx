@@ -379,7 +379,7 @@ export default function Home() {
 					<div className="wrap wrap--app">
 						<div className="scansum">
 							<div className="scansum__copy">
-								<h2 id="scanners-heading">Five scanners, one merged report</h2>
+								<h2 id="scanners-heading">Eight scanners, one merged report</h2>
 								<p>
 									Each runs in its own rootless container and merges into a single severity-ranked
 									report — the same shape from the CLI, from CI, or from the browser.

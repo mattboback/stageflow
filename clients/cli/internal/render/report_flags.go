@@ -63,7 +63,7 @@ func BindReportFlags(cmd *cobra.Command, opts *ReportFlags, hideAdvanced bool) {
 		&opts.RawCategories,
 		"category",
 		"",
-		"Filter displayed findings by category (comma-separated: accessibility,seo,security,links,best-practices)",
+		"Filter displayed findings by category (comma-separated: accessibility,seo,security,links,best-practices,performance)",
 	)
 
 	if cmd.Flags().Lookup("scanner") == nil {

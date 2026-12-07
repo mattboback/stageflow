@@ -240,6 +240,22 @@
 .rack {
 	display: grid;
 }
+.rack__group {
+	display: grid;
+}
+.rack__group + .rack__group {
+	border-top: 1px solid var(--line);
+}
+.rack__group-title {
+	margin: 0;
+	padding: 0.5rem 1.15rem;
+	font-size: var(--fs-2);
+	font-weight: 700;
+	letter-spacing: 0.01em;
+	color: var(--ink);
+	background: var(--surface-sunk);
+	border-bottom: 1px solid var(--line);
+}
 .chan {
 	display: grid;
 	grid-template-columns: auto minmax(0, 1fr) auto auto;
@@ -255,11 +271,15 @@
 	text-align: left;
 	font: inherit;
 }
-.chan:first-child {
+.chan:first-child,
+.rack__group-title + .chan {
 	border-top: 0;
 }
 .chan:last-child {
 	border-radius: 0 0 var(--r-md) var(--r-md);
+}
+.rack__group:not(:last-child) .chan:last-child {
+	border-radius: 0;
 }
 .chan:hover {
 	background: var(--ground);

@@ -29,22 +29,22 @@ func formatScannerDataHighlights(issue report.IssueDetail) string {
 
 	switch strings.ToLower(issue.Scanner) {
 	case "link-checker":
-		if h := formatLinkCheckerHighlights(data); h != "" {
-			return h
-		}
+		return formatLinkCheckerHighlights(data)
 	case "security-headers":
-		if h := formatSecurityHighlights(data); h != "" {
-			return h
-		}
+		return formatSecurityHighlights(data)
+	case "marketing-seo":
+		return formatMarketingSEOHighlights(data)
+	case "schema-seo":
+		return formatSchemaSEOHighlights(data)
+	case "sitemap-seo":
+		return formatSitemapSEOHighlights(data)
 	case "seo":
-		if h := formatSEOHighlights(data); h != "" {
-			return h
-		}
+		return formatSEOHighlights(data)
 	case "lighthouse":
 		return formatLighthouseHighlights(data)
+	default:
+		return formatGenericScannerHighlights(data)
 	}
-
-	return formatGenericScannerHighlights(data)
 }
 
 func formatContrastHighlights(data map[string]any) string {
@@ -255,6 +255,199 @@ func formatSEOHighlights(data map[string]any) string {
 	}
 
 	return formatGenericScannerHighlights(data)
+}
+
+func formatMarketingSEOHighlights(data map[string]any) string {
+	var parts []string
+
+	if px := stringifyScalar(data["pixelWidth"]); px != "" {
+		label := "width=" + px + "px"
+		if maxPx := firstNonEmptyScalar(data, "maxRecommendedPx", "maxPx"); maxPx != "" {
+			label += fmt.Sprintf(" (max %spx)", maxPx)
+		}
+
+		parts = append(parts, label)
+	}
+
+	if img := firstNonEmptyScalar(data, "imageUrl", "ogImage", "socialImage"); img != "" {
+		parts = append(parts, "image="+truncateInline(img))
+	}
+
+	for _, key := range []string{"missing", "missingElements", "missingAttributes"} {
+		if vals := stringifyStringSlice(data[key]); len(vals) > 0 {
+			parts = append(parts, "missing="+joinBoundedStrings(vals, maxHighlightedScalar))
+			break
+		}
+	}
+
+	for _, key := range []string{"duplicateUrls", "peerUrls", "otherPages", "pages", "detectedPhones"} {
+		if vals := stringifyStringSlice(data[key]); len(vals) > 0 {
+			parts = append(parts, key+"="+joinBoundedStrings(vals, maxHighlightedLinks))
+		}
+	}
+
+	if len(parts) > 0 {
+		return strings.Join(parts, " · ")
+	}
+
+	return formatSEOHighlights(data)
+}
+
+func summarizeSchemaEntities(raw any) string {
+	items, ok := raw.([]any)
+	if !ok || len(items) == 0 {
+		return ""
+	}
+
+	first, ok := items[0].(map[string]any)
+	if !ok {
+		return ""
+	}
+
+	var parts []string
+
+	if types := stringifyStringSlice(first["types"]); len(types) > 0 {
+		parts = append(parts, "type="+truncateInline(types[0]))
+	} else if t := firstNonEmptyScalar(first, "entityType", "type"); t != "" {
+		parts = append(parts, "type="+truncateInline(t))
+	}
+
+	for _, key := range []string{"missingFields", "missingProperties"} {
+		if vals := stringifyStringSlice(first[key]); len(vals) > 0 {
+			parts = append(parts, key+"="+joinBoundedStrings(vals, maxHighlightedScalar))
+		}
+	}
+
+	if phone := stringifyScalar(first["rawPhone"]); phone != "" {
+		parts = append(parts, "phone="+truncateInline(phone))
+	}
+
+	if id := stringifyScalar(first["id"]); id != "" {
+		parts = append(parts, "@id="+truncateInline(id))
+	}
+
+	return strings.Join(parts, " · ")
+}
+
+func formatSchemaSEOHighlights(data map[string]any) string {
+	var parts []string
+
+	if schemaType := firstNonEmptyScalar(data, "schemaType", "entityType", "type"); schemaType != "" {
+		parts = append(parts, "type="+truncateInline(schemaType))
+	} else if types := stringifyStringSlice(data["schemaTypes"]); len(types) > 0 {
+		parts = append(parts, "types="+joinBoundedStrings(types, maxHighlightedScalar))
+	}
+
+	if entityID := firstNonEmptyScalar(data, "entityId", "atId"); entityID != "" {
+		parts = append(parts, "@id="+truncateInline(entityID))
+	}
+
+	for _, key := range []string{"missingFields", "missingRequired", "missingRecommended", "missing", "problems"} {
+		if vals := stringifyStringSlice(data[key]); len(vals) > 0 {
+			parts = append(parts, key+"="+joinBoundedStrings(vals, maxHighlightedScalar))
+		}
+	}
+
+	for _, key := range []string{"entities", "incompleteServices", "invalidPhones", "unresolvedIds"} {
+		if summary := summarizeSchemaEntities(data[key]); summary != "" {
+			parts = append(parts, summary)
+			break
+		}
+	}
+
+	for _, key := range []string{"invalidFields", "errors", "conflictingPages"} {
+		if vals := stringifyItemsOrStrings(data[key]); len(vals) > 0 {
+			parts = append(parts, key+"="+joinBoundedStrings(vals, maxHighlightedLinks))
+		}
+	}
+
+	if errMsg := firstNonEmptyScalar(data, "parseError", "error"); errMsg != "" {
+		parts = append(parts, "error="+truncateInline(errMsg))
+	}
+
+	if len(parts) > 0 {
+		return strings.Join(parts, " · ")
+	}
+
+	return formatSEOHighlights(data)
+}
+
+func stringifyItemsOrStrings(raw any) []string {
+	if strs := stringifyStringSlice(raw); len(strs) > 0 {
+		return strs
+	}
+
+	items, ok := raw.([]any)
+	if !ok || len(items) == 0 {
+		return nil
+	}
+
+	out := make([]string, 0, len(items))
+
+	for _, item := range items {
+		m, isMap := item.(map[string]any)
+		if !isMap {
+			continue
+		}
+
+		primary := firstNonEmptyScalar(m, "url", "loc", "imageLoc", "selector", "id")
+		detail := firstNonEmptyScalar(m, "reason", "parseError", "error", "status")
+
+		switch {
+		case primary != "" && detail != "":
+			out = append(out, fmt.Sprintf("%s (%s)", primary, truncateInline(detail)))
+		case primary != "":
+			out = append(out, primary)
+		case detail != "":
+			out = append(out, truncateInline(detail))
+		}
+	}
+
+	return out
+}
+
+func formatSitemapSEOHighlights(data map[string]any) string {
+	var parts []string
+
+	if smURL := firstNonEmptyScalar(data, "sitemapUrl", "sitemap"); smURL != "" {
+		parts = append(parts, "sitemap="+truncateInline(smURL))
+	} else if checked := stringifyStringSlice(data["sitemapUrlsChecked"]); len(checked) > 0 {
+		parts = append(parts, "sitemaps="+joinBoundedStrings(checked, maxHighlightedLinks))
+	}
+
+	if status := firstNonEmptyScalar(data, "status", "statusCode"); status != "" {
+		parts = append(parts, "HTTP "+status)
+	}
+
+	if ct := stringifyScalar(data["contentType"]); ct != "" {
+		parts = append(parts, "contentType="+truncateInline(ct))
+	}
+
+	for _, key := range []string{
+		"unhealthyUrls",
+		"brokenUrls",
+		"brokenImages",
+		"structuralProblems",
+		"imageUrls",
+		"missingPages",
+		"missingUrls",
+		"nonCanonicalUrls",
+		"invalidDates",
+		"futureDates",
+		"urls",
+		"deprecatedTags",
+		"errors",
+	} {
+		if vals := stringifyItemsOrStrings(data[key]); len(vals) > 0 {
+			parts = append(parts, key+"="+joinBoundedStrings(vals, maxHighlightedLinks))
+		}
+	}
+
+	if len(parts) > 0 {
+		return strings.Join(parts, " · ")
+	}
+
+	return formatSEOHighlights(data)
 }
 
 func formatLighthouseHighlights(data map[string]any) string {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mattboback/stageflow/libs/go/models"
+	"github.com/mattboback/stageflow/libs/go/scannercatalog"
 )
 
 func pendingJob(id string) *models.Job {
@@ -647,10 +648,29 @@ func mustClaimJobWithID(t *testing.T, d *Database, wantID string) *models.Job {
 	return claimed
 }
 
+func TestIsDOMSuiteScannerIncludesAllSevenPlaywrightScanners(t *testing.T) {
+	domCount := 0
+
+	for _, id := range scannercatalog.IDs() {
+		wantDOM := id != "lighthouse"
+		if got := IsDOMSuiteScanner(id); got != wantDOM {
+			t.Fatalf("IsDOMSuiteScanner(%q) = %v, want %v", id, got, wantDOM)
+		}
+
+		if wantDOM {
+			domCount++
+		}
+	}
+
+	if domCount != 7 {
+		t.Fatalf("expected 7 DOM suite scanners, got %d", domCount)
+	}
+}
+
 func TestClaimNextWithBudgetConcurrentLightweightAndFiveScannerOverlap(t *testing.T) {
 	d := setupTestDB(t)
 	ctx := context.Background()
-	allScanners := []string{"axe", "lighthouse", "link-checker", "security-headers", "seo"}
+	allScanners := scannercatalog.IDs()
 
 	// (a) Two lightweight SEO-only jobs (640 MB + 640 MB) claim concurrently.
 	admitModulesJob(t, d, "seo-1", []string{"seo"})
@@ -669,7 +689,7 @@ func TestClaimNextWithBudgetConcurrentLightweightAndFiveScannerOverlap(t *testin
 		}
 	}
 
-	// (b) & (c) Two 5-scanner jobs (5632 MB each): second waits until first's DOM suite settles.
+	// (b) & (c) Two full 8-scanner jobs (5632 MB each): second waits until first's 7-scanner DOM suite settles.
 	admitModulesJob(t, d, "full-1", allScanners)
 	admitModulesJob(t, d, "full-2", allScanners)
 
@@ -682,8 +702,16 @@ func TestClaimNextWithBudgetConcurrentLightweightAndFiveScannerOverlap(t *testin
 		t.Fatalf("expected full-2 to wait while 5632 MB is reserved, got %#v (%v)", overBudget, err)
 	}
 
-	// Settle the 4 DOM scanners (3584 MB freed, leaving only lighthouse = 2048 MB).
-	settleScannersSuccess(t, d, "full-1", []string{"axe", "link-checker", "security-headers", "seo"})
+	// Settle the 7 DOM scanners (3584 MB freed, leaving only lighthouse = 2048 MB).
+	settleScannersSuccess(t, d, "full-1", []string{
+		"axe",
+		"link-checker",
+		"marketing-seo",
+		"schema-seo",
+		"security-headers",
+		"seo",
+		"sitemap-seo",
+	})
 
 	// Now 2048 + 5632 = 7680 <= 10240: full-2 must be immediately claimable!
 	mustClaimJobWithID(t, d, "full-2")

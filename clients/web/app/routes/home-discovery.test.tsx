@@ -54,7 +54,16 @@ describe('homepage discovery', () => {
 		await screen.findByRole('heading', { name: 'Submitted scan' });
 		expect(submission).toMatchObject({
 			urls: ['https://example.com/'],
-			modules: ['axe', 'lighthouse', 'link-checker', 'security-headers', 'seo'],
+			modules: [
+				'axe',
+				'lighthouse',
+				'link-checker',
+				'marketing-seo',
+				'schema-seo',
+				'security-headers',
+				'seo',
+				'sitemap-seo'
+			],
 			screenshot: true
 		});
 	});

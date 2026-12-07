@@ -310,9 +310,11 @@ export function ReportView({
 									screenshots={screenshots}
 									onIssueSelect={(issue) => updateParams({ issue: issue.id })}
 								/>
-								{(displayReport.summary.lighthouseCategories?.length ?? 0) > 0 && (
+								{((displayReport.summary.lighthouseCategories?.length ?? 0) > 0 ||
+									displayReport.pages.some((p) => Boolean(p.coreWebVitals))) && (
 									<LighthouseSummary
 										categories={displayReport.summary.lighthouseCategories ?? []}
+										pages={displayReport.pages}
 									/>
 								)}
 								{reviewQueue.length > 0 && (

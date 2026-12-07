@@ -33,6 +33,7 @@ interface Props {
 
 const DOMAIN_OPTIONS = [
 	{ value: 'accessibility', label: 'Accessibility' },
+	{ value: 'performance', label: 'Performance' },
 	{ value: 'seo', label: 'SEO' },
 	{ value: 'security', label: 'Security' },
 	{ value: 'links', label: 'Links' },

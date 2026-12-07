@@ -128,6 +128,7 @@ type DomainCategory string
 const DomainCategoryAccessibility DomainCategory = "accessibility"
 const DomainCategoryBestPractices DomainCategory = "best-practices"
 const DomainCategoryLinks DomainCategory = "links"
+const DomainCategoryPerformance DomainCategory = "performance"
 const DomainCategorySecurity DomainCategory = "security"
 const DomainCategorySeo DomainCategory = "seo"
 
@@ -137,6 +138,7 @@ var enumValues_DomainCategory = []interface{}{
 	"security",
 	"links",
 	"best-practices",
+	"performance",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -684,6 +686,55 @@ func (j *ManualCheck) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+type PageCoreWebVitals struct {
+	// Cls corresponds to the JSON schema field "cls".
+	Cls *float64 `json:"cls,omitempty"`
+
+	// FcpMs corresponds to the JSON schema field "fcpMs".
+	FcpMs *float64 `json:"fcpMs,omitempty"`
+
+	// LcpMs corresponds to the JSON schema field "lcpMs".
+	LcpMs *float64 `json:"lcpMs,omitempty"`
+
+	// SpeedIndexMs corresponds to the JSON schema field "speedIndexMs".
+	SpeedIndexMs *float64 `json:"speedIndexMs,omitempty"`
+
+	// TbtMs corresponds to the JSON schema field "tbtMs".
+	TbtMs *float64 `json:"tbtMs,omitempty"`
+
+	// TtfbMs corresponds to the JSON schema field "ttfbMs".
+	TtfbMs *float64 `json:"ttfbMs,omitempty"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *PageCoreWebVitals) UnmarshalJSON(value []byte) error {
+	type Plain PageCoreWebVitals
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if plain.Cls != nil && 0 > *plain.Cls {
+		return fmt.Errorf("field %s: must be >= %v", "cls", 0)
+	}
+	if plain.FcpMs != nil && 0 > *plain.FcpMs {
+		return fmt.Errorf("field %s: must be >= %v", "fcpMs", 0)
+	}
+	if plain.LcpMs != nil && 0 > *plain.LcpMs {
+		return fmt.Errorf("field %s: must be >= %v", "lcpMs", 0)
+	}
+	if plain.SpeedIndexMs != nil && 0 > *plain.SpeedIndexMs {
+		return fmt.Errorf("field %s: must be >= %v", "speedIndexMs", 0)
+	}
+	if plain.TbtMs != nil && 0 > *plain.TbtMs {
+		return fmt.Errorf("field %s: must be >= %v", "tbtMs", 0)
+	}
+	if plain.TtfbMs != nil && 0 > *plain.TtfbMs {
+		return fmt.Errorf("field %s: must be >= %v", "ttfbMs", 0)
+	}
+	*j = PageCoreWebVitals(plain)
+	return nil
+}
+
 type PageOverview struct {
 	// Elements corresponds to the JSON schema field "elements".
 	Elements []PageOverviewElement `json:"elements"`
@@ -992,6 +1043,9 @@ func (j *PageSecuritySnapshot) UnmarshalJSON(value []byte) error {
 type PageSummary struct {
 	// BySeverity corresponds to the JSON schema field "bySeverity".
 	BySeverity *SeverityCounts `json:"bySeverity,omitempty"`
+
+	// CoreWebVitals corresponds to the JSON schema field "coreWebVitals".
+	CoreWebVitals *PageCoreWebVitals `json:"coreWebVitals,omitempty"`
 
 	// DurationMs corresponds to the JSON schema field "durationMs".
 	DurationMs float64 `json:"durationMs"`

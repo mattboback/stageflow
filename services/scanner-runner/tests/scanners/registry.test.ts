@@ -14,6 +14,16 @@ describe('built-in scanner registry', () => {
 	it('loads and validates every shared built-in manifest', async () => {
 		const registry = await loadBuiltinScannerRegistry({ strictValidation: true });
 
+		expect(BUILTIN_SCANNER_IDS).toEqual([
+			'axe',
+			'lighthouse',
+			'link-checker',
+			'marketing-seo',
+			'schema-seo',
+			'security-headers',
+			'seo',
+			'sitemap-seo'
+		]);
 		expect(registry.listIds()).toEqual([...BUILTIN_SCANNER_IDS].sort());
 	});
 

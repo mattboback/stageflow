@@ -24,7 +24,7 @@ const (
 // eligible to share a dom-suite container on Attempt 1.
 func IsDOMSuiteScanner(name string) bool {
 	switch name {
-	case "axe", "link-checker", "security-headers", "seo":
+	case "axe", "link-checker", "marketing-seo", "schema-seo", "security-headers", "seo", "sitemap-seo":
 		return true
 	default:
 		return false

@@ -13,7 +13,22 @@ import { LighthouseDetails } from './LighthouseDetails';
 import { ElementCrop } from './ElementCrop';
 import { CopyButton, EvidenceField } from './EvidenceCode';
 
+function asString(value: unknown): string | null {
+	return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+}
+
+function asNumber(value: unknown): number | null {
+	return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+	return value !== null && typeof value === 'object' && !Array.isArray(value)
+		? (value as Record<string, unknown>)
+		: null;
+}
+
 function asStringArray(value: unknown): string[] {
+	if (typeof value === 'string' && value.trim().length > 0) return [value.trim()];
 	if (!Array.isArray(value)) return [];
 	return value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
 }
@@ -404,6 +419,651 @@ function LinkCheckerEvidence({ data }: { data: Record<string, unknown> }) {
 	);
 }
 
+function MarketingSeoEvidence({
+	issue,
+	data
+}: {
+	issue: IssueDetail;
+	data: Record<string, unknown>;
+}) {
+	const ruleId = issue.ruleId.toLowerCase();
+	const pixelWidth = asNumber(
+		data.pixelWidth ?? data.estimatedPixelWidth ?? data.measuredPx ?? data.widthPx
+	);
+	const rawMaxPx = asNumber(
+		data.maxRecommendedPx ?? data.maxPixelWidth ?? data.recommendedMaxPx ?? data.limitPx
+	);
+	const maxRecommendedPx =
+		rawMaxPx ?? (pixelWidth !== null ? (ruleId.includes('desc') ? 920 : 580) : null);
+	const minRecommendedPx = asNumber(data.minRecommendedPx ?? data.minPixelWidth);
+	const snippetText = asString(
+		data.text ?? data.title ?? data.description ?? data.snippet ?? data.value
+	);
+
+	// NAP phone comparison
+	const nap = asRecord(data.nap) ?? data;
+	const displayedPhones = asStringArray(
+		nap.displayedPhones ??
+			nap.displayedPhone ??
+			nap.visiblePhones ??
+			nap.visiblePhone ??
+			nap.pagePhones ??
+			nap.pagePhone ??
+			nap.bodyPhones ??
+			nap.bodyPhone
+	);
+	const telPhones = asStringArray(
+		nap.telPhones ??
+			nap.telPhone ??
+			nap.telLinks ??
+			nap.hrefPhones ??
+			nap.hrefPhone ??
+			nap.clickablePhones
+	);
+	const schemaPhones = asStringArray(
+		nap.schemaPhones ??
+			nap.schemaPhone ??
+			nap.jsonLdPhones ??
+			nap.jsonLdPhone ??
+			nap.expectedPhone ??
+			nap.canonicalPhone
+	);
+	const mismatchedPhones = asStringArray(
+		nap.mismatchedPhones ?? nap.unlinkedPhones ?? nap.conflictingPhones
+	);
+	const structuredPhones = Array.isArray(nap.phones)
+		? nap.phones.flatMap((entry) => {
+				if (typeof entry === 'string' && entry.trim()) {
+					return [{ source: 'Detected', value: entry.trim() }];
+				}
+				const rec = asRecord(entry);
+				if (!rec) return [];
+				const val = asString(rec.phone ?? rec.raw ?? rec.value ?? rec.normalized);
+				if (!val) return [];
+				const source = asString(rec.source ?? rec.location) ?? 'Detected';
+				const normalized = asString(rec.normalized ?? rec.e164);
+				return [
+					{
+						source,
+						value: normalized && normalized !== val ? `${val} (${normalized})` : val
+					}
+				];
+			})
+		: [];
+	const hasNapComparison =
+		displayedPhones.length > 0 ||
+		telPhones.length > 0 ||
+		schemaPhones.length > 0 ||
+		mismatchedPhones.length > 0 ||
+		structuredPhones.length > 0;
+
+	// Duplicate og:image peer URLs
+	const socialImage = asString(
+		data.ogImage ?? data['og:image'] ?? data.socialImage ?? data.imageUrl
+	);
+	const peerUrls = asStringArray(
+		data.peerUrls ??
+			data.duplicateUrls ??
+			data.sharedWithUrls ??
+			data.pagesSharingImage ??
+			data.duplicates
+	);
+
+	// Slug / topic / geo alignment
+	const missingSlugTokens = asStringArray(
+		data.missingSlugTokens ?? data.missingTokens ?? data.unmatchedSlugTokens ?? data.missingKeywords
+	);
+	const matchedTokens = asStringArray(
+		data.matchedTokens ?? data.presentTokens ?? data.sharedTokens
+	);
+	const missingGeoTerms = asStringArray(data.missingGeoTerms ?? data.missingGeoTokens);
+	const h1Text = asString(data.h1 ?? data.h1Text);
+	const missingAttributes = asStringArray(data.missingAttributes);
+
+	const hasAny =
+		pixelWidth !== null ||
+		snippetText !== null ||
+		hasNapComparison ||
+		socialImage !== null ||
+		peerUrls.length > 0 ||
+		missingSlugTokens.length > 0 ||
+		matchedTokens.length > 0 ||
+		missingGeoTerms.length > 0 ||
+		h1Text !== null ||
+		missingAttributes.length > 0;
+
+	if (!hasAny) return null;
+
+	const pxCeiling =
+		pixelWidth !== null && maxRecommendedPx !== null
+			? Math.max(maxRecommendedPx * 1.25, pixelWidth, 1)
+			: 100;
+	const pxPercent =
+		pixelWidth !== null ? Math.min(100, Math.round((pixelWidth / pxCeiling) * 100)) : 0;
+	const limitPercent =
+		maxRecommendedPx !== null
+			? Math.min(100, Math.round((maxRecommendedPx / pxCeiling) * 100))
+			: 100;
+	const pxInRange =
+		pixelWidth !== null &&
+		maxRecommendedPx !== null &&
+		pixelWidth <= maxRecommendedPx &&
+		(minRecommendedPx === null || pixelWidth >= minRecommendedPx);
+
+	return (
+		<section className="evcard" aria-label="Local & marketing SEO evidence">
+			<h3 className="imodal__pane-h">Local &amp; marketing SEO evidence</h3>
+
+			{pixelWidth !== null && maxRecommendedPx !== null && (
+				<div className="evcard__meter-block">
+					<div className="evcard__meter-head">
+						<span>
+							SERP pixel width: <strong className="num">{Math.round(pixelWidth)}px</strong>
+							{pixelWidth > maxRecommendedPx && (
+								<span className="muted num">
+									{' '}
+									(+{Math.round(pixelWidth - maxRecommendedPx)}px over limit)
+								</span>
+							)}
+						</span>
+						<span className="muted num">
+							{minRecommendedPx !== null
+								? `Recommended: ${Math.round(minRecommendedPx)}–${Math.round(maxRecommendedPx)}px`
+								: `Max recommended: ${Math.round(maxRecommendedPx)}px`}
+						</span>
+					</div>
+					<div
+						className="evcard__meter evcard__meter--marked"
+						role="meter"
+						aria-label="SERP pixel width"
+						aria-valuenow={Math.round(pixelWidth)}
+						aria-valuemin={0}
+						aria-valuemax={Math.round(pxCeiling)}
+					>
+						<span
+							className={`evcard__meter-fill ${pxInRange ? 'evcard__meter-fill--ok' : 'evcard__meter-fill--warn'}`}
+							style={{ width: `${Math.max(4, pxPercent)}%` }}
+						/>
+						{pixelWidth > maxRecommendedPx && (
+							<span
+								className="evcard__meter-limit"
+								style={{ left: `${limitPercent}%` }}
+								aria-hidden="true"
+							/>
+						)}
+					</div>
+				</div>
+			)}
+
+			{snippetText && (
+				<EvidenceField
+					label="Evaluated SERP text"
+					value={snippetText}
+					multiline={snippetText.length > 80}
+				/>
+			)}
+
+			{hasNapComparison && (
+				<div className="evcard__group">
+					<span className="evcard__label">NAP phone &amp; tel: comparison</span>
+					<dl className="evcard__kv">
+						{displayedPhones.length > 0 && (
+							<div className="evcard__kv-row">
+								<dt>Displayed on page</dt>
+								<dd className="mono">{displayedPhones.join(', ')}</dd>
+							</div>
+						)}
+						{telPhones.length > 0 && (
+							<div className="evcard__kv-row">
+								<dt>Clickable tel: links</dt>
+								<dd className="mono">{telPhones.join(', ')}</dd>
+							</div>
+						)}
+						{displayedPhones.length > 0 && telPhones.length === 0 && ruleId.includes('tel') && (
+							<div className="evcard__kv-row">
+								<dt>Clickable tel: links</dt>
+								<dd>
+									<span className="seopill seopill--warn">None linked</span>
+								</dd>
+							</div>
+						)}
+						{schemaPhones.length > 0 && (
+							<div className="evcard__kv-row">
+								<dt>Schema / expected</dt>
+								<dd className="mono">{schemaPhones.join(', ')}</dd>
+							</div>
+						)}
+						{mismatchedPhones.length > 0 && (
+							<div className="evcard__kv-row">
+								<dt>Mismatched / unlinked</dt>
+								<dd className="mono">{mismatchedPhones.join(', ')}</dd>
+							</div>
+						)}
+						{structuredPhones.map((item, idx) => (
+							<div key={`${idx}-${item.source}-${item.value}`} className="evcard__kv-row">
+								<dt>{item.source}</dt>
+								<dd className="mono">{item.value}</dd>
+							</div>
+						))}
+					</dl>
+				</div>
+			)}
+
+			{socialImage && <EvidenceField label="Social card image (og:image)" value={socialImage} />}
+
+			{peerUrls.length > 0 && (
+				<div className="evcard__group">
+					<span className="evcard__label">Duplicate og:image peer URLs ({peerUrls.length})</span>
+					<ul className="evcard__list mono">
+						{peerUrls.slice(0, 15).map((url) => (
+							<li key={url}>{url}</li>
+						))}
+					</ul>
+				</div>
+			)}
+
+			{(missingSlugTokens.length > 0 || matchedTokens.length > 0 || missingGeoTerms.length > 0) && (
+				<div className="evcard__group">
+					<span className="evcard__label">URL slug, topic &amp; geo alignment</span>
+					<div className="seocard__pills">
+						{missingSlugTokens.map((token) => (
+							<span key={`miss-${token}`} className="seopill seopill--warn mono">
+								Missing slug token: {token}
+							</span>
+						))}
+						{missingGeoTerms.map((term) => (
+							<span key={`geo-${term}`} className="seopill seopill--warn mono">
+								Missing geo: {term}
+							</span>
+						))}
+						{matchedTokens.map((token) => (
+							<span key={`ok-${token}`} className="seopill seopill--ok mono">
+								✓ {token}
+							</span>
+						))}
+					</div>
+				</div>
+			)}
+
+			{h1Text && <EvidenceField label="Primary H1 heading" value={h1Text} />}
+
+			{missingAttributes.length > 0 && (
+				<div className="evcard__group">
+					<span className="evcard__label">Missing hero image attributes</span>
+					<div className="seocard__pills">
+						{missingAttributes.map((attr) => (
+							<span key={attr} className="seopill seopill--warn mono">
+								Missing {attr}
+							</span>
+						))}
+					</div>
+				</div>
+			)}
+		</section>
+	);
+}
+
+interface UnresolvedIdTarget {
+	id: string;
+	detail: string | null;
+}
+
+function parseUnresolvedIdTargets(value: unknown): UnresolvedIdTarget[] {
+	if (!Array.isArray(value)) return [];
+	return value.flatMap((entry) => {
+		if (typeof entry === 'string' && entry.trim()) {
+			return [{ id: entry.trim(), detail: null }];
+		}
+		const rec = asRecord(entry);
+		if (!rec) return [];
+		const id = asString(rec['@id'] ?? rec.id ?? rec.targetId ?? rec.target);
+		if (!id) return [];
+		const prop = asString(rec.property ?? rec.field);
+		const from = asString(rec.referencedFrom ?? rec.sourceId ?? rec.pageUrl);
+		const parts = [prop ? `via ${prop}` : null, from ? `from ${from}` : null].filter(Boolean);
+		return [{ id, detail: parts.length > 0 ? parts.join(' ') : null }];
+	});
+}
+
+function SchemaSeoEvidence({ data }: { data: Record<string, unknown> }) {
+	const schemaTypes = [
+		...new Set([
+			...asStringArray(data['@type']),
+			...asStringArray(data.schemaType ?? data.entityType ?? data.type),
+			...asStringArray(data.schemaTypes ?? data.types)
+		])
+	];
+	const schemaId = asString(data['@id'] ?? data.schemaId ?? data.entityId ?? data.nodeId);
+	const missingFields = asStringArray(
+		data.missingFields ?? data.missingRequiredFields ?? data.missingRequired ?? data.requiredFields
+	);
+	const recommendedFields = asStringArray(
+		data.recommendedFields ?? data.missingRecommendedFields ?? data.missingRecommended
+	);
+	const unresolvedTargets = parseUnresolvedIdTargets(
+		data.unresolvedIds ??
+			data.unresolvedIdTargets ??
+			data.unresolvedTargets ??
+			data.danglingIds ??
+			data.brokenIdReferences
+	);
+	const telephone = asString(data.telephone ?? data.phone ?? data.rawPhone);
+	const expectedFormat = asString(data.expectedFormat ?? data.suggestedE164 ?? data.expected);
+	const parseError = asString(data.parseError ?? data.syntaxError ?? data.error);
+	const invalidFields = Array.isArray(data.invalidFields ?? data.fieldErrors)
+		? ((data.invalidFields ?? data.fieldErrors) as unknown[]).flatMap((item) => {
+				if (typeof item === 'string' && item.trim()) return [item.trim()];
+				const rec = asRecord(item);
+				if (!rec) return [];
+				const field = asString(rec.field ?? rec.property ?? rec.path);
+				const reason = asString(rec.reason ?? rec.message ?? rec.expected);
+				const val = asString(rec.value);
+				if (field && reason) return [`${field}${val ? ` (${val})` : ''}: ${reason}`];
+				return field ? [field] : reason ? [reason] : [];
+			})
+		: [];
+	const rawJsonLd = asString(data.rawJsonLd ?? data.jsonLd ?? data.snippet);
+
+	const hasAny =
+		schemaTypes.length > 0 ||
+		schemaId !== null ||
+		missingFields.length > 0 ||
+		recommendedFields.length > 0 ||
+		unresolvedTargets.length > 0 ||
+		telephone !== null ||
+		parseError !== null ||
+		invalidFields.length > 0 ||
+		rawJsonLd !== null;
+
+	if (!hasAny) return null;
+
+	return (
+		<section className="evcard" aria-label="Rich Results & Schema.org evidence">
+			<h3 className="imodal__pane-h">Rich Results &amp; Schema.org evidence</h3>
+
+			{(schemaTypes.length > 0 || schemaId || telephone) && (
+				<dl className="evcard__kv">
+					{schemaTypes.length > 0 && (
+						<div className="evcard__kv-row">
+							<dt>@type</dt>
+							<dd>
+								<div className="seocard__pills">
+									{schemaTypes.map((type) => (
+										<span key={type} className="seopill mono">
+											{type}
+										</span>
+									))}
+								</div>
+							</dd>
+						</div>
+					)}
+					{schemaId && (
+						<div className="evcard__kv-row">
+							<dt>@id</dt>
+							<dd className="mono">{schemaId}</dd>
+						</div>
+					)}
+					{telephone && (
+						<div className="evcard__kv-row">
+							<dt>telephone</dt>
+							<dd className="mono">
+								{telephone}
+								{expectedFormat && <span className="muted"> (expected: {expectedFormat})</span>}
+							</dd>
+						</div>
+					)}
+				</dl>
+			)}
+
+			{parseError && <EvidenceField label="JSON-LD parse error" value={parseError} />}
+
+			{missingFields.length > 0 && (
+				<div className="evcard__group">
+					<span className="evcard__label">Missing required fields ({missingFields.length})</span>
+					<div className="seocard__pills">
+						{missingFields.map((field) => (
+							<span key={field} className="seopill seopill--warn mono">
+								Missing {field}
+							</span>
+						))}
+					</div>
+				</div>
+			)}
+
+			{recommendedFields.length > 0 && (
+				<div className="evcard__group">
+					<span className="evcard__label">
+						Missing recommended fields ({recommendedFields.length})
+					</span>
+					<div className="seocard__pills">
+						{recommendedFields.map((field) => (
+							<span key={field} className="seopill mono">
+								Recommended: {field}
+							</span>
+						))}
+					</div>
+				</div>
+			)}
+
+			{invalidFields.length > 0 && (
+				<div className="evcard__group">
+					<span className="evcard__label">Invalid field values ({invalidFields.length})</span>
+					<ul className="evcard__list mono">
+						{invalidFields.map((entry) => (
+							<li key={entry}>{entry}</li>
+						))}
+					</ul>
+				</div>
+			)}
+
+			{unresolvedTargets.length > 0 && (
+				<div className="evcard__group">
+					<span className="evcard__label">Unresolved @id targets ({unresolvedTargets.length})</span>
+					<ul className="evcard__list mono">
+						{unresolvedTargets.map((target, idx) => (
+							<li key={`${idx}-${target.id}`}>
+								<code>{target.id}</code>
+								{target.detail && <span className="muted"> ({target.detail})</span>}
+							</li>
+						))}
+					</ul>
+				</div>
+			)}
+
+			{rawJsonLd && <EvidenceField label="JSON-LD block" value={rawJsonLd} multiline />}
+		</section>
+	);
+}
+
+interface SitemapLocEntry {
+	tag: 'loc' | 'image:loc';
+	url: string;
+	badge: string;
+	detail: string | null;
+}
+
+function SitemapSeoEvidence({ data }: { data: Record<string, unknown> }) {
+	const sitemapUrl = asString(data.sitemapUrl ?? data.sitemap ?? data.sourceSitemap);
+	const uniformLastmod = asString(
+		data.uniformLastmod ?? data.lastmod ?? data.lastmodValue ?? data.sharedLastmod
+	);
+	const lastmodCount = asNumber(
+		data.uniformLastmodCount ?? data.lastmodCount ?? data.affectedUrls ?? data.urlCount
+	);
+	const priorityCount = asNumber(data.priorityCount ?? data.deprecatedPriorityCount);
+	const changefreqCount = asNumber(
+		data.changefreqCount ?? data.changeFreqCount ?? data.deprecatedChangefreqCount
+	);
+	const invalidLastmods = asStringArray(data.invalidLastmods ?? data.invalidLastmodValues);
+
+	const locEntries: SitemapLocEntry[] = [];
+
+	const singleImageLoc = asString(data.imageLoc ?? data['image:loc'] ?? data.imageUrl);
+	const singleLoc = asString(data.loc ?? data.pageLoc ?? (singleImageLoc ? null : data.url));
+	const singleStatus = asNumber(data.status ?? data.statusCode ?? data.httpStatus);
+	const singleContentType = asString(data.contentType ?? data.mimeType);
+	const singleError = asString(data.error ?? data.reason ?? data.statusError);
+	const singleCanonical = asString(data.canonicalUrl ?? data.canonical);
+
+	const singleTargetUrl = singleImageLoc ?? singleLoc;
+	if (singleTargetUrl) {
+		const isImage = Boolean(singleImageLoc);
+		const badgeParts = [
+			singleStatus !== null ? `HTTP ${singleStatus}` : null,
+			singleContentType ? singleContentType : null,
+			singleError ? singleError : null
+		].filter(Boolean);
+		const detailParts = [
+			isImage && singleLoc ? `in <loc> ${singleLoc}` : null,
+			singleCanonical ? `canonical → ${singleCanonical}` : null
+		].filter(Boolean);
+		locEntries.push({
+			tag: isImage ? 'image:loc' : 'loc',
+			url: singleTargetUrl,
+			badge: badgeParts.length > 0 ? badgeParts.join(' · ') : 'Flagged',
+			detail: detailParts.length > 0 ? detailParts.join(' · ') : null
+		});
+	}
+
+	const rawCollections: { items: unknown; defaultTag: 'loc' | 'image:loc' }[] = [
+		{ items: data.entries ?? data.urls ?? data.brokenUrls ?? data.locErrors, defaultTag: 'loc' },
+		{
+			items: data.images ?? data.brokenImages ?? data.imageLocErrors,
+			defaultTag: 'image:loc'
+		},
+		{ items: data.canonicalMismatches, defaultTag: 'loc' }
+	];
+
+	for (const { items, defaultTag } of rawCollections) {
+		if (!Array.isArray(items)) continue;
+		for (const item of items) {
+			if (typeof item === 'string' && item.trim()) {
+				locEntries.push({
+					tag: defaultTag,
+					url: item.trim(),
+					badge: defaultTag === 'image:loc' ? '<image:loc>' : '<loc>',
+					detail: null
+				});
+				continue;
+			}
+			const rec = asRecord(item);
+			if (!rec) continue;
+			const imgUrl = asString(rec.imageLoc ?? rec['image:loc'] ?? rec.imageUrl);
+			const pageUrl = asString(rec.loc ?? rec.pageLoc ?? rec.url);
+			const tag: 'loc' | 'image:loc' = imgUrl ? 'image:loc' : defaultTag;
+			const url = imgUrl ?? pageUrl;
+			if (!url) continue;
+			const st = asNumber(rec.status ?? rec.statusCode ?? rec.httpStatus);
+			const ct = asString(rec.contentType ?? rec.mimeType);
+			const err = asString(rec.error ?? rec.reason ?? rec.statusError);
+			const canon = asString(rec.canonical ?? rec.canonicalUrl);
+			const badgeParts = [st !== null ? `HTTP ${st}` : null, ct, err].filter(Boolean);
+			const detailParts = [
+				imgUrl && pageUrl ? `in <loc> ${pageUrl}` : null,
+				canon ? `canonical → ${canon}` : null
+			].filter(Boolean);
+			locEntries.push({
+				tag,
+				url,
+				badge:
+					badgeParts.length > 0 ? badgeParts.join(' · ') : canon ? 'Canonical mismatch' : 'Flagged',
+				detail: detailParts.length > 0 ? detailParts.join(' · ') : null
+			});
+		}
+	}
+
+	const missingPages = asStringArray(data.missingPages ?? data.unlistedPages);
+
+	const hasAny =
+		sitemapUrl !== null ||
+		locEntries.length > 0 ||
+		missingPages.length > 0 ||
+		priorityCount !== null ||
+		changefreqCount !== null ||
+		uniformLastmod !== null ||
+		invalidLastmods.length > 0;
+
+	if (!hasAny) return null;
+
+	return (
+		<section className="evcard" aria-label="Sitemap & image SEO evidence">
+			<h3 className="imodal__pane-h">Sitemap &amp; image-sitemap evidence</h3>
+
+			{sitemapUrl && <EvidenceField label="Sitemap URL" value={sitemapUrl} />}
+
+			{(priorityCount !== null || changefreqCount !== null || uniformLastmod !== null) && (
+				<div className="evcard__group">
+					<span className="evcard__label">Sitemap tag hygiene</span>
+					<div className="seocard__pills">
+						{priorityCount !== null && (
+							<span className="seopill seopill--warn mono num">
+								&lt;priority&gt; tags: {priorityCount.toLocaleString()}
+							</span>
+						)}
+						{changefreqCount !== null && (
+							<span className="seopill seopill--warn mono num">
+								&lt;changefreq&gt; tags: {changefreqCount.toLocaleString()}
+							</span>
+						)}
+						{uniformLastmod !== null && (
+							<span className="seopill seopill--warn mono">
+								Uniform &lt;lastmod&gt;: {uniformLastmod}
+								{lastmodCount !== null ? ` (${lastmodCount.toLocaleString()} URLs)` : ''}
+							</span>
+						)}
+					</div>
+				</div>
+			)}
+
+			{invalidLastmods.length > 0 && (
+				<div className="evcard__group">
+					<span className="evcard__label">
+						Invalid &lt;lastmod&gt; values ({invalidLastmods.length})
+					</span>
+					<ul className="evcard__list mono">
+						{invalidLastmods.slice(0, 12).map((val) => (
+							<li key={val}>{val}</li>
+						))}
+					</ul>
+				</div>
+			)}
+
+			{locEntries.length > 0 && (
+				<div className="evcard__group">
+					<span className="evcard__label">
+						&lt;loc&gt; &amp; &lt;image:loc&gt; checks ({locEntries.length})
+					</span>
+					<ul className="evcard__links">
+						{locEntries.slice(0, 15).map((entry, idx) => (
+							<li key={`${idx}-${entry.tag}-${entry.url}`} className="evcard__link-item">
+								<div className="evcard__link-head">
+									<span className="seopill mono">&lt;{entry.tag}&gt;</span>
+									<span className="seopill seopill--warn mono">{entry.badge}</span>
+									<code className="evcard__link-url mono">{entry.url}</code>
+								</div>
+								{entry.detail && <p className="evcard__link-detail mono muted">{entry.detail}</p>}
+							</li>
+						))}
+					</ul>
+				</div>
+			)}
+
+			{missingPages.length > 0 && (
+				<div className="evcard__group">
+					<span className="evcard__label">
+						Indexable pages missing from sitemap ({missingPages.length})
+					</span>
+					<ul className="evcard__list mono">
+						{missingPages.slice(0, 15).map((url) => (
+							<li key={url}>{url}</li>
+						))}
+					</ul>
+				</div>
+			)}
+		</section>
+	);
+}
+
 interface Props {
 	issue: IssueDetail;
 	page: PageSummary | null;
@@ -519,6 +1179,15 @@ export function IssueEvidenceSection({ issue, page, pageOverviewUrl }: Props) {
 
 			{issue.scanner === 'seo' && issue.scannerData && (
 				<SeoScannerEvidence issue={issue} data={issue.scannerData} />
+			)}
+			{issue.scanner === 'marketing-seo' && issue.scannerData && (
+				<MarketingSeoEvidence issue={issue} data={issue.scannerData} />
+			)}
+			{issue.scanner === 'schema-seo' && issue.scannerData && (
+				<SchemaSeoEvidence data={issue.scannerData} />
+			)}
+			{issue.scanner === 'sitemap-seo' && issue.scannerData && (
+				<SitemapSeoEvidence data={issue.scannerData} />
 			)}
 			{issue.scanner === 'security-headers' && issue.scannerData && (
 				<SecurityScannerEvidence issue={issue} data={issue.scannerData} />

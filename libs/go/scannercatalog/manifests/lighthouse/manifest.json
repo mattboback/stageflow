@@ -2,7 +2,7 @@
 	"id": "lighthouse",
 	"name": "Google Lighthouse",
 	"version": "1.0.0",
-	"description": "Accessibility, SEO, and best-practices auditing using Google Lighthouse.",
+	"description": "Core Web Vitals performance, accessibility, SEO, and best-practices auditing using Google Lighthouse.",
 	"aliases": ["best-practices"],
 	"author": "Stageflow",
 	"license": "MIT",
@@ -38,9 +38,9 @@
 				"type": "array",
 				"items": {
 					"type": "string",
-					"enum": ["accessibility", "best-practices", "seo"]
+					"enum": ["performance", "accessibility", "best-practices", "seo"]
 				},
-				"default": ["accessibility", "best-practices", "seo"],
+				"default": ["performance", "accessibility", "best-practices", "seo"],
 				"description": "Lighthouse categories to audit"
 			}
 		}

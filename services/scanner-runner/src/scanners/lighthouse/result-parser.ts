@@ -1,10 +1,47 @@
+import type { PageCoreWebVitals } from '@stageflow/contracts-report';
 import type { IssueSeverity } from '../../core/types';
 import type {
 	LighthouseAudit,
 	LighthouseCategory,
 	LighthouseDetailNode,
-	LighthouseIssueNode
+	LighthouseIssueNode,
+	LighthouseResult
 } from './types';
+
+function roundToDecimals(value: unknown, decimals: number): number | undefined {
+	if (typeof value !== 'number' || !Number.isFinite(value)) {
+		return undefined;
+	}
+	const factor = 10 ** decimals;
+	return Math.round(value * factor) / factor;
+}
+
+export function extractPageCoreWebVitals(
+	lhResult: LighthouseResult
+): PageCoreWebVitals | undefined {
+	const audits = lhResult.audits;
+	if (!audits) {
+		return undefined;
+	}
+
+	const lcpMs = roundToDecimals(audits['largest-contentful-paint']?.numericValue, 1);
+	const cls = roundToDecimals(audits['cumulative-layout-shift']?.numericValue, 4);
+	const tbtMs = roundToDecimals(audits['total-blocking-time']?.numericValue, 1);
+	const fcpMs = roundToDecimals(audits['first-contentful-paint']?.numericValue, 1);
+	const speedIndexMs = roundToDecimals(audits['speed-index']?.numericValue, 1);
+	const ttfbMs = roundToDecimals(audits['server-response-time']?.numericValue, 1);
+
+	const vitals: PageCoreWebVitals = {
+		...(lcpMs !== undefined ? { lcpMs } : {}),
+		...(cls !== undefined ? { cls } : {}),
+		...(tbtMs !== undefined ? { tbtMs } : {}),
+		...(fcpMs !== undefined ? { fcpMs } : {}),
+		...(speedIndexMs !== undefined ? { speedIndexMs } : {}),
+		...(ttfbMs !== undefined ? { ttfbMs } : {})
+	};
+
+	return Object.keys(vitals).length > 0 ? vitals : undefined;
+}
 
 // Lighthouse audits score 0..1 (binary pass/fail audits score exactly 0 or 1).
 // We deliberately do NOT mint 'critical' from a zero score: a single failing

@@ -2,7 +2,16 @@ import { isUnifiedReport } from './report-validation';
 import { fingerprintProjectConfiguration, type LocalProject, type LocalRun } from './projects';
 import type { UnifiedReport } from './types/unified-report';
 
-const DEFAULT_SCANNERS = ['axe', 'lighthouse', 'link-checker', 'security-headers', 'seo'];
+const DEFAULT_SCANNERS = [
+	'axe',
+	'lighthouse',
+	'link-checker',
+	'marketing-seo',
+	'schema-seo',
+	'security-headers',
+	'seo',
+	'sitemap-seo'
+];
 
 function record(value: unknown): Record<string, unknown> | null {
 	return value !== null && typeof value === 'object' && !Array.isArray(value)

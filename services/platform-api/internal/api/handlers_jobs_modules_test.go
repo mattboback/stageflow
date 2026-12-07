@@ -130,9 +130,11 @@ func TestIntakeRejectsUnknownModuleWithTypedError(t *testing.T) {
 			t.Fatalf("%s: decode error body: %v", name, err)
 		}
 
+		const wantDetails = "Supported modules: axe, lighthouse, link-checker, " +
+			"marketing-seo, schema-seo, security-headers, seo, sitemap-seo"
 		if got.Error.Code != httputil.ErrCodeUnsupportedModule ||
 			got.Error.Message != "Unsupported scanner module: no-such-scanner" ||
-			got.Error.Details != "Supported modules: axe, lighthouse, link-checker, security-headers, seo" {
+			got.Error.Details != wantDetails {
 			t.Fatalf("%s: unexpected error %+v", name, got.Error)
 		}
 	}

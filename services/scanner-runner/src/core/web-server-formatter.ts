@@ -182,7 +182,8 @@ export class WebServerFormatter {
 				...(page.securityHeaders !== undefined ? { securityHeaders: page.securityHeaders } : {}),
 				...(page.lighthouseCategories !== undefined
 					? { lighthouseCategories: page.lighthouseCategories }
-					: {})
+					: {}),
+				...(page.coreWebVitals !== undefined ? { coreWebVitals: page.coreWebVitals } : {})
 			});
 
 			if (!page.success) {

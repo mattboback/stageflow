@@ -414,7 +414,7 @@ export function usePlaygroundSession({ projectId, seedUrl }: PlaygroundSessionOp
 		enabledById,
 		toggleScanner,
 		setAllScanners,
-		/** Enabled scanner count and catalog size, for the "3 of 7 armed" summary. */
+		/** Enabled scanner count and catalog size, for the "3 of 8 armed" summary. */
 		armed,
 		total,
 

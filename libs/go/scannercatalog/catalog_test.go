@@ -16,7 +16,16 @@ import (
 )
 
 func TestBuiltinScanners(t *testing.T) {
-	want := []string{"axe", "lighthouse", "link-checker", "security-headers", "seo"}
+	want := []string{
+		"axe",
+		"lighthouse",
+		"link-checker",
+		"marketing-seo",
+		"schema-seo",
+		"security-headers",
+		"seo",
+		"sitemap-seo",
+	}
 	if got := IDs(); !slices.Equal(got, want) {
 		t.Fatalf("IDs() = %v, want %v", got, want)
 	}
@@ -150,12 +159,15 @@ func TestManifestsSetResourceLimits(t *testing.T) {
 
 func TestLookup(t *testing.T) {
 	for name, want := range map[string]string{
-		"axe":        "axe",
-		"A11Y":       "axe",
-		"keyboard":   "axe",
-		"404":        "link-checker",
-		"csp":        "security-headers",
-		"Lighthouse": "lighthouse",
+		"axe":          "axe",
+		"A11Y":         "axe",
+		"keyboard":     "axe",
+		"404":          "link-checker",
+		"csp":          "security-headers",
+		"Lighthouse":   "lighthouse",
+		"rich-results": "schema-seo",
+		"local-seo":    "marketing-seo",
+		"sitemap":      "sitemap-seo",
 	} {
 		if scanner, ok := Lookup(name); !ok || scanner.ID != want {
 			t.Errorf("Lookup(%q) = %q, %v; want %q", name, scanner.ID, ok, want)
@@ -199,13 +211,17 @@ func TestSelect(t *testing.T) {
 		modules []string
 		want    string
 	}{
-		{nil, "axe,lighthouse,link-checker,security-headers,seo"},
-		{[]string{}, "axe,lighthouse,link-checker,security-headers,seo"},
+		{nil, "axe,lighthouse,link-checker,marketing-seo,schema-seo,security-headers,seo,sitemap-seo"},
+		{[]string{}, "axe,lighthouse,link-checker,marketing-seo,schema-seo,security-headers,seo,sitemap-seo"},
 		{[]string{"lighthouse"}, "lighthouse"},
 		{[]string{" A11Y "}, "axe"},
 		{[]string{"quality"}, "lighthouse,link-checker"},
 		// An ID or alias wins over the category of the same name.
 		{[]string{"seo"}, "seo"},
+		{[]string{"rich-results"}, "schema-seo"},
+		{[]string{"local-seo"}, "marketing-seo"},
+		{[]string{"sitemap"}, "sitemap-seo"},
+		{[]string{"rich-results", "local-seo", "sitemap"}, "marketing-seo,schema-seo,sitemap-seo"},
 		{[]string{"accessibility"}, "axe"},
 		{[]string{"wcag", "axe", "keyboard", ""}, "axe"},
 		{[]string{"seo", "csp", "axe"}, "axe,security-headers,seo"},

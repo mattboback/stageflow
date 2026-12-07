@@ -413,43 +413,54 @@ var orderedDomains = []domainSpec{
 	{category: report.DomainCategorySecurity, label: "Security"},
 	{category: report.DomainCategoryLinks, label: "Links"},
 	{category: report.DomainCategoryBestPractices, label: "Best Practices"},
+	{category: report.DomainCategoryPerformance, label: "Performance"},
+}
+
+func lighthouseIssueDomain(issue report.IssueDetail) report.DomainCategory {
+	switch strings.ToLower(stringValue(issue.Category)) {
+	case "accessibility":
+		return report.DomainCategoryAccessibility
+	case "seo":
+		return report.DomainCategorySeo
+	case "security":
+		return report.DomainCategorySecurity
+	case "links":
+		return report.DomainCategoryLinks
+	case "performance":
+		return report.DomainCategoryPerformance
+	case "best-practices", "quality":
+		return report.DomainCategoryBestPractices
+	}
+
+	if axeReplacedLighthouseRules[issue.RuleId] {
+		return report.DomainCategoryAccessibility
+	}
+
+	if lighthouseSEOAuditsReplacedBySEO[issue.RuleId] ||
+		lighthouseAdditionalSEORules[issue.RuleId] ||
+		strings.Contains(issue.RuleId, "seo") {
+		return report.DomainCategorySeo
+	}
+
+	if lighthousePerformanceRules[issue.RuleId] || strings.Contains(issue.RuleId, "performance") {
+		return report.DomainCategoryPerformance
+	}
+
+	return report.DomainCategoryBestPractices
 }
 
 func issueDomain(issue report.IssueDetail) (report.DomainCategory, bool) {
 	switch issue.Scanner {
 	case "axe":
 		return report.DomainCategoryAccessibility, true
-	case "seo":
+	case "seo", "marketing-seo", "schema-seo", "sitemap-seo":
 		return report.DomainCategorySeo, true
 	case "security-headers":
 		return report.DomainCategorySecurity, true
 	case "link-checker":
 		return report.DomainCategoryLinks, true
 	case "lighthouse":
-		switch strings.ToLower(stringValue(issue.Category)) {
-		case "accessibility":
-			return report.DomainCategoryAccessibility, true
-		case "seo":
-			return report.DomainCategorySeo, true
-		case "security":
-			return report.DomainCategorySecurity, true
-		case "links":
-			return report.DomainCategoryLinks, true
-		case "best-practices", "performance", "quality":
-			return report.DomainCategoryBestPractices, true
-		}
-
-		if axeReplacedLighthouseRules[issue.RuleId] {
-			return report.DomainCategoryAccessibility, true
-		}
-
-		if lighthouseSEOAuditsReplacedBySEO[issue.RuleId] ||
-			lighthouseAdditionalSEORules[issue.RuleId] ||
-			strings.Contains(issue.RuleId, "seo") {
-			return report.DomainCategorySeo, true
-		}
-
-		return report.DomainCategoryBestPractices, true
+		return lighthouseIssueDomain(issue), true
 	}
 
 	return "", false
@@ -459,7 +470,7 @@ func ruleDomain(scannerID, ruleID string) (report.DomainCategory, bool) {
 	switch scannerID {
 	case "axe":
 		return report.DomainCategoryAccessibility, true
-	case "seo":
+	case "seo", "marketing-seo", "schema-seo", "sitemap-seo":
 		return report.DomainCategorySeo, true
 	case "security-headers":
 		return report.DomainCategorySecurity, true
@@ -472,6 +483,10 @@ func ruleDomain(scannerID, ruleID string) (report.DomainCategory, bool) {
 
 		if lighthouseSEOAuditsReplacedBySEO[ruleID] || lighthouseAdditionalSEORules[ruleID] {
 			return report.DomainCategorySeo, true
+		}
+
+		if lighthousePerformanceRules[ruleID] || strings.Contains(ruleID, "performance") {
+			return report.DomainCategoryPerformance, true
 		}
 
 		return report.DomainCategoryBestPractices, true
@@ -517,7 +532,7 @@ func buildCategoryScores(
 		switch scanner.Id {
 		case "axe":
 			present[report.DomainCategoryAccessibility] = true
-		case "seo":
+		case "seo", "marketing-seo", "schema-seo", "sitemap-seo":
 			present[report.DomainCategorySeo] = true
 		case "security-headers":
 			present[report.DomainCategorySecurity] = true
@@ -527,6 +542,7 @@ func buildCategoryScores(
 			present[report.DomainCategoryAccessibility] = true
 			present[report.DomainCategorySeo] = true
 			present[report.DomainCategoryBestPractices] = true
+			present[report.DomainCategoryPerformance] = true
 		}
 	}
 

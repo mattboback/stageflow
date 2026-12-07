@@ -23,6 +23,7 @@ var validCategories = map[string]struct{}{
 	"security":       {},
 	"links":          {},
 	"best-practices": {},
+	"performance":    {},
 }
 
 // FilterOptions configures issue filtering and truncation on a rendered report.
@@ -79,7 +80,7 @@ func normalizeCategories(values []string) ([]string, error) {
 		category := strings.ToLower(strings.TrimSpace(raw))
 		if _, ok := validCategories[category]; !ok {
 			return nil, fmt.Errorf(
-				"invalid category %q (expected accessibility, seo, security, links, or best-practices)",
+				"invalid category %q (expected accessibility, seo, security, links, best-practices, or performance)",
 				strings.TrimSpace(raw),
 			)
 		}
@@ -246,6 +247,8 @@ func issueMatchesCategory(issue report.IssueDetail, target string) bool {
 		return rawCat == "links" || scanner == "link-checker"
 	case "best-practices":
 		return rawCat == "best-practices" || rawCat == "best-practice"
+	case "performance":
+		return rawCat == "performance"
 	default:
 		return false
 	}
@@ -259,7 +262,20 @@ func matchesAccessibilityCategory(rawCat, scanner string) bool {
 	return scanner == "axe" && (rawCat == "best-practice" || rawCat == "best-practices")
 }
 
+func isSEOScanner(scanner string) bool {
+	switch scanner {
+	case "seo", "marketing-seo", "schema-seo", "sitemap-seo":
+		return true
+	default:
+		return false
+	}
+}
+
 func matchesSEOCategory(rawCat, scanner string) bool {
+	if isSEOScanner(scanner) {
+		return true
+	}
+
 	switch rawCat {
 	case "seo",
 		"meta",
@@ -271,10 +287,18 @@ func matchesSEOCategory(rawCat, scanner string) bool {
 		"structured-data",
 		"indexing",
 		"i18n",
-		"crawler-files":
+		"crawler-files",
+		"local-seo",
+		"serp",
+		"marketing",
+		"rich-results",
+		"json-ld",
+		"schema-org",
+		"sitemap",
+		"image-sitemap":
 		return true
 	default:
-		return rawCat == "" && scanner == "seo"
+		return false
 	}
 }
 
@@ -301,6 +325,8 @@ func issuePrimaryDomain(issue report.IssueDetail) (report.DomainCategory, bool) 
 		return report.DomainCategorySecurity, true
 	case issueMatchesCategory(issue, "links"):
 		return report.DomainCategoryLinks, true
+	case issueMatchesCategory(issue, "performance"):
+		return report.DomainCategoryPerformance, true
 	case issueMatchesCategory(issue, "best-practices"):
 		return report.DomainCategoryBestPractices, true
 	default:

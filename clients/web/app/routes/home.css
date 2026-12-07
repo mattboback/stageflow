@@ -394,7 +394,7 @@ main:has(> .section--foot:last-child) + .site-footer {
 	flex-shrink: 0;
 }
 
-/* The five scanners, from SCANNER_META. auto-fit rather than a fixed column
+/* The eight scanners, from SCANNER_META. auto-fit rather than a fixed column
    count so the grid reflows without a media query per breakpoint. */
 .scanlist {
 	list-style: none;
@@ -404,10 +404,10 @@ main:has(> .section--foot:last-child) + .site-footer {
 	gap: var(--sp-4) var(--sp-5);
 	grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
 }
-/* All five in one row once they fit, rather than four and an orphan. */
+/* Two balanced rows of four once they fit, rather than an uneven wrap. */
 @media (min-width: 1200px) {
 	.scanlist {
-		grid-template-columns: repeat(5, minmax(0, 1fr));
+		grid-template-columns: repeat(4, minmax(0, 1fr));
 	}
 }
 .scanlist__item {

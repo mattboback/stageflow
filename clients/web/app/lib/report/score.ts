@@ -6,6 +6,7 @@ import type {
 	UnifiedReport
 } from '../types/unified-report';
 import { rawIssueId } from './occurrence-mode';
+import { isSeoScanner } from './scanner-identity';
 import { incompleteScanners } from './scanner-status';
 import { tallySeverities, type SeverityLevel } from './severity';
 
@@ -166,7 +167,7 @@ export function domainForIssue(
 	issue: Pick<IssueDetail, 'scanner' | 'category' | 'wcagTags'>
 ): DomainCategory {
 	if (issue.scanner === 'axe') return 'accessibility';
-	if (issue.scanner === 'seo') return 'seo';
+	if (isSeoScanner(issue.scanner)) return 'seo';
 	if (issue.scanner === 'security-headers') return 'security';
 	if (issue.scanner === 'link-checker') {
 		return issue.category === 'accessibility' ? 'accessibility' : 'links';
@@ -177,10 +178,26 @@ export function domainForIssue(
 		}
 		if (issue.category === 'seo') return 'seo';
 		if (issue.category === 'security') return 'security';
+		if (issue.category === 'performance') return 'performance';
 		return 'best-practices';
 	}
 	const cat = issue.category?.toLowerCase() ?? '';
-	if (cat.includes('seo') || cat === 'meta' || cat === 'headings' || cat === 'social') return 'seo';
+	if (cat === 'performance' || cat.includes('web-vital') || cat.includes('cwv')) {
+		return 'performance';
+	}
+	if (
+		cat.includes('seo') ||
+		cat === 'meta' ||
+		cat === 'headings' ||
+		cat === 'social' ||
+		cat === 'schema' ||
+		cat === 'structured-data' ||
+		cat === 'sitemap' ||
+		cat === 'local' ||
+		cat === 'serp'
+	) {
+		return 'seo';
+	}
 	if (cat.includes('security')) return 'security';
 	if (cat.includes('link')) return 'links';
 	if (cat.includes('best-practice')) return 'best-practices';
@@ -192,6 +209,7 @@ export function isOriginScopedIssue(
 ): boolean {
 	if (issue.scope === 'origin') return true;
 	if (issue.scope === 'element' || issue.scope === 'page') return false;
+	if (issue.scanner === 'sitemap-seo') return true;
 	return issue.scanner === 'security-headers' && issue.ruleId !== 'security-headers-mixed-content';
 }
 
@@ -210,10 +228,44 @@ const DOMAIN_DEFS: readonly {
 	scanners: readonly string[];
 }[] = [
 	{ category: 'accessibility', label: 'Accessibility', scanners: ['axe', 'lighthouse'] },
-	{ category: 'seo', label: 'SEO', scanners: ['seo', 'lighthouse'] },
+	{
+		category: 'seo',
+		label: 'SEO',
+		scanners: ['seo', 'marketing-seo', 'schema-seo', 'sitemap-seo', 'lighthouse']
+	},
+	{ category: 'performance', label: 'Performance', scanners: ['lighthouse'] },
 	{ category: 'security', label: 'Security', scanners: ['security-headers'] },
 	{ category: 'links', label: 'Links', scanners: ['link-checker'] }
 ];
+
+const LIGHTHOUSE_PERFORMANCE_RULES = new Set([
+	'largest-contentful-paint',
+	'cumulative-layout-shift',
+	'total-blocking-time',
+	'first-contentful-paint',
+	'speed-index',
+	'server-response-time',
+	'interactive',
+	'max-potential-fid',
+	'render-blocking-resources',
+	'unused-javascript',
+	'unused-css-rules',
+	'modern-image-formats',
+	'uses-optimized-images',
+	'uses-responsive-images',
+	'offscreen-images',
+	'unminified-css',
+	'unminified-javascript',
+	'uses-text-compression',
+	'uses-rel-preconnect',
+	'dom-size',
+	'bootup-time',
+	'mainthread-work-breakdown',
+	'font-display',
+	'unsized-images',
+	'lcp-lazy-loaded',
+	'prioritize-lcp-image'
+]);
 
 function scoreFromNormalizedPenalty(penalty: number): number {
 	if (penalty <= 0) return 100;
@@ -223,7 +275,7 @@ function scoreFromNormalizedPenalty(penalty: number): number {
 
 function domainForScannerRule(scannerId: string, ruleId: string): DomainCategory | null {
 	if (scannerId === 'axe') return 'accessibility';
-	if (scannerId === 'seo') return 'seo';
+	if (isSeoScanner(scannerId)) return 'seo';
 	if (scannerId === 'security-headers') return 'security';
 	if (scannerId === 'link-checker') return 'links';
 	if (scannerId === 'lighthouse') {
@@ -239,6 +291,9 @@ function domainForScannerRule(scannerId: string, ruleId: string): DomainCategory
 			ruleId === 'http-status-code'
 		) {
 			return 'seo';
+		}
+		if (LIGHTHOUSE_PERFORMANCE_RULES.has(ruleId)) {
+			return 'performance';
 		}
 		return null;
 	}
@@ -324,6 +379,13 @@ export function computeCategoryScores(report: UnifiedReport): CategoryScoreSumma
 					domainIssues.length > 0
 				);
 			}
+			if (id === 'lighthouse' && def.category === 'performance') {
+				return (
+					(report.summary.lighthouseCategories ?? []).some((cat) => cat.id === 'performance') ||
+					report.pages.some((page) => Boolean(page.coreWebVitals)) ||
+					domainIssues.length > 0
+				);
+			}
 			return true;
 		});
 		if (!scannerRan && domainIssues.length === 0) continue;
@@ -405,7 +467,7 @@ export function getPassedRulesCount(report: UnifiedReport): number {
 
 export function hasSeoPreviewSection(report: UnifiedReport): boolean {
 	return (
-		report.scanners.some((scanner) => scanner.id === 'seo') ||
-		report.pages.some((page) => Boolean(page.seo))
+		report.scanners.some((scanner) => isSeoScanner(scanner.id)) ||
+		report.pages.some((page) => Boolean(page.seo || page.coreWebVitals))
 	);
 }

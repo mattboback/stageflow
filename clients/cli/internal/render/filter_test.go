@@ -149,6 +149,25 @@ func TestFilterByCategory_NormalizedSubcategories(t *testing.T) {
 	testsupport.RequireEqual(t, len(bp), 2, "best-practices matches best-practice and best-practices")
 }
 
+func TestFilterByCategory_PerformanceAndNewSEOScanners(t *testing.T) {
+	issues := []report.IssueDetail{
+		{Id: "lh-perf", Scanner: "lighthouse", Category: testsupport.StringPtr("performance")},
+		{Id: "lh-seo", Scanner: "lighthouse", Category: testsupport.StringPtr("seo")},
+		{Id: "seo-base", Scanner: "seo"},
+		{Id: "mkt-seo", Scanner: "marketing-seo", Category: testsupport.StringPtr("local-seo")},
+		{Id: "schema-seo", Scanner: "schema-seo", Category: testsupport.StringPtr("rich-results")},
+		{Id: "sitemap-seo", Scanner: "sitemap-seo"},
+		{Id: "axe-a11y", Scanner: "axe", Category: testsupport.StringPtr("accessibility")},
+	}
+
+	perf := filterByCategory(issues, []string{"performance"})
+	testsupport.RequireEqual(t, len(perf), 1, "performance category count")
+	testsupport.RequireEqual(t, perf[0].Id, "lh-perf", "performance issue id")
+
+	seo := filterByCategory(issues, []string{"seo"})
+	testsupport.RequireEqual(t, len(seo), 5, "seo matches lighthouse seo + all 4 seo scanners")
+}
+
 func TestFilterByCategory_Empty(t *testing.T) {
 	issues := []report.IssueDetail{
 		{Id: "a"},

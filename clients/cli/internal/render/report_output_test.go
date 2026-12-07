@@ -758,3 +758,108 @@ func TestRenderUnifiedReport_MarkdownDispositionsAndRemediation(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderUnifiedReport_CoreWebVitalsAndSEOSpecialistHighlights(t *testing.T) {
+	status := apiclient.JobStatus{ID: "job-cwv-seo", State: apiclient.JobStateDone}
+	doc := testsupport.SampleReport(status.ID)
+
+	lcp := 1800.0
+	cls := 0.05
+	tbt := 150.0
+	fcp := 950.0
+	ttfb := 120.0
+	doc.Pages = []report.PageSummary{
+		{
+			Id:  "page-1",
+			Url: "https://example.com/",
+			CoreWebVitals: &report.PageCoreWebVitals{
+				LcpMs:  &lcp,
+				Cls:    &cls,
+				TbtMs:  &tbt,
+				FcpMs:  &fcp,
+				TtfbMs: &ttfb,
+			},
+		},
+	}
+
+	doc.Issues = []report.IssueDetail{
+		{
+			Id:       "mkt-1",
+			Scanner:  "marketing-seo",
+			RuleId:   "marketing-seo-title-pixel-truncation",
+			Severity: report.IssueSeverityModerate,
+			Title:    "SERP Title Truncated",
+			PageId:   "page-1",
+			PageUrl:  "https://example.com/",
+			ScannerData: map[string]any{
+				"pixelWidth":       642,
+				"maxRecommendedPx": 580,
+			},
+		},
+		{
+			Id:       "schema-1",
+			Scanner:  "schema-seo",
+			RuleId:   "schema-seo-local-business",
+			Severity: report.IssueSeveritySerious,
+			Title:    "Missing Rich Results fields",
+			PageId:   "page-1",
+			PageUrl:  "https://example.com/",
+			ScannerData: map[string]any{
+				"schemaType":      "LocalBusiness",
+				"missingRequired": []string{"address", "telephone"},
+			},
+		},
+		{
+			Id:       "sitemap-1",
+			Scanner:  "sitemap-seo",
+			RuleId:   "sitemap-seo-broken-image-loc",
+			Severity: report.IssueSeverityModerate,
+			Title:    "Broken image sitemap entry",
+			PageId:   "page-1",
+			PageUrl:  "https://example.com/",
+			ScannerData: map[string]any{
+				"sitemapUrl":   "https://example.com/sitemap.xml",
+				"status":       404,
+				"brokenImages": []string{"https://example.com/missing.jpg"},
+			},
+		},
+	}
+
+	var textBuf bytes.Buffer
+	testsupport.RequireNoErr(t, UnifiedReport(&textBuf, "http://localhost:8080", status, doc, Options{
+		Format:    FormatText,
+		MaxIssues: 10,
+	}))
+
+	textOut := textBuf.String()
+	for _, want := range []string{
+		"Core Web Vitals: LCP=1800ms · CLS=0.05 · TBT=150ms · FCP=950ms · TTFB=120ms",
+		"Details: width=642px (max 580px)",
+		"Details: type=LocalBusiness · missingRequired=address, telephone",
+		"Details: sitemap=https://example.com/sitemap.xml · HTTP 404 · brokenImages=https://example.com/missing.jpg",
+	} {
+		if !strings.Contains(textOut, want) {
+			t.Fatalf("text output missing %q:\n%s", want, textOut)
+		}
+	}
+
+	var mdBuf bytes.Buffer
+	testsupport.RequireNoErr(t, UnifiedReport(&mdBuf, "http://localhost:8080", status, doc, Options{
+		Format:    FormatMarkdown,
+		MaxIssues: 10,
+	}))
+
+	mdOut := mdBuf.String()
+	for _, want := range []string{
+		"### Core Web Vitals",
+		"| LCP | 1800ms |",
+		"| CLS | 0.05 |",
+		"| TBT | 150ms |",
+		"| FCP | 950ms |",
+		"| TTFB | 120ms |",
+	} {
+		if !strings.Contains(mdOut, want) {
+			t.Fatalf("markdown output missing %q:\n%s", want, mdOut)
+		}
+	}
+}

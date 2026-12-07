@@ -532,24 +532,53 @@ func scannerSucceeded(stats map[string]*report.ScannerSummary, scannerID string)
 	return stats[scannerID] != nil && stats[scannerID].Status == report.ScannerStatusSuccess
 }
 
+type specialistCoverage struct {
+	axeUnrestricted        bool
+	seoUnrestricted        bool
+	schemaSEOUnrestricted  bool
+	sitemapSEOUnrestricted bool
+}
+
+func (a *reportAggregation) resolveSpecialistCoverage() specialistCoverage {
+	return specialistCoverage{
+		axeUnrestricted: scannerSucceeded(a.scannerStats, "axe") &&
+			unrestrictedAxeConfiguration(a.job.Config.ScannerConfigs["axe"]),
+		seoUnrestricted: scannerSucceeded(a.scannerStats, "seo") &&
+			unrestrictedScannerOptions("seo", a.job.Config.ScannerConfigs["seo"], a.scanContext),
+		schemaSEOUnrestricted: scannerSucceeded(a.scannerStats, "schema-seo") &&
+			unrestrictedScannerOptions("schema-seo", a.job.Config.ScannerConfigs["schema-seo"], a.scanContext),
+		sitemapSEOUnrestricted: scannerSucceeded(a.scannerStats, "sitemap-seo") &&
+			unrestrictedScannerOptions("sitemap-seo", a.job.Config.ScannerConfigs["sitemap-seo"], a.scanContext),
+	}
+}
+
+func (c specialistCoverage) suppresses(issue report.IssueDetail) bool {
+	if c.axeUnrestricted && axeReplacesIssue(issue) {
+		return true
+	}
+
+	if c.seoUnrestricted && seoReplacesIssue(issue) {
+		return true
+	}
+
+	if c.schemaSEOUnrestricted && schemaSEOReplacesIssue(issue) {
+		return true
+	}
+
+	return c.sitemapSEOUnrestricted && sitemapSEOReplacesIssue(issue)
+}
+
 // coverageFilteredIssues assigns proven overlapping concerns to a successful
 // specialist with unrestricted coverage, and deduplicates origin-scoped server
 // findings once per origin.
 func (a *reportAggregation) coverageFilteredIssues(pages []report.PageSummary) []report.IssueDetail {
-	axeUnrestricted := scannerSucceeded(a.scannerStats, "axe") &&
-		unrestrictedAxeConfiguration(a.job.Config.ScannerConfigs["axe"])
-	seoUnrestricted := scannerSucceeded(a.scannerStats, "seo") &&
-		unrestrictedSEOConfiguration(a.job.Config.ScannerConfigs["seo"], a.scanContext)
+	specialists := a.resolveSpecialistCoverage()
 	origins, robotsPage := robotsRepresentatives(pages, a.issues)
 	seenRobots := make(map[string]bool)
 
 	issues := make([]report.IssueDetail, 0, len(a.issues))
 	for _, issue := range a.issues {
-		if axeUnrestricted && axeReplacesIssue(issue) {
-			continue
-		}
-
-		if seoUnrestricted && seoReplacesIssue(issue) {
+		if specialists.suppresses(issue) {
 			continue
 		}
 
@@ -694,12 +723,16 @@ func unrestrictedAxeConfiguration(options map[string]any) bool {
 	return true
 }
 
-func unrestrictedSEOConfiguration(options map[string]any, scanContext *report.ScanContext) bool {
+func unrestrictedScannerOptions(
+	scannerID string,
+	options map[string]any,
+	scanContext *report.ScanContext,
+) bool {
 	if !unrestrictedSEOOptionsMap(options) {
 		return false
 	}
 
-	if scanContext != nil && !unrestrictedSEOOptionsMap(scanContext.ScannerConfigurations["seo"]) {
+	if scanContext != nil && !unrestrictedSEOOptionsMap(scanContext.ScannerConfigurations[scannerID]) {
 		return false
 	}
 
@@ -750,6 +783,32 @@ func axeReplacesIssue(issue report.IssueDetail) bool {
 
 func seoReplacesIssue(issue report.IssueDetail) bool {
 	return issue.Scanner == "lighthouse" && lighthouseSEOAuditsReplacedBySEO[issue.RuleId]
+}
+
+func schemaSEOReplacesIssue(issue report.IssueDetail) bool {
+	if issue.Scanner != "seo" {
+		return false
+	}
+
+	switch strings.TrimPrefix(issue.RuleId, "seo-") {
+	case "invalid-structured-data", "malformed-schema-org":
+		return true
+	default:
+		return false
+	}
+}
+
+func sitemapSEOReplacesIssue(issue report.IssueDetail) bool {
+	if issue.Scanner != "seo" {
+		return false
+	}
+
+	switch strings.TrimPrefix(issue.RuleId, "seo-") {
+	case "sitemap-invalid", "sitemap-dirty-urls":
+		return true
+	default:
+		return false
+	}
 }
 
 // robotsRepresentatives chooses a stable page per origin so URL ordering cannot

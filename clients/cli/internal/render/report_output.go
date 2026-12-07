@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strconv"
 	"strings"
 
@@ -237,6 +238,10 @@ func buildSummaryLines(
 		lines = append(lines, styler.bold("Lighthouse:")+" "+strings.Join(parts, " "))
 	}
 
+	if cwvLine := formatCoreWebVitalsLine(doc.Pages); cwvLine != "" {
+		lines = append(lines, styler.bold("Core Web Vitals:")+" "+cwvLine)
+	}
+
 	lines = appendFilterSummaryLines(lines, doc, filters, styler)
 
 	return lines
@@ -367,6 +372,7 @@ func computeFallbackCategoryScores(doc report.UnifiedReportV2) []report.Category
 		report.DomainCategorySecurity,
 		report.DomainCategoryLinks,
 		report.DomainCategoryBestPractices,
+		report.DomainCategoryPerformance,
 	}
 
 	penalties := make(map[report.DomainCategory]int)
@@ -413,7 +419,7 @@ func activeReportDomains(doc report.UnifiedReportV2) map[report.DomainCategory]b
 		switch strings.ToLower(scanner.Id) {
 		case "axe":
 			active[report.DomainCategoryAccessibility] = true
-		case "seo":
+		case "seo", "marketing-seo", "schema-seo", "sitemap-seo":
 			active[report.DomainCategorySeo] = true
 		case "security-headers":
 			active[report.DomainCategorySecurity] = true
@@ -426,8 +432,14 @@ func activeReportDomains(doc report.UnifiedReportV2) map[report.DomainCategory]b
 	}
 
 	for _, lh := range doc.Summary.LighthouseCategories {
-		if lh.Id == report.LighthouseCategorySummaryIdBestPractices {
+		switch lh.Id {
+		case report.LighthouseCategorySummaryIdBestPractices:
 			active[report.DomainCategoryBestPractices] = true
+		case report.LighthouseCategorySummaryIdPerformance:
+			active[report.DomainCategoryPerformance] = true
+		case report.LighthouseCategorySummaryIdAccessibility,
+			report.LighthouseCategorySummaryIdSeo,
+			report.LighthouseCategorySummaryIdPwa:
 		}
 	}
 
@@ -478,9 +490,100 @@ func domainCategoryLabel(cat report.DomainCategory) string {
 		return "Links"
 	case report.DomainCategoryBestPractices:
 		return "Best Practices"
+	case report.DomainCategoryPerformance:
+		return "Performance"
 	default:
 		return string(cat)
 	}
+}
+
+type coreWebVitalMetric struct {
+	label string
+	value string
+}
+
+type metricAccumulator struct {
+	sum   float64
+	count int
+}
+
+func (a *metricAccumulator) add(v *float64) {
+	if v == nil {
+		return
+	}
+
+	a.sum += *v
+	a.count++
+}
+
+func (a metricAccumulator) avg() (float64, bool) {
+	if a.count == 0 {
+		return 0, false
+	}
+
+	return a.sum / float64(a.count), true
+}
+
+func formatCLSValue(v float64) string {
+	if math.Round(v*1000) == math.Round(v*100)*10 {
+		return fmt.Sprintf("%.2f", v)
+	}
+
+	return fmt.Sprintf("%.3f", v)
+}
+
+func summarizeCoreWebVitals(pages []report.PageSummary) []coreWebVitalMetric {
+	var lcp, cls, tbt, fcp, ttfb metricAccumulator
+
+	for _, page := range pages {
+		if page.CoreWebVitals == nil {
+			continue
+		}
+
+		lcp.add(page.CoreWebVitals.LcpMs)
+		cls.add(page.CoreWebVitals.Cls)
+		tbt.add(page.CoreWebVitals.TbtMs)
+		fcp.add(page.CoreWebVitals.FcpMs)
+		ttfb.add(page.CoreWebVitals.TtfbMs)
+	}
+
+	var metrics []coreWebVitalMetric
+
+	if v, ok := lcp.avg(); ok {
+		metrics = append(metrics, coreWebVitalMetric{label: "LCP", value: fmt.Sprintf("%dms", int64(math.Round(v)))})
+	}
+
+	if v, ok := cls.avg(); ok {
+		metrics = append(metrics, coreWebVitalMetric{label: "CLS", value: formatCLSValue(v)})
+	}
+
+	if v, ok := tbt.avg(); ok {
+		metrics = append(metrics, coreWebVitalMetric{label: "TBT", value: fmt.Sprintf("%dms", int64(math.Round(v)))})
+	}
+
+	if v, ok := fcp.avg(); ok {
+		metrics = append(metrics, coreWebVitalMetric{label: "FCP", value: fmt.Sprintf("%dms", int64(math.Round(v)))})
+	}
+
+	if v, ok := ttfb.avg(); ok {
+		metrics = append(metrics, coreWebVitalMetric{label: "TTFB", value: fmt.Sprintf("%dms", int64(math.Round(v)))})
+	}
+
+	return metrics
+}
+
+func formatCoreWebVitalsLine(pages []report.PageSummary) string {
+	metrics := summarizeCoreWebVitals(pages)
+	if len(metrics) == 0 {
+		return ""
+	}
+
+	parts := make([]string, 0, len(metrics))
+	for _, m := range metrics {
+		parts = append(parts, m.label+"="+m.value)
+	}
+
+	return strings.Join(parts, " · ")
 }
 
 func passedChecksCount(doc report.UnifiedReportV2) int {

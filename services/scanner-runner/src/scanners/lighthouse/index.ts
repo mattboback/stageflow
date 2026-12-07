@@ -59,6 +59,7 @@ import {
 	loadLighthouseModule as loadLighthouseModuleFn,
 	runLighthouseInvocation
 } from './lighthouse-invoker';
+import { extractPageCoreWebVitals } from './result-parser';
 import {
 	DEFAULT_LIGHTHOUSE_CATEGORIES,
 	type LaunchedChrome,
@@ -445,6 +446,7 @@ export class LighthouseScanner extends ScannerBase {
 				const durationMs =
 					Math.round((Number(process.hrtime.bigint() - hrStart) / 1e6) * 100) / 100;
 				const lighthouseCategories = extractPageLighthouseCategories(lhResult);
+				const coreWebVitals = extractPageCoreWebVitals(lhResult);
 
 				return redactPageScanResult(
 					{
@@ -460,6 +462,7 @@ export class LighthouseScanner extends ScannerBase {
 						finishedAt,
 						artifacts: pageOverview ? [pageOverview.screenshotPath] : [],
 						...(lighthouseCategories !== undefined ? { lighthouseCategories } : {}),
+						...(coreWebVitals !== undefined ? { coreWebVitals } : {}),
 						rawResults: {
 							categories: lhResult.categories,
 							pageOverview: pageOverview
@@ -544,6 +547,7 @@ export class LighthouseScanner extends ScannerBase {
 			const finishedAt = new Date().toISOString();
 			const durationMs = Number(process.hrtime.bigint() - hrStart) / 1e6;
 			const lighthouseCategories = extractPageLighthouseCategories(lhResult);
+			const coreWebVitals = extractPageCoreWebVitals(lhResult);
 
 			return {
 				pageId: pageEntry.id,
@@ -558,6 +562,7 @@ export class LighthouseScanner extends ScannerBase {
 				finishedAt,
 				artifacts: pageOverview ? [pageOverview.screenshotPath] : [],
 				...(lighthouseCategories !== undefined ? { lighthouseCategories } : {}),
+				...(coreWebVitals !== undefined ? { coreWebVitals } : {}),
 				rawResults: {
 					categories: lhResult.categories,
 					pageOverview: pageOverview

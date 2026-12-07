@@ -1,6 +1,6 @@
 # StageFlow
 
-> StageFlow audits a frontend and compares deployments. Five scanners check accessibility, SEO, links, and security headers in isolated containers and merge their findings into one report; saved reports can be diffed to catch new regressions.
+> StageFlow audits a frontend and compares deployments. Eight scanners check accessibility, Core Web Vitals, SEO, structured data, sitemaps, links, and security headers in isolated containers and merge their findings into one report; saved reports can be diffed to catch new regressions.
 
 ## Core pages
 

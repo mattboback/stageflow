@@ -216,6 +216,7 @@ export interface PageScanResult {
 	seo?: import('@stageflow/contracts-report').PageSEOSnapshot;
 	securityHeaders?: import('@stageflow/contracts-report').PageSecuritySnapshot;
 	lighthouseCategories?: LighthouseCategorySummary[];
+	coreWebVitals?: import('@stageflow/contracts-report').PageCoreWebVitals;
 }
 
 export interface LighthouseCategorySummary {

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { BrowserManager } from '../../src/core/browser-manager';
 import {
+	DOM_SUITE_SCANNER_IDS,
 	DomSuiteRunner,
 	parseDomSuiteOptionsJson,
 	parseDomSuiteScanners
@@ -101,11 +102,18 @@ describe('DomSuiteRunner', () => {
 	});
 
 	it('parses DOM_SUITE_SCANNERS and DOM_SUITE_OPTIONS_JSON strictly', () => {
-		expect(parseDomSuiteScanners('axe, seo, link-checker, axe')).toEqual([
+		expect(DOM_SUITE_SCANNER_IDS).toEqual([
 			'axe',
+			'link-checker',
+			'marketing-seo',
+			'schema-seo',
+			'security-headers',
 			'seo',
-			'link-checker'
+			'sitemap-seo'
 		]);
+		expect(
+			parseDomSuiteScanners('axe, seo, schema-seo, marketing-seo, sitemap-seo, link-checker, axe')
+		).toEqual(['axe', 'seo', 'schema-seo', 'marketing-seo', 'sitemap-seo', 'link-checker']);
 		expect(() => parseDomSuiteScanners('')).toThrow(/at least one/i);
 		expect(() => parseDomSuiteScanners('axe,lighthouse')).toThrow(/Invalid DOM suite scanner/i);
 
@@ -353,5 +361,161 @@ describe('DomSuiteRunner', () => {
 		expect(linkDoc.pages[0]?.pageOverview?.screenshotFilename).toBe('');
 		expect(linkDoc.pages[0]?.pageOverview?.elements).toHaveLength(1);
 		expect(linkDoc.artifacts).toEqual([]);
+	});
+
+	it('runs schema-seo, marketing-seo, and sitemap-seo passes concurrently, shares linkCache, projects nodes, and runs finalizePageResults hooks', async () => {
+		const provenancePath = join(tempDir, 'provenance-seo-suite.json');
+		const resultsDir = join(tempDir, 'out-seo-suite');
+		const provenance: Provenance = {
+			version: '1.0.0',
+			job_id: 'job-seo-suite-1',
+			base_url: 'http://localhost:8080',
+			mode: 'static',
+			pages: [{ id: 'page-1', url: 'http://localhost:8080/', path: '/' }]
+		};
+		await writeJson(provenancePath, provenance);
+
+		const mockPage = {
+			url: vi.fn(() => 'http://localhost:8080/'),
+			setViewportSize: vi.fn().mockResolvedValue(undefined),
+			emulateMedia: vi.fn().mockResolvedValue(undefined),
+			addStyleTag: vi.fn().mockResolvedValue(undefined),
+			waitForTimeout: vi.fn().mockResolvedValue(undefined),
+			screenshot: vi.fn().mockResolvedValue(tinyPngBuffer),
+			evaluate: vi.fn((_fn: unknown, arg?: unknown) => {
+				if (Array.isArray(arg)) {
+					return Promise.resolve(
+						arg.map(() => ({
+							status: 'ok',
+							box: { x: 10, y: 20, width: 120, height: 60 }
+						}))
+					);
+				}
+				return Promise.resolve({ width: 400, height: 300 });
+			})
+		} as unknown as Page;
+
+		const mockContext = {
+			newPage: vi.fn().mockResolvedValue(mockPage),
+			close: vi.fn().mockResolvedValue(undefined)
+		} as unknown as BrowserContext;
+
+		const mockBrowserManager = {
+			createContext: vi.fn().mockResolvedValue(mockContext),
+			navigateToPage: vi.fn().mockResolvedValue(undefined),
+			getNavigationResponse: vi.fn().mockReturnValue({
+				status: 200,
+				url: 'http://localhost:8080/',
+				headers: {},
+				redirectChain: []
+			}),
+			getNavigationStatus: vi.fn().mockReturnValue(200),
+			assertPageHealthy: vi.fn(),
+			closePage: vi.fn().mockResolvedValue(undefined),
+			close: vi.fn().mockResolvedValue(undefined)
+		} as unknown as BrowserManager;
+
+		const finalizeOrder: string[] = [];
+		const receivedCaches: unknown[] = [];
+
+		const makeSeoSuiteStub = (id: 'schema-seo' | 'marketing-seo' | 'sitemap-seo') => {
+			const stub = new StubScanner(id, (ctx) =>
+				Promise.resolve({
+					pageId: ctx.pageEntry.id,
+					url: ctx.pageEntry.url,
+					path: ctx.pageEntry.path,
+					success: true,
+					issues: [
+						{
+							id: `${id}-sample-rule`,
+							scanner: id,
+							severity: 'moderate',
+							category: 'structured-data',
+							title: `${id} issue`,
+							description: 'Sample description',
+							metadata: { nodes: [{ target: [`#${id}-el`], selector: `#${id}-el` }] }
+						}
+					],
+					durationMs: 4,
+					startedAt: new Date().toISOString(),
+					finishedAt: new Date().toISOString()
+				})
+			);
+			vi.spyOn(stub, 'setSharedLinkCache').mockImplementation((cache?: unknown) => {
+				receivedCaches.push(cache);
+			});
+			vi.spyOn(stub, 'finalizePageResults').mockImplementation((_prov, pages) => {
+				finalizeOrder.push(id);
+				return Promise.resolve(pages);
+			});
+			return stub;
+		};
+
+		const schemaStub = makeSeoSuiteStub('schema-seo');
+		const marketingStub = makeSeoSuiteStub('marketing-seo');
+		const sitemapStub = makeSeoSuiteStub('sitemap-seo');
+		const linkStub = new StubScanner('link-checker', (ctx) =>
+			Promise.resolve({
+				pageId: ctx.pageEntry.id,
+				url: ctx.pageEntry.url,
+				path: ctx.pageEntry.path,
+				success: true,
+				issues: [],
+				durationMs: 2,
+				startedAt: new Date().toISOString(),
+				finishedAt: new Date().toISOString()
+			})
+		);
+		vi.spyOn(linkStub, 'setSharedLinkCache').mockImplementation((cache?: unknown) => {
+			receivedCaches.push(cache);
+		});
+
+		const runner = new DomSuiteRunner({
+			logger: createMockLogger(),
+			createBrowserManager: () => mockBrowserManager
+		});
+
+		const out = await runner.run({
+			baseConfig: {
+				jobId: 'job-seo-suite-1',
+				provenancePath,
+				resultsDir,
+				scannerName: 'dom-suite',
+				concurrency: 2,
+				maxRetries: 1,
+				browser: {
+					headless: true,
+					args: [],
+					defaultViewport: { width: 1280, height: 720 },
+					deviceScaleFactor: 1,
+					defaultTimeout: 30_000,
+					pageLoadTimeout: 15_000
+				}
+			},
+			constituents: [
+				{ id: 'schema-seo', scanner: schemaStub },
+				{ id: 'marketing-seo', scanner: marketingStub },
+				{ id: 'sitemap-seo', scanner: sitemapStub },
+				{ id: 'link-checker', scanner: linkStub }
+			]
+		});
+
+		expect(Object.keys(out.resultsByScanner).sort()).toEqual([
+			'link-checker',
+			'marketing-seo',
+			'schema-seo',
+			'sitemap-seo'
+		]);
+		expect(finalizeOrder.sort()).toEqual(['marketing-seo', 'schema-seo', 'sitemap-seo']);
+		// sitemap-seo and link-checker received the exact same shared Map instance
+		expect(receivedCaches).toHaveLength(2);
+		expect(receivedCaches[0]).toBe(receivedCaches[1]);
+
+		const marketingDoc = JSON.parse(
+			await readFile(join(resultsDir, 'marketing-seo', 'results.json'), 'utf8')
+		) as {
+			pages: { pageOverview?: { elements: unknown[] } }[];
+		};
+		expect(marketingDoc.pages[0]?.pageOverview?.elements).toHaveLength(1);
 	});
 });

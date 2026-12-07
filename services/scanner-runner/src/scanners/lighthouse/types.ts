@@ -62,12 +62,16 @@ export interface LighthouseModule {
 }
 
 export interface LighthouseOptions {
-	/** Lighthouse categories to audit. Defaults to accessibility, best-practices, and seo. */
+	/** Lighthouse categories to audit. Defaults to performance, accessibility, best-practices, and seo. */
 	categories?: string[];
 }
 
-// StageFlow does not measure performance, so its category is never run.
-export const DEFAULT_LIGHTHOUSE_CATEGORIES = ['accessibility', 'best-practices', 'seo'];
+export const DEFAULT_LIGHTHOUSE_CATEGORIES = [
+	'performance',
+	'accessibility',
+	'best-practices',
+	'seo'
+];
 const VALID_LIGHTHOUSE_CATEGORIES = DEFAULT_LIGHTHOUSE_CATEGORIES;
 
 export function parseLighthouseOptions(raw: unknown): LighthouseOptions {

@@ -762,9 +762,9 @@ func assertV23OriginDedupAndScores(t *testing.T, total int, out report.UnifiedRe
 		t.Fatalf("expected PassedRulesCount=2, got %v", out.Summary.PassedRulesCount)
 	}
 
-	if len(out.Summary.CategoryScores) != 4 || out.Assessment == nil || len(out.Assessment.CategoryScores) != 4 {
+	if len(out.Summary.CategoryScores) != 5 || out.Assessment == nil || len(out.Assessment.CategoryScores) != 5 {
 		t.Fatalf(
-			"expected 4 present domain categoryScores, got summary=%+v assessment=%+v",
+			"expected 5 present domain categoryScores, got summary=%+v assessment=%+v",
 			out.Summary.CategoryScores,
 			out.Assessment,
 		)
@@ -816,4 +816,355 @@ func TestV23AggregationOriginDedupSEODedupOverviewMergeAndCategoryScores(t *test
 
 	assertV23OriginDedupAndScores(t, total, out)
 	assertV23HomeOverviewAndSnapshots(t, out.Pages[0])
+}
+
+func assertMergedCoreWebVitals(t *testing.T, pages []report.PageSummary) {
+	t.Helper()
+
+	if len(pages) != 1 || pages[0].CoreWebVitals == nil {
+		t.Fatalf("missing merged CoreWebVitals: %+v", pages)
+	}
+
+	cwv := pages[0].CoreWebVitals
+	want := map[string]struct {
+		got  *float64
+		want float64
+	}{
+		"lcpMs":        {cwv.LcpMs, 1850},
+		"cls":          {cwv.Cls, 0.04},
+		"tbtMs":        {cwv.TbtMs, 120},
+		"fcpMs":        {cwv.FcpMs, 900},
+		"ttfbMs":       {cwv.TtfbMs, 110},
+		"speedIndexMs": {cwv.SpeedIndexMs, 1600},
+	}
+
+	for name, item := range want {
+		if item.got == nil || *item.got != item.want {
+			t.Fatalf("CoreWebVitals.%s = %v, want %v (cwv=%+v)", name, item.got, item.want, cwv)
+		}
+	}
+}
+
+func TestCoreWebVitalsMergePrefersLighthouse(t *testing.T) {
+	ctx := context.Background()
+	mem := newMemoryFiles()
+	aggregator := New(mem)
+	now := time.Now().UTC()
+
+	fallbackDoc := report.UnifiedReportV2{
+		Version: reportVersion,
+		Meta:    report.ReportMeta{JobId: "job-cwv", ScannedAt: &now, CompletedAt: &now},
+		Pages: []report.PageSummary{{
+			Id:  "page-1",
+			Url: "https://example.com/",
+			CoreWebVitals: &report.PageCoreWebVitals{
+				LcpMs: floatPtr(4200),
+				Cls:   floatPtr(0.35),
+			},
+		}},
+		Scanners: []report.ScannerSummary{{Id: "seo", Status: report.ScannerStatusSuccess}},
+	}
+
+	lhDoc := report.UnifiedReportV2{
+		Version: reportVersion,
+		Meta:    report.ReportMeta{JobId: "job-cwv", ScannedAt: &now, CompletedAt: &now},
+		Pages: []report.PageSummary{{
+			Id:  "page-1",
+			Url: "https://example.com/",
+			CoreWebVitals: &report.PageCoreWebVitals{
+				LcpMs:        floatPtr(1850),
+				Cls:          floatPtr(0.04),
+				TbtMs:        floatPtr(120),
+				FcpMs:        floatPtr(900),
+				TtfbMs:       floatPtr(110),
+				SpeedIndexMs: floatPtr(1600),
+			},
+		}},
+		Scanners: []report.ScannerSummary{{Id: "lighthouse", Status: report.ScannerStatusSuccess}},
+	}
+
+	for id, doc := range map[string]report.UnifiedReportV2{"lighthouse": lhDoc, "seo": fallbackDoc} {
+		raw, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		mem.files["job-cwv/"+id+"/results.json"] = raw
+	}
+
+	job := &models.Job{
+		ID:               "job-cwv",
+		ExpectedScanners: []string{"lighthouse", "seo"},
+		ScannerResults: map[string]*models.ScannerResult{
+			"lighthouse": {ScannerType: "lighthouse", ResultsPath: "job-cwv/lighthouse/results.json", Success: true},
+			"seo":        {ScannerType: "seo", ResultsPath: "job-cwv/seo/results.json", Success: true},
+		},
+	}
+
+	key, _, err := aggregator.BuildAggregatedReport(ctx, job)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var out report.UnifiedReportV2
+	if unmarshalErr := json.Unmarshal(mem.files[key], &out); unmarshalErr != nil {
+		t.Fatal(unmarshalErr)
+	}
+
+	assertMergedCoreWebVitals(t, out.Pages)
+}
+
+func specialistSEODocs(now time.Time) map[string]report.UnifiedReportV2 {
+	page := []report.PageSummary{{Id: "page-1", Url: "https://example.com/", IssueCount: 1}}
+
+	return map[string]report.UnifiedReportV2{
+		"seo": {
+			Version: reportVersion,
+			Meta:    report.ReportMeta{JobId: "job-seo-spec", ScannedAt: &now, CompletedAt: &now},
+			Pages:   page,
+			Issues: []report.IssueDetail{
+				{
+					Id: "seo-sd-1", Scanner: "seo", RuleId: "seo-invalid-structured-data",
+					Severity: report.IssueSeveritySerious, Title: "Invalid JSON-LD", Description: "Bad JSON",
+					PageId: "page-1", PageUrl: "https://example.com/", ElementCount: 1,
+				},
+				{
+					Id: "seo-sd-2", Scanner: "seo", RuleId: "seo-malformed-schema-org",
+					Severity: report.IssueSeverityModerate, Title: "Malformed Schema", Description: "Missing @type",
+					PageId: "page-1", PageUrl: "https://example.com/", ElementCount: 1,
+				},
+				{
+					Id: "seo-sm-1", Scanner: "seo", RuleId: "seo-sitemap-invalid",
+					Severity: report.IssueSeverityModerate, Title: "Invalid Sitemap", Description: "Bad XML",
+					PageId: "page-1", PageUrl: "https://example.com/", ElementCount: 1,
+				},
+				{
+					Id: "seo-sm-2", Scanner: "seo", RuleId: "seo-sitemap-dirty-urls",
+					Severity: report.IssueSeverityMinor, Title: "Dirty Sitemap", Description: "Missing page",
+					PageId: "page-1", PageUrl: "https://example.com/", ElementCount: 1,
+				},
+				{
+					Id: "seo-keep", Scanner: "seo", RuleId: "seo-missing-description",
+					Severity: report.IssueSeverityModerate, Title: "Missing Description", Description: "No meta desc",
+					PageId: "page-1", PageUrl: "https://example.com/", ElementCount: 1,
+				},
+			},
+			Scanners: []report.ScannerSummary{{
+				Id: "seo", Status: report.ScannerStatusSuccess,
+				Pages: []report.ScannerPageCoverage{
+					{
+						PageId: "page-1",
+						Status: report.ScannerPageCoverageStatusSuccess,
+						Rules: []report.RuleEvaluation{
+							{RuleId: "seo-title-length", Outcome: report.RuleEvaluationOutcomePass},
+						},
+					},
+				},
+			}},
+		},
+		"schema-seo": {
+			Version: reportVersion,
+			Meta:    report.ReportMeta{JobId: "job-seo-spec", ScannedAt: &now, CompletedAt: &now},
+			Pages:   page,
+			Issues: []report.IssueDetail{{
+				Id: "schema-1", Scanner: "schema-seo", RuleId: "schema-seo-local-business-fields",
+				Severity: report.IssueSeveritySerious, Title: "Missing LocalBusiness fields",
+				Description: "Missing address", PageId: "page-1", PageUrl: "https://example.com/", ElementCount: 1,
+			}},
+			Scanners: []report.ScannerSummary{{
+				Id: "schema-seo", Status: report.ScannerStatusSuccess,
+				Pages: []report.ScannerPageCoverage{
+					{
+						PageId: "page-1",
+						Status: report.ScannerPageCoverageStatusSuccess,
+						Rules: []report.RuleEvaluation{
+							{RuleId: "schema-seo-jsonld-syntax", Outcome: report.RuleEvaluationOutcomePass},
+						},
+					},
+				},
+			}},
+		},
+		"sitemap-seo": {
+			Version: reportVersion,
+			Meta:    report.ReportMeta{JobId: "job-seo-spec", ScannedAt: &now, CompletedAt: &now},
+			Pages:   page,
+			Issues: []report.IssueDetail{{
+				Id: "sitemap-1", Scanner: "sitemap-seo", RuleId: "sitemap-seo-broken-image-loc",
+				Severity: report.IssueSeverityModerate, Title: "Broken image:loc",
+				Description: "HTTP 404", PageId: "page-1", PageUrl: "https://example.com/", ElementCount: 1,
+			}},
+			Scanners: []report.ScannerSummary{{
+				Id: "sitemap-seo", Status: report.ScannerStatusSuccess,
+				Pages: []report.ScannerPageCoverage{
+					{
+						PageId: "page-1",
+						Status: report.ScannerPageCoverageStatusSuccess,
+						Rules: []report.RuleEvaluation{
+							{RuleId: "sitemap-seo-valid-xml", Outcome: report.RuleEvaluationOutcomePass},
+						},
+					},
+				},
+			}},
+		},
+		"marketing-seo": {
+			Version: reportVersion,
+			Meta:    report.ReportMeta{JobId: "job-seo-spec", ScannedAt: &now, CompletedAt: &now},
+			Pages:   page,
+			Issues: []report.IssueDetail{{
+				Id: "mkt-1", Scanner: "marketing-seo", RuleId: "marketing-seo-title-pixel-truncation",
+				Severity: report.IssueSeverityMinor, Title: "SERP Title Truncated",
+				Description: "640px > 580px", PageId: "page-1", PageUrl: "https://example.com/", ElementCount: 1,
+			}},
+			Scanners: []report.ScannerSummary{{
+				Id: "marketing-seo", Status: report.ScannerStatusSuccess,
+				Pages: []report.ScannerPageCoverage{
+					{
+						PageId: "page-1",
+						Status: report.ScannerPageCoverageStatusSuccess,
+						Rules: []report.RuleEvaluation{
+							{RuleId: "marketing-seo-nap-present", Outcome: report.RuleEvaluationOutcomePass},
+						},
+					},
+				},
+			}},
+		},
+		"lighthouse": {
+			Version: reportVersion,
+			Meta:    report.ReportMeta{JobId: "job-seo-spec", ScannedAt: &now, CompletedAt: &now},
+			Pages:   page,
+			Issues: []report.IssueDetail{{
+				Id: "lh-perf-1", Scanner: "lighthouse", RuleId: "largest-contentful-paint",
+				Category: stringPtr("performance"), Severity: report.IssueSeveritySerious,
+				Title: "Largest Contentful Paint", Description: "Slow LCP",
+				PageId: "page-1", PageUrl: "https://example.com/", ElementCount: 1,
+			}},
+			Scanners: []report.ScannerSummary{{
+				Id: "lighthouse", Status: report.ScannerStatusSuccess,
+				Pages: []report.ScannerPageCoverage{{
+					PageId: "page-1", Status: report.ScannerPageCoverageStatusSuccess,
+					Rules: []report.RuleEvaluation{
+						{RuleId: "unused-javascript", Outcome: report.RuleEvaluationOutcomePass},
+						{RuleId: "first-contentful-paint", Outcome: report.RuleEvaluationOutcomePass},
+					},
+				}},
+			}},
+		},
+	}
+}
+
+func assertSEOSpecialistRuleFiltering(t *testing.T, issues []report.IssueDetail) {
+	t.Helper()
+
+	kept := make(map[string]bool, len(issues))
+	for _, issue := range issues {
+		kept[issue.RuleId] = true
+	}
+
+	for _, suppressed := range []string{
+		"seo-invalid-structured-data",
+		"seo-malformed-schema-org",
+		"seo-sitemap-invalid",
+		"seo-sitemap-dirty-urls",
+	} {
+		if kept[suppressed] {
+			t.Fatalf("expected %s to be suppressed by specialist scanner, kept=%v", suppressed, kept)
+		}
+	}
+
+	for _, expected := range []string{
+		"seo-missing-description",
+		"schema-seo-local-business-fields",
+		"sitemap-seo-broken-image-loc",
+		"marketing-seo-title-pixel-truncation",
+		"largest-contentful-paint",
+	} {
+		if !kept[expected] {
+			t.Fatalf("expected %s to be retained, kept=%v", expected, kept)
+		}
+	}
+}
+
+func assertSEOSpecialistDomainScores(t *testing.T, scores []report.CategoryScoreSummary) {
+	t.Helper()
+
+	byCat := make(map[report.DomainCategory]report.CategoryScoreSummary, len(scores))
+	for _, cs := range scores {
+		byCat[cs.Category] = cs
+	}
+
+	seoScore, ok := byCat[report.DomainCategorySeo]
+	if !ok || seoScore.IssueCount != 4 || seoScore.PassCount == nil || *seoScore.PassCount != 4 ||
+		seoScore.Score >= 100 {
+		t.Fatalf("unexpected SEO CategoryScoreSummary: %+v", seoScore)
+	}
+
+	perfScore, ok := byCat[report.DomainCategoryPerformance]
+	if !ok || perfScore.Label != "Performance" || perfScore.IssueCount != 1 ||
+		perfScore.PassCount == nil || *perfScore.PassCount != 2 || perfScore.Score >= 100 {
+		t.Fatalf("unexpected Performance CategoryScoreSummary: %+v", perfScore)
+	}
+}
+
+func TestSEOSpecialistDeduplicationAndPerformanceDomainScores(t *testing.T) {
+	ctx := context.Background()
+	mem := newMemoryFiles()
+	aggregator := New(mem)
+	docs := specialistSEODocs(time.Now().UTC())
+
+	expected := make([]string, 0, len(docs))
+	results := make(map[string]*models.ScannerResult, len(docs))
+
+	for id, doc := range docs {
+		raw, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		path := "job-seo-spec/" + id + "/results.json"
+		mem.files[path] = raw
+		results[id] = &models.ScannerResult{ScannerType: id, ResultsPath: path, Success: true}
+
+		expected = append(expected, id)
+	}
+
+	job := &models.Job{ID: "job-seo-spec", ExpectedScanners: expected, ScannerResults: results}
+
+	key, total, err := aggregator.BuildAggregatedReport(ctx, job)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if total != 5 {
+		t.Fatalf("expected 5 deduplicated issues, got %d", total)
+	}
+
+	var out report.UnifiedReportV2
+	if unmarshalErr := json.Unmarshal(mem.files[key], &out); unmarshalErr != nil {
+		t.Fatal(unmarshalErr)
+	}
+
+	assertSEOSpecialistRuleFiltering(t, out.Issues)
+	assertSEOSpecialistDomainScores(t, out.Summary.CategoryScores)
+
+	// When schema-seo or sitemap-seo has disabledRules configured, seo fallbacks must remain.
+	restrictedJob := &models.Job{
+		ID:               "job-seo-spec",
+		ExpectedScanners: expected,
+		ScannerResults:   results,
+		Config: models.JobConfig{
+			ScannerConfigs: map[string]map[string]any{
+				"schema-seo":  {"disabledRules": []string{"schema-seo-local-business-fields"}},
+				"sitemap-seo": {"disabledRules": []string{"sitemap-seo-broken-image-loc"}},
+			},
+		},
+	}
+
+	_, restrictedTotal, err := aggregator.BuildAggregatedReport(ctx, restrictedJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if restrictedTotal != 9 {
+		t.Fatalf("expected all 9 issues retained when specialists are restricted, got %d", restrictedTotal)
+	}
 }

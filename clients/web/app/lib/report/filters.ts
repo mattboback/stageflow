@@ -36,6 +36,18 @@ const CATEGORY_LABELS: Record<string, string> = {
 	social: 'Social & Open Graph',
 	content: 'Content Quality',
 	'structured-data': 'Structured Data',
+	schema: 'Rich Results & Schema',
+	'schema-seo': 'Rich Results & Schema',
+	'rich-results': 'Rich Results & Schema',
+	'json-ld': 'Rich Results & Schema',
+	'local-seo': 'Local & Marketing SEO',
+	'marketing-seo': 'Local & Marketing SEO',
+	marketing: 'Local & Marketing SEO',
+	serp: 'SERP & Snippet',
+	conversion: 'Local & Conversion',
+	sitemap: 'Sitemap & Image SEO',
+	'sitemap-seo': 'Sitemap & Image SEO',
+	'image-sitemap': 'Image Sitemap',
 	links: 'Links & Crawlability',
 	performance: 'Performance'
 };

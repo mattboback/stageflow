@@ -79,6 +79,31 @@ func recomputePageCounts(pages []report.PageSummary, issues []report.IssueDetail
 	}
 }
 
+func cloneFloat64Ptr(v *float64) *float64 {
+	if v == nil {
+		return nil
+	}
+
+	copied := *v
+
+	return &copied
+}
+
+func cloneCoreWebVitals(in *report.PageCoreWebVitals) *report.PageCoreWebVitals {
+	if in == nil {
+		return nil
+	}
+
+	return &report.PageCoreWebVitals{
+		Cls:          cloneFloat64Ptr(in.Cls),
+		FcpMs:        cloneFloat64Ptr(in.FcpMs),
+		LcpMs:        cloneFloat64Ptr(in.LcpMs),
+		SpeedIndexMs: cloneFloat64Ptr(in.SpeedIndexMs),
+		TbtMs:        cloneFloat64Ptr(in.TbtMs),
+		TtfbMs:       cloneFloat64Ptr(in.TtfbMs),
+	}
+}
+
 func mergePageSnapshots(agg *aggregatedPage, scannerID string, page report.PageSummary) {
 	if page.Seo != nil && (agg.page.Seo == nil || scannerID == "seo") {
 		seoCopy := *page.Seo
@@ -92,6 +117,10 @@ func mergePageSnapshots(agg *aggregatedPage, scannerID string, page report.PageS
 
 	if len(page.LighthouseCategories) > 0 && (len(agg.page.LighthouseCategories) == 0 || scannerID == "lighthouse") {
 		agg.page.LighthouseCategories = append([]report.LighthouseCategorySummary{}, page.LighthouseCategories...)
+	}
+
+	if page.CoreWebVitals != nil && (agg.page.CoreWebVitals == nil || scannerID == "lighthouse") {
+		agg.page.CoreWebVitals = cloneCoreWebVitals(page.CoreWebVitals)
 	}
 }
 

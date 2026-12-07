@@ -20,7 +20,7 @@ import { SiteFooter } from '../components/SiteFooter';
 import { Pill } from '../components/Pill';
 import { PlaygroundAuthConfig } from '../components/playground/PlaygroundAuthConfig';
 import { usePlaygroundSession } from '../lib/hooks/usePlaygroundSession';
-import { SCANNER_META, scannerLabel } from '../lib/report/scanner-identity';
+import { isSeoScanner, SCANNER_META, scannerLabel } from '../lib/report/scanner-identity';
 import { buildSiteMeta, PLAYGROUND_DESCRIPTION, PLAYGROUND_TITLE } from '../lib/site-metadata';
 import playgroundStyles from './playground.css?url';
 
@@ -39,13 +39,19 @@ const CATEGORY_LABELS: Record<string, string> = {
 	accessibility: 'Accessibility',
 	performance: 'Performance',
 	'best-practices': 'Best Practices',
-	security: 'Security'
+	security: 'Security',
+	links: 'Links'
 };
 
-/* Lighthouse audits across categories; a single Accessibility pill mislabels it. */
+/* Lighthouse audits across categories; specialized SEO scanners carry crisp sub-domain pills. */
 const SCANNER_CATEGORY_OVERRIDES: Record<string, string[]> = {
-	lighthouse: ['Performance & Best Practices', 'SEO']
+	lighthouse: ['Performance & Best Practices', 'SEO'],
+	'marketing-seo': ['Local & SERP', 'SEO'],
+	'schema-seo': ['Schema.org', 'SEO'],
+	'sitemap-seo': ['XML & Image Sitemap', 'SEO']
 };
+
+const SEO_PICKER_ORDER = ['seo', 'marketing-seo', 'schema-seo', 'sitemap-seo'];
 
 function categoryLabel(s: string): string {
 	if (CATEGORY_LABELS[s]) return CATEGORY_LABELS[s];
@@ -384,50 +390,88 @@ function PlaygroundSession({ projectId, seedUrl }: PlaygroundSessionProps) {
 											aria-label="Scanners"
 											tabIndex={-1}
 										>
-											{catalog.map((scanner) => {
-												const on = enabledById.get(scanner.id) ?? false;
-												const meta = SCANNER_META[scanner.id];
-												const Icon = meta?.icon ?? Layers;
-												return (
-													<button
-														type="button"
-														className="chan"
-														role="checkbox"
-														aria-checked={on}
-														key={scanner.id}
-														onClick={() => toggleScanner(scanner.id)}
-													>
-														<span className="chan__icon" aria-hidden="true">
-															<Icon size={17} />
-														</span>
-														<span className="chan__main">
-															<span className="chan__name">
-																{scannerLabel(scanner.id, scanner.name)}
+											{(() => {
+												const coreScanners = catalog.filter((s) => !isSeoScanner(s.id));
+												const seoScanners = [...catalog.filter((s) => isSeoScanner(s.id))].sort(
+													(a, b) => {
+														const ia = SEO_PICKER_ORDER.indexOf(a.id);
+														const ib = SEO_PICKER_ORDER.indexOf(b.id);
+														return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+													}
+												);
+												const showGroups = coreScanners.length > 0 && seoScanners.length > 1;
+												const renderRow = (scanner: (typeof catalog)[number]) => {
+													const on = enabledById.get(scanner.id) ?? false;
+													const meta = SCANNER_META[scanner.id];
+													const Icon = meta?.icon ?? Layers;
+													return (
+														<button
+															type="button"
+															className="chan"
+															role="checkbox"
+															aria-checked={on}
+															key={scanner.id}
+															onClick={() => toggleScanner(scanner.id)}
+														>
+															<span className="chan__icon" aria-hidden="true">
+																<Icon size={17} />
+															</span>
+															<span className="chan__main">
+																<span className="chan__name">
+																	{scannerLabel(scanner.id, scanner.name)}
+																</span>
+																<span
+																	className="chan__desc"
+																	title={scanner.description || meta?.description || undefined}
+																>
+																	{scanner.description || meta?.description || ''}
+																</span>
+															</span>
+															<span className="chan__cats">
+																{(
+																	SCANNER_CATEGORY_OVERRIDES[scanner.id] ??
+																	scanner.categories.map((c) => categoryLabel(c))
+																).map((label) => (
+																	<span className="chan__cat" key={label}>
+																		{label}
+																	</span>
+																))}
 															</span>
 															<span
-																className="chan__desc"
-																title={scanner.description || meta?.description || undefined}
-															>
-																{scanner.description || meta?.description || ''}
-															</span>
-														</span>
-														<span className="chan__cats">
-															{(
-																SCANNER_CATEGORY_OVERRIDES[scanner.id] ??
-																scanner.categories.map((c) => categoryLabel(c))
-															).map((label) => (
-																<span className="chan__cat" key={label}>
-																	{label}
-																</span>
-															))}
-														</span>
-														<span
-															className={on ? 'toggle toggle--on' : 'toggle'}
-															aria-hidden="true"
-														/>
-													</button>
+																className={on ? 'toggle toggle--on' : 'toggle'}
+																aria-hidden="true"
+															/>
+														</button>
+													);
+												};
+												if (!showGroups) {
+													return [...coreScanners, ...seoScanners].map(renderRow);
+												}
+												return (
+													<>
+														<div
+															className="rack__group"
+															role="group"
+															aria-labelledby="scanner-group-core"
+														>
+															<h3 id="scanner-group-core" className="rack__group-title">
+																Accessibility, Performance, Links &amp; Security
+															</h3>
+															{coreScanners.map(renderRow)}
+														</div>
+														<div
+															className="rack__group"
+															role="group"
+															aria-labelledby="scanner-group-seo"
+														>
+															<h3 id="scanner-group-seo" className="rack__group-title">
+																Search, Rich Results &amp; Sitemap SEO
+															</h3>
+															{seoScanners.map(renderRow)}
+														</div>
+													</>
 												);
-											})}
+											})()}
 										</div>
 									)}
 								</div>
@@ -486,7 +530,7 @@ function PlaygroundSession({ projectId, seedUrl }: PlaygroundSessionProps) {
 												<small>{armed === total ? 'All enabled' : 'Partial selection'}</small>
 											</span>
 											<b className="num">
-												{armed} of {total || 7}
+												{armed} of {total || 8}
 											</b>
 										</li>
 										{mode === 'url' && (
@@ -557,7 +601,7 @@ function PlaygroundSession({ projectId, seedUrl }: PlaygroundSessionProps) {
 							: file
 								? '1 archive'
 								: 'No archive'}{' '}
-						· {armed} of {total || 7} scanners · auth{' '}
+						· {armed} of {total || 8} scanners · auth{' '}
 						{mode === 'url' && authConfig.enabled ? (isAuthValid ? 'on' : 'incomplete') : 'off'} ·{' '}
 						{runtimeEstimate.label}
 					</span>

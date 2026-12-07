@@ -1,4 +1,13 @@
-import { Accessibility, Link2, Search, Shield, Zap } from 'lucide-react';
+import {
+	Accessibility,
+	Braces,
+	Link2,
+	Network,
+	Search,
+	Shield,
+	TrendingUp,
+	Zap
+} from 'lucide-react';
 
 export interface ScannerMeta {
 	icon: typeof Shield;
@@ -15,12 +24,24 @@ export const SCANNER_META: Record<string, ScannerMeta> = {
 	lighthouse: {
 		icon: Zap,
 		label: 'Lighthouse',
-		description: 'Accessibility, SEO, and best-practices audits'
+		description: 'Core Web Vitals performance, accessibility, SEO, and best-practices audits'
 	},
 	'link-checker': {
 		icon: Link2,
 		label: 'Link Checker',
 		description: 'Detect broken links and redirect chains'
+	},
+	'marketing-seo': {
+		icon: TrendingUp,
+		label: 'Local & Marketing SEO',
+		description:
+			'SERP pixel truncation, NAP & CTA conversion checks, social image uniqueness, and topic/geo alignment'
+	},
+	'schema-seo': {
+		icon: Braces,
+		label: 'Rich Results & Schema',
+		description:
+			'Google Rich Results validation for LocalBusiness, Service, FAQ, Breadcrumb, E.164 phones, and @id graphs'
 	},
 	'security-headers': {
 		icon: Shield,
@@ -31,8 +52,20 @@ export const SCANNER_META: Record<string, ScannerMeta> = {
 		icon: Search,
 		label: 'SEO',
 		description: 'Meta tags, headings, and SEO optimization'
+	},
+	'sitemap-seo': {
+		icon: Network,
+		label: 'Sitemap & Image SEO',
+		description:
+			'XML sitemap, image-sitemap (<image:loc>), canonical coverage, and <lastmod> hygiene audits'
 	}
 };
+
+const SEO_SCANNER_IDS = new Set(['seo', 'marketing-seo', 'schema-seo', 'sitemap-seo']);
+
+export function isSeoScanner(id: string): boolean {
+	return SEO_SCANNER_IDS.has(id);
+}
 
 /**
  * Canonical user-facing scanner name. Prefers the SCANNER_META label so the

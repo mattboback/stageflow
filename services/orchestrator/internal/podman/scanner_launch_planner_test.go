@@ -198,18 +198,28 @@ func TestScannerLaunchPlannerRejectsNonCatalogScanners(t *testing.T) {
 func assertDOMSuiteLaunchPlan(t *testing.T, suite *ScannerLaunchPlan) {
 	t.Helper()
 
-	wantDOM := []string{"axe", "link-checker", "security-headers", "seo"}
+	wantDOM := []string{
+		"axe",
+		"link-checker",
+		"marketing-seo",
+		"schema-seo",
+		"security-headers",
+		"seo",
+		"sitemap-seo",
+	}
+	wantJoined := "axe,link-checker,marketing-seo,schema-seo,security-headers,seo,sitemap-seo"
+
 	if suite.Name != "scanner-dom-suite-job-suite" || !reflect.DeepEqual(suite.Scanners, wantDOM) {
 		t.Fatalf("unexpected dom-suite plan: %+v", suite)
 	}
 
 	if suite.Labels["scanner_type"] != "dom-suite" ||
-		suite.Labels["scanner_types"] != "axe,link-checker,security-headers,seo" {
+		suite.Labels["scanner_types"] != wantJoined {
 		t.Fatalf("unexpected dom-suite labels: %#v", suite.Labels)
 	}
 
 	if suite.Env["SCANNER_TYPE"] != "dom-suite" ||
-		suite.Env["DOM_SUITE_SCANNERS"] != "axe,link-checker,security-headers,seo" ||
+		suite.Env["DOM_SUITE_SCANNERS"] != wantJoined ||
 		suite.Env["SCAN_HAS_AXE"] != "true" ||
 		suite.Env["RESULTS_DIR"] != "/out" {
 		t.Fatalf("unexpected dom-suite env: %#v", suite.Env)
@@ -221,8 +231,8 @@ func assertDOMSuiteLaunchPlan(t *testing.T, suite *ScannerLaunchPlan) {
 		t.Fatalf("unexpected dom-suite limits: %+v", suite.ResourceLimits)
 	}
 
-	if len(suite.Volumes) != 6 {
-		t.Fatalf("len(suite.Volumes) = %d, want 6 (/job, /out/.shared + 4 scanner dirs)", len(suite.Volumes))
+	if len(suite.Volumes) != 9 {
+		t.Fatalf("len(suite.Volumes) = %d, want 9 (/job, /out/.shared + 7 scanner dirs)", len(suite.Volumes))
 	}
 }
 
