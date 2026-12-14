@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mattboback/stageflow/clients/cli/internal/apiclient"
+	"github.com/mattboback/stageflow/clients/cli/internal/render"
 	"github.com/mattboback/stageflow/clients/cli/internal/testsupport"
 	report "github.com/mattboback/stageflow/libs/contracts/report/generated/go"
 )
@@ -300,5 +301,57 @@ func TestCLIReportPartialWarnsAndExitsZero(t *testing.T) {
 
 	if !strings.Contains(stdout, "Job: "+jobID) || !strings.Contains(stderr, "Warning: partial report") {
 		t.Fatalf("stdout=%q stderr=%q, want the report and a warning", stdout, stderr)
+	}
+}
+
+func TestCLIScanAndReportJSONEmitOver200IssuesUntruncatedByDefault(t *testing.T) {
+	jobID := "job-240"
+	doc := testsupport.SampleReport(jobID)
+
+	const issueCount = 240
+
+	doc.Issues = make([]report.IssueDetail, issueCount)
+	for i := range issueCount {
+		doc.Issues[i] = report.IssueDetail{
+			Id:           fmt.Sprintf("issue-%03d", i),
+			Scanner:      "axe",
+			RuleId:       "color-contrast",
+			Severity:     report.IssueSeverityMinor,
+			Title:        "Contrast finding",
+			Description:  "Insufficient contrast",
+			PageId:       "page-1",
+			PageUrl:      fmt.Sprintf("https://example.com/p/%03d", i),
+			ElementCount: 1,
+		}
+	}
+
+	doc.Summary.TotalIssues = issueCount
+
+	server := newCLIAPIServerWithReport(t, jobID, doc)
+	defer server.Close()
+
+	for _, args := range [][]string{
+		{"stageflow", "--api", server.URL, "scan", "https://example.com", "--format", "json"},
+		{"stageflow", "--api", server.URL, "report", jobID, "--format", "json"},
+	} {
+		stdout, stderr, code := runCLI(t, args...)
+		if code != 0 {
+			t.Fatalf("%v: exitCode=%d stderr=%q", args, code, stderr)
+		}
+
+		var env render.ReportEnvelope
+		if err := json.Unmarshal([]byte(stdout), &env); err != nil {
+			t.Fatalf("%v: decode JSON stdout: %v", args, err)
+		}
+
+		if len(env.Report.Issues) != issueCount || env.Filters.Truncated {
+			t.Fatalf(
+				"%v: got %d issues (truncated=%v), want %d untruncated",
+				args,
+				len(env.Report.Issues),
+				env.Filters.Truncated,
+				issueCount,
+			)
+		}
 	}
 }

@@ -191,6 +191,7 @@ export function OfflineAudit({
 		<MemoryRouter>
 			<ReviewVerdictProvider store={store} context={context}>
 				<ReportView
+					sourceUrlMode="label"
 					jobId={audit.jobId}
 					report={audit.report}
 					screenshots={audit.screenshots}

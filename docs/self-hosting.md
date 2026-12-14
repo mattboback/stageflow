@@ -60,4 +60,4 @@ Before exposing StageFlow:
 5. Apply host egress policy to reduce DNS-rebinding and metadata-service risk. The isolated job network blocks other Podman networks, not ports bound on the host.
 6. Run `just ci` ([contributor prerequisites](../CONTRIBUTING.md#full-quality-gate)), then complete one URL scan and one ZIP scan through the public edge, including SSE progress and final report retrieval.
 
-Self-hosted deployments accept up to 100 URLs per scan and enable ZIP uploads by default; `PLATFORM_API_MAX_PAGES` and `PLATFORM_API_ZIP_UPLOAD_ENABLED` control intake. The hosted service accepts up to 25 public URLs and does not accept ZIP uploads. Terminal job rows and artifact directories are removed 24 hours after completion.
+Self-hosted deployments accept up to 250 URLs per scan and enable ZIP uploads by default; `PLATFORM_API_MAX_PAGES` and `PLATFORM_API_ZIP_UPLOAD_ENABLED` control intake. The hosted service accepts up to 100 public URLs and does not accept ZIP uploads. Terminal job rows and artifact directories are removed 24 hours after completion.

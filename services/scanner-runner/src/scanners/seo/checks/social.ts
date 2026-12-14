@@ -174,5 +174,91 @@ export const SOCIAL_CHECKS: SEOCheck[] = [
 
 			return { passed: true, message: '' };
 		}
+	},
+	{
+		id: 'social-image-metadata',
+		title: 'Incomplete or Unsupported Social Preview Image Metadata',
+		severity: 'minor',
+		category: 'social',
+		helpUrl: 'https://ogp.me/',
+		check: (data) => {
+			const rawOgImage = data.ogTags['og:image']?.trim();
+			if (!rawOgImage || !/^https?:\/\//i.test(rawOgImage)) {
+				return null;
+			}
+			try {
+				const parsed = new URL(rawOgImage);
+				if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+					return null;
+				}
+			} catch {
+				return null;
+			}
+
+			const problems: string[] = [];
+			const ogImageType = (data.ogTags['og:image:type'] ?? '').trim().toLowerCase();
+			const isSvg = /\.svg(?:\?|#|$)/i.test(rawOgImage) || ogImageType.includes('svg');
+			if (isSvg) {
+				problems.push(
+					'og:image uses SVG format (rejected by X, Slack, LinkedIn, and Facebook; serve PNG, JPEG, or WebP)'
+				);
+			}
+
+			const ogAlt = (data.ogTags['og:image:alt'] ?? '').trim();
+			const twitterAlt = (data.twitterTags['twitter:image:alt'] ?? '').trim();
+			const hasAlt = ogAlt.length > 0 || twitterAlt.length > 0;
+			if (!hasAlt) {
+				problems.push('missing social image alt text (og:image:alt or twitter:image:alt)');
+			}
+
+			const rawWidth = (data.ogTags['og:image:width'] ?? '').trim();
+			const rawHeight = (data.ogTags['og:image:height'] ?? '').trim();
+			const width = rawWidth && /^\d+$/.test(rawWidth) ? Number.parseInt(rawWidth, 10) : null;
+			const height = rawHeight && /^\d+$/.test(rawHeight) ? Number.parseInt(rawHeight, 10) : null;
+
+			if (width === null || height === null) {
+				problems.push(
+					'missing og:image:width and/or og:image:height (recommended 1200x630 for instant first-share rendering)'
+				);
+			} else if (width < 600 || height < 315) {
+				problems.push(
+					`undersized og:image dimensions ${width}x${height} (minimum 600x315, recommended 1200x630)`
+				);
+			}
+
+			if (problems.length === 0) {
+				return { passed: true, message: '' };
+			}
+
+			const suggestedImg = isSvg ? rawOgImage.replace(/\.svg(?=\?|#|$)/i, '.png') : rawOgImage;
+			const suggestedAlt =
+				[ogAlt, twitterAlt, data.ogTags['og:title'], data.title].find(
+					(val): val is string => typeof val === 'string' && val.trim().length > 0
+				) ?? 'Page preview image';
+
+			return {
+				passed: false,
+				message: `Social preview image metadata issue(s): ${problems.join('; ')}.`,
+				details: {
+					problems,
+					ogImage: rawOgImage,
+					width,
+					height,
+					hasAlt
+				},
+				scope: 'page',
+				remediation: htmlRemediation({
+					summary:
+						SEO_FIXES['social-image-metadata'] ??
+						'Declare a raster 1200x630 og:image with og:image:width, og:image:height, and og:image:alt.',
+					afterCode: [
+						`<meta property="og:image" content="${escapeHtmlAttr(suggestedImg)}">`,
+						'<meta property="og:image:width" content="1200">',
+						'<meta property="og:image:height" content="630">',
+						`<meta property="og:image:alt" content="${escapeHtmlAttr(suggestedAlt)}">`
+					].join('\n')
+				})
+			};
+		}
 	}
 ];

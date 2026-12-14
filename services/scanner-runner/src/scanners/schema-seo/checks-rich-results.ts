@@ -2,12 +2,15 @@ import {
 	asNonEmptyString,
 	buildSchemaNodes,
 	cleanPageUrl,
+	extractFailingEntityIds,
 	extractNormalizedTypes,
 	hasNonEmptyValue,
 	isArticleType,
+	isOrganizationOrLocalBusinessType,
 	isValidIsoDateString,
 	jsonLdRemediation,
-	normalizeCompareUrl
+	normalizeCompareUrl,
+	parseFiniteNumber
 } from './helpers';
 import type { FlattenedSchemaEntity, PageSchemaData, SchemaCheck } from './types';
 
@@ -300,11 +303,13 @@ export const RICH_RESULT_SCHEMA_CHECKS: SchemaCheck[] = [
 				failingEntities,
 				'Fix FAQPage Question and acceptedAnswer structure.'
 			);
+			const entityIds = extractFailingEntityIds(failingEntities);
 
 			return {
 				passed: false,
 				message: `FAQPage schema has ${allProblems.length} structural issue(s): ${allProblems.slice(0, 3).join('; ')}.${commercialNote ? ` ${commercialNote}` : ''}`,
 				details: {
+					...(entityIds.length > 0 ? { entityIds } : {}),
 					problems: allProblems,
 					...(commercialNote ? { eligibilityNote: commercialNote } : {})
 				},
@@ -372,11 +377,13 @@ export const RICH_RESULT_SCHEMA_CHECKS: SchemaCheck[] = [
 				failingEntities,
 				'Fix BreadcrumbList sequential positions, names, and absolute item URLs.'
 			);
+			const entityIds = extractFailingEntityIds(failingEntities);
 
 			return {
 				passed: false,
 				message: `BreadcrumbList schema failed Google Rich Results validation: ${allProblems.slice(0, 3).join('; ')}.`,
 				details: {
+					...(entityIds.length > 0 ? { entityIds } : {}),
 					problems: allProblems
 				},
 				...(nodes.length > 0 ? { nodes, scope: 'element' } : { scope: 'page' }),
@@ -554,6 +561,7 @@ export const RICH_RESULT_SCHEMA_CHECKS: SchemaCheck[] = [
 				failingEntities,
 				'Complete required Google Rich Result properties for Article / Product.'
 			);
+			const entityIds = extractFailingEntityIds(failingEntities);
 
 			const afterObj = isProductFailure
 				? {
@@ -586,6 +594,7 @@ export const RICH_RESULT_SCHEMA_CHECKS: SchemaCheck[] = [
 				passed: false,
 				message: `Rich Result schema validation failed: ${uniqueProblems.slice(0, 4).join('; ')}.`,
 				details: {
+					...(entityIds.length > 0 ? { entityIds } : {}),
 					problems: uniqueProblems
 				},
 				...(nodes.length > 0 ? { nodes, scope: 'element' } : { scope: 'page' }),
@@ -594,6 +603,268 @@ export const RICH_RESULT_SCHEMA_CHECKS: SchemaCheck[] = [
 						? 'Provide name, image, and offers (price, priceCurrency, availability) on Product.'
 						: 'Provide headline (<= 110 chars), image, ISO-8601 datePublished, and author on Article.',
 					afterCode: JSON.stringify(afterObj, null, 2)
+				})
+			};
+		}
+	},
+	{
+		id: 'review-snippet-policy',
+		title: 'Self-Serving or Malformed Review / AggregateRating Structured Data',
+		severity: 'serious',
+		category: 'structured-data',
+		helpUrl: 'https://developers.google.com/search/docs/appearance/structured-data/review-snippet',
+		howToFix:
+			'Do not attach self-serving AggregateRating or Review markup directly to LocalBusiness or Organization entities; attach ratings only to eligible item types (such as Product, SoftwareApplication, Course, or Book) with numeric ratingValue inside [worstRating, bestRating], positive reviewCount or ratingCount, and a non-empty Review author name.',
+		check: (data: PageSchemaData) => {
+			const problems: string[] = [];
+			const failingEntities: FlattenedSchemaEntity[] = [];
+			const seenAggObjects = new WeakSet();
+			const seenReviewObjects = new WeakSet();
+			let inspectedCount = 0;
+
+			const isSelfServingTargetObject = (candidate: unknown): string | null => {
+				if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
+					return null;
+				}
+				const obj = candidate as Record<string, unknown>;
+				const directTypes = extractNormalizedTypes(obj);
+				const matchDirect = directTypes.find(isOrganizationOrLocalBusinessType);
+				if (matchDirect) {
+					return matchDirect;
+				}
+				const refId = asNonEmptyString(obj['@id']);
+				if (refId) {
+					const declared = data.declaredIds.get(refId);
+					const matchDeclared = declared?.types.find(isOrganizationOrLocalBusinessType);
+					if (matchDeclared) {
+						return matchDeclared;
+					}
+				}
+				return null;
+			};
+
+			const hasValidReviewAuthor = (authorVal: unknown): boolean => {
+				if (typeof authorVal === 'string') {
+					return authorVal.trim().length > 0;
+				}
+				if (Array.isArray(authorVal)) {
+					return authorVal.some(hasValidReviewAuthor);
+				}
+				if (authorVal && typeof authorVal === 'object') {
+					const aObj = authorVal as Record<string, unknown>;
+					if (asNonEmptyString(aObj.name)) {
+						return true;
+					}
+					const refId = asNonEmptyString(aObj['@id']);
+					if (refId && asNonEmptyString(data.declaredIds.get(refId)?.name)) {
+						return true;
+					}
+				}
+				return false;
+			};
+
+			const validateRatingRange = (
+				ratingContainer: Record<string, unknown>,
+				label: string
+			): string | null => {
+				const rv = parseFiniteNumber(ratingContainer.ratingValue);
+				if (rv === null) {
+					return `${label} is missing a valid numeric "ratingValue"`;
+				}
+				const worst = parseFiniteNumber(ratingContainer.worstRating) ?? 1;
+				const best = parseFiniteNumber(ratingContainer.bestRating) ?? 5;
+				if (worst > best || rv < worst || rv > best) {
+					return `${label} "ratingValue" (${rv}) is outside [${worst}, ${best}]`;
+				}
+				return null;
+			};
+
+			const inspectAggregateObject = (
+				aggObj: Record<string, unknown>,
+				sourceEntity: FlattenedSchemaEntity
+			): void => {
+				if (seenAggObjects.has(aggObj)) {
+					return;
+				}
+				seenAggObjects.add(aggObj);
+				inspectedCount += 1;
+				const beforeLen = problems.length;
+
+				const selfServingItemType = isSelfServingTargetObject(aggObj.itemReviewed);
+				if (selfServingItemType) {
+					problems.push(
+						`Self-serving AggregateRating targets ${selfServingItemType} (Google Rich Results policy prohibits self-serving review stars on LocalBusiness and Organization)`
+					);
+				}
+
+				const rangeProblem = validateRatingRange(aggObj, 'AggregateRating');
+				if (rangeProblem) {
+					problems.push(rangeProblem);
+				}
+
+				const reviewCount = parseFiniteNumber(aggObj.reviewCount);
+				const ratingCount = parseFiniteNumber(aggObj.ratingCount);
+				const hasPositiveCount =
+					(reviewCount !== null && reviewCount > 0) || (ratingCount !== null && ratingCount > 0);
+				if (!hasPositiveCount) {
+					problems.push(
+						'AggregateRating must specify a positive "reviewCount" or "ratingCount" (> 0)'
+					);
+				}
+
+				if (problems.length > beforeLen) {
+					failingEntities.push(sourceEntity);
+				}
+			};
+
+			const inspectReviewObject = (
+				revObj: Record<string, unknown>,
+				sourceEntity: FlattenedSchemaEntity
+			): void => {
+				if (seenReviewObjects.has(revObj)) {
+					return;
+				}
+				seenReviewObjects.add(revObj);
+				inspectedCount += 1;
+				const beforeLen = problems.length;
+
+				const selfServingItemType = isSelfServingTargetObject(revObj.itemReviewed);
+				if (selfServingItemType) {
+					problems.push(
+						`Self-serving Review targets ${selfServingItemType} (Google Rich Results policy prohibits self-serving review stars on LocalBusiness and Organization)`
+					);
+				}
+
+				if (!hasValidReviewAuthor(revObj.author)) {
+					problems.push('Review is missing "author" (with a non-empty author.name)');
+				}
+
+				const rawReviewRating = revObj.reviewRating;
+				if (
+					rawReviewRating &&
+					typeof rawReviewRating === 'object' &&
+					!Array.isArray(rawReviewRating)
+				) {
+					const ratingProblem = validateRatingRange(
+						rawReviewRating as Record<string, unknown>,
+						'Review.reviewRating'
+					);
+					if (ratingProblem) {
+						problems.push(ratingProblem);
+					}
+				} else if (revObj.ratingValue !== undefined) {
+					const directProblem = validateRatingRange(revObj, 'Review');
+					if (directProblem) {
+						problems.push(directProblem);
+					}
+				}
+
+				if (problems.length > beforeLen) {
+					failingEntities.push(sourceEntity);
+				}
+			};
+
+			for (const ent of data.entities) {
+				const isSelfServingParent = ent.types.some(isOrganizationOrLocalBusinessType);
+				const rawAgg = ent.entity.aggregateRating;
+				const rawRev = ent.entity.review ?? ent.entity.reviews;
+
+				if (isSelfServingParent && (hasNonEmptyValue(rawAgg) || hasNonEmptyValue(rawRev))) {
+					inspectedCount += 1;
+					const parentLabel = ent.types[0] ?? 'LocalBusiness';
+					problems.push(
+						`Self-serving review markup attached directly to ${parentLabel}${ent.name ? ` "${ent.name}"` : ''} (Google Rich Results policy prohibits self-serving review stars on LocalBusiness and Organization types)`
+					);
+					failingEntities.push(ent);
+				}
+
+				if (rawAgg) {
+					const aggList = Array.isArray(rawAgg) ? rawAgg : [rawAgg];
+					for (const item of aggList) {
+						if (item && typeof item === 'object' && !Array.isArray(item)) {
+							inspectAggregateObject(item as Record<string, unknown>, ent);
+						}
+					}
+				}
+
+				if (rawRev) {
+					const revList = Array.isArray(rawRev) ? rawRev : [rawRev];
+					for (const item of revList) {
+						if (item && typeof item === 'object' && !Array.isArray(item)) {
+							inspectReviewObject(item as Record<string, unknown>, ent);
+						}
+					}
+				}
+
+				if (
+					ent.types.includes('AggregateRating') ||
+					ent.types.includes('EmployerAggregateRating')
+				) {
+					inspectAggregateObject(ent.entity, ent);
+				}
+
+				if (ent.types.includes('Review')) {
+					inspectReviewObject(ent.entity, ent);
+				}
+			}
+
+			if (inspectedCount === 0) {
+				return null;
+			}
+
+			if (problems.length === 0) {
+				return { passed: true, message: '' };
+			}
+
+			const uniqueProblems = [...new Set(problems)];
+			const nodes = buildSchemaNodes(
+				failingEntities,
+				'Remove self-serving LocalBusiness/Organization review markup or fix AggregateRating/Review required properties.'
+			);
+			const entityIds = extractFailingEntityIds(failingEntities);
+
+			return {
+				passed: false,
+				message: `Review snippet policy or schema violation(s): ${uniqueProblems.slice(0, 4).join('; ')}.`,
+				details: {
+					...(entityIds.length > 0 ? { entityIds } : {}),
+					problems: uniqueProblems
+				},
+				...(nodes.length > 0 ? { nodes, scope: 'element' } : { scope: 'page' }),
+				remediation: jsonLdRemediation({
+					summary:
+						'Attach AggregateRating / Review only to eligible non-self-serving entities (such as Product) with valid ratingValue, reviewCount, and author.name.',
+					afterCode: JSON.stringify(
+						{
+							'@context': 'https://schema.org',
+							'@type': 'Product',
+							name: data.title ?? 'Product Name',
+							aggregateRating: {
+								'@type': 'AggregateRating',
+								ratingValue: 4.8,
+								reviewCount: 24,
+								bestRating: 5,
+								worstRating: 1
+							},
+							review: [
+								{
+									'@type': 'Review',
+									author: {
+										'@type': 'Person',
+										name: 'Alex Morgan'
+									},
+									reviewRating: {
+										'@type': 'Rating',
+										ratingValue: 5,
+										bestRating: 5,
+										worstRating: 1
+									}
+								}
+							]
+						},
+						null,
+						2
+					)
 				})
 			};
 		}

@@ -92,7 +92,29 @@ func TestBindReportFlags_VisibilityAndOptions(t *testing.T) {
 
 	opts := flags.RenderOptions(FormatSARIF)
 	testsupport.RequireEqual(t, opts.Format, FormatSARIF, "opts.Format")
+	testsupport.RequireEqual(t, opts.MaxIssues, 0, "SARIF defaults to unlimited issues")
 	testsupport.RequireDeepEqual(t, opts.Scanners, []string{"axe", "seo"}, "opts.Scanners")
 	testsupport.RequireEqual(t, opts.Page, "/pricing", "opts.Page")
 	testsupport.RequireEqual(t, opts.NoColor, true, "opts.NoColor")
+}
+
+func TestReportFlags_MachineReadableFormatsDefaultToUnlimitedIssues(t *testing.T) {
+	var flags ReportFlags
+
+	cmd := &cobra.Command{Use: "scan"}
+	BindReportFlags(cmd, &flags, true)
+
+	testsupport.RequireEqual(t, flags.RenderOptions(FormatText).MaxIssues, DefaultMaxIssues, "text default max-issues")
+	testsupport.RequireEqual(
+		t,
+		flags.RenderOptions(FormatMarkdown).MaxIssues,
+		DefaultMaxIssues,
+		"markdown default max-issues",
+	)
+	testsupport.RequireEqual(t, flags.RenderOptions(FormatJSON).MaxIssues, 0, "json default max-issues unlimited")
+	testsupport.RequireEqual(t, flags.RenderOptions(FormatSARIF).MaxIssues, 0, "sarif default max-issues unlimited")
+
+	testsupport.RequireNoErr(t, cmd.Flags().Set("max-issues", "50"))
+	testsupport.RequireEqual(t, flags.RenderOptions(FormatJSON).MaxIssues, 50, "json explicit --max-issues=50")
+	testsupport.RequireEqual(t, flags.RenderOptions(FormatSARIF).MaxIssues, 50, "sarif explicit --max-issues=50")
 }

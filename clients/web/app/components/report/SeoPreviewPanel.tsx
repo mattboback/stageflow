@@ -160,7 +160,7 @@ export function SeoPreviewPanel({
 
 		for (const issue of report.issues) {
 			if (seenIds.has(issue.id)) continue;
-			if (issue.scanner === 'sitemap-seo' && isOriginScopedIssue(issue)) {
+			if (isSeoScanner(issue.scanner) && isOriginScopedIssue(issue)) {
 				const ruleKey = `${issue.scanner}|${issue.ruleId}`;
 				if (seenOriginRules.has(ruleKey)) continue;
 				seenOriginRules.add(ruleKey);
@@ -233,11 +233,16 @@ export function SeoPreviewPanel({
 			rule.includes('twitter')
 		);
 	});
-	const robotsTxtIssue = report.issues.find((issue) => issue.ruleId === 'robots-txt');
+	const robotsTxtIssue = report.issues.find(
+		(issue) => issue.ruleId === 'robots-txt' || issue.ruleId.startsWith('seo-robots-')
+	);
 	const sitemapIssues = (() => {
 		const seen = new Set<string>();
 		return report.issues.filter((issue) => {
-			if (issue.scanner !== 'sitemap-seo' && !issue.ruleId.toLowerCase().includes('sitemap')) {
+			if (
+				issue.ruleId.startsWith('seo-robots-') ||
+				(issue.scanner !== 'sitemap-seo' && !issue.ruleId.toLowerCase().includes('sitemap'))
+			) {
 				return false;
 			}
 			const dedupeKey = isOriginScopedIssue(issue) ? `${issue.scanner}|${issue.ruleId}` : issue.id;

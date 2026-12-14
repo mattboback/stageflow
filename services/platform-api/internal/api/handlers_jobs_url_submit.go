@@ -21,7 +21,7 @@ import (
 
 const (
 	maxURLSubmitBodySize = 2 * 1024 * 1024 // 2 MB
-	maxURLCount          = 100
+	maxURLCount          = 250
 	maxURLLength         = 2048
 	defaultScreenshot    = true
 	maxAuthStateBytes    = 1 << 20 // 1 MiB cap on storage-state payload

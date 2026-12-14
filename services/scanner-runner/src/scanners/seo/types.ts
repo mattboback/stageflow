@@ -53,6 +53,21 @@ export interface PageSEOData {
 	statusCode?: number;
 	redirectChain?: string[];
 	provenanceMode?: ProvenanceMode;
+	hasNavigationHeaders?: boolean;
+	contentEncoding?: string | null;
+	htmlByteLength?: number;
+	ttfbMs?: number | null;
+	icons?: SiteIconTagData[];
+	anchorIds?: string[];
+}
+
+export interface SiteIconTagData {
+	rel: string;
+	href: string;
+	sizes: string;
+	type: string;
+	selector?: string;
+	html?: string;
 }
 
 export interface MetaRobotsTagData {

@@ -1,6 +1,7 @@
 import {
 	Accessibility,
 	Braces,
+	FileText,
 	Link2,
 	Network,
 	Search,
@@ -20,6 +21,12 @@ export const SCANNER_META: Record<string, ScannerMeta> = {
 		icon: Accessibility,
 		label: 'Axe Accessibility',
 		description: 'WCAG accessibility testing with axe-core engine'
+	},
+	'content-seo': {
+		icon: FileText,
+		label: 'Content & Link Graph SEO',
+		description:
+			'Editorial word depth, near-duplicate & cannibalized pages, crawl depth, orphan pages, image weight, and E-E-A-T / NAP consistency'
 	},
 	lighthouse: {
 		icon: Zap,
@@ -61,7 +68,13 @@ export const SCANNER_META: Record<string, ScannerMeta> = {
 	}
 };
 
-const SEO_SCANNER_IDS = new Set(['seo', 'marketing-seo', 'schema-seo', 'sitemap-seo']);
+const SEO_SCANNER_IDS = new Set([
+	'seo',
+	'content-seo',
+	'marketing-seo',
+	'schema-seo',
+	'sitemap-seo'
+]);
 
 export function isSeoScanner(id: string): boolean {
 	return SEO_SCANNER_IDS.has(id);

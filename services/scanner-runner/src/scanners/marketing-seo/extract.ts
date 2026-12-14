@@ -11,9 +11,11 @@ import {
 import type {
 	ContextualInternalLinkData,
 	MarketingImageData,
+	MarketingLeadFormData,
 	PageMarketingSEOData,
 	PreloadedImageData,
-	TelLinkData
+	TelLinkData,
+	UntypedContactInputData
 } from './types';
 
 const REGION_EXPANSIONS: Record<string, string[]> = {
@@ -58,6 +60,7 @@ interface RawMarketingDom {
 	telLinks: TelLinkData[];
 	mailtoLinksCount: number;
 	leadFormCount: number;
+	leadForms: MarketingLeadFormData[];
 	mainCtaLinksCount: number;
 	h1Texts: string[];
 	mainText: string;
@@ -254,6 +257,7 @@ export function buildMarketingDataFromDom(
 		telLinks: dom.telLinks,
 		mailtoLinksCount: dom.mailtoLinksCount,
 		leadFormCount: dom.leadFormCount,
+		leadForms: dom.leadForms,
 		mainCtaLinksCount: dom.mainCtaLinksCount,
 		h1Texts: dom.h1Texts,
 		mainText: dom.mainText,
@@ -368,6 +372,180 @@ export async function extractMarketingSEOData(
 			};
 		};
 
+		const collectLeadForms = (): MarketingLeadFormData[] => {
+			const leadForms: MarketingLeadFormData[] = [];
+			const nonFieldInputTypes = new Set(['hidden', 'submit', 'button', 'reset', 'image']);
+
+			const getControlLabel = (formEl: HTMLFormElement, el: Element): string => {
+				const id = el.getAttribute('id')?.trim();
+				if (id) {
+					const explicit =
+						formEl.querySelector(`label[for="${CSS.escape(id)}"]`) ??
+						document.querySelector(`label[for="${CSS.escape(id)}"]`);
+					if (explicit?.textContent) {
+						return explicit.textContent.replace(/\s+/g, ' ').trim();
+					}
+				}
+				const wrapped = el.closest('label');
+				return wrapped?.textContent ? wrapped.textContent.replace(/\s+/g, ' ').trim() : '';
+			};
+
+			const isPureLoginForm = (
+				controls: (HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement)[]
+			): boolean => {
+				const passwordInputs = controls.filter(
+					(el): el is HTMLInputElement =>
+						el instanceof HTMLInputElement &&
+						(el.getAttribute('type') ?? '').trim().toLowerCase() === 'password'
+				);
+				const dataControls = controls.filter(
+					(el) =>
+						!(
+							el instanceof HTMLInputElement &&
+							['checkbox', 'radio'].includes((el.getAttribute('type') ?? '').trim().toLowerCase())
+						)
+				);
+				if (passwordInputs.length !== 1 || dataControls.length > 3) {
+					return false;
+				}
+				const pwAuto = (passwordInputs[0]?.getAttribute('autocomplete') ?? '').trim().toLowerCase();
+				const hasIdentity = dataControls.some((el) => {
+					const cues = [
+						el.getAttribute('name') ?? '',
+						el.getAttribute('id') ?? '',
+						el.getAttribute('autocomplete') ?? '',
+						el.getAttribute('type') ?? ''
+					]
+						.join(' ')
+						.toLowerCase();
+					return /\b(?:email|user|username|login|account)\b/.test(cues);
+				});
+				return (
+					hasIdentity &&
+					!pwAuto.includes('new-password') &&
+					(pwAuto.includes('current-password') || dataControls.length <= 2)
+				);
+			};
+
+			const inspectFormContactInputs = (
+				formEl: HTMLFormElement,
+				controls: (HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement)[]
+			) => {
+				const untypedContactInputs: UntypedContactInputData[] = [];
+				let contactInputsCount = 0;
+				let autocompleteCount = 0;
+
+				for (const el of controls) {
+					if (!(el instanceof HTMLInputElement)) {
+						continue;
+					}
+					const effectiveType = (el.type || 'text').toLowerCase();
+					const labelText = getControlLabel(formEl, el);
+					const rawCue = [
+						el.getAttribute('name') ?? '',
+						el.getAttribute('id') ?? '',
+						el.getAttribute('placeholder') ?? '',
+						el.getAttribute('aria-label') ?? '',
+						labelText
+					].join(' ');
+					const normalizedCue = rawCue
+						.replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+						.replace(/[_-]+/g, ' ');
+
+					if (effectiveType === 'text') {
+						const isEmailField = /\b(?:e-?mail)\b/i.test(normalizedCue);
+						const isPhoneField = /\b(?:phone|tel|telephone|mobile|cell)\b/i.test(normalizedCue);
+						if (isEmailField || isPhoneField) {
+							const expectedType = isEmailField ? 'email' : 'tel';
+							const fallbackLabel = [
+								labelText,
+								(el.getAttribute('placeholder') ?? '').trim(),
+								(el.getAttribute('name') ?? '').trim(),
+								(el.getAttribute('id') ?? '').trim()
+							].find((s) => s.length > 0);
+							untypedContactInputs.push({
+								expectedType,
+								nameOrLabel: (fallbackLabel ?? expectedType).slice(0, 80),
+								selector: cssPath(el),
+								html: el.outerHTML.slice(0, 220)
+							});
+						}
+					}
+
+					const autoAttr = (el.getAttribute('autocomplete') ?? '').trim().toLowerCase();
+					const hasMeaningfulAutocomplete = autoAttr.length > 0 && autoAttr !== 'off';
+					const isContactInput =
+						effectiveType === 'email' ||
+						effectiveType === 'tel' ||
+						(effectiveType === 'text' &&
+							(hasMeaningfulAutocomplete ||
+								/\b(?:e-?mail|phone|tel|telephone|mobile|cell|name|first|last|full|contact|company|organization|org|address|street|city|postal|zip)\b/i.test(
+									normalizedCue
+								)));
+
+					if (isContactInput) {
+						contactInputsCount += 1;
+						if (hasMeaningfulAutocomplete) {
+							autocompleteCount += 1;
+						}
+					}
+				}
+
+				return { untypedContactInputs, contactInputsCount, autocompleteCount };
+			};
+
+			for (const formEl of document.querySelectorAll('form')) {
+				if (
+					(formEl.getAttribute('role') ?? '').trim().toLowerCase() === 'search' ||
+					formEl.querySelector('input[type="search" i]')
+				) {
+					continue;
+				}
+
+				const controls = [
+					...formEl.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+						'input, select, textarea'
+					)
+				].filter((el) => {
+					if (el.hasAttribute('hidden') || el.disabled) {
+						return false;
+					}
+					if (el instanceof HTMLInputElement) {
+						const rawType = (el.getAttribute('type') ?? 'text').trim().toLowerCase();
+						return !nonFieldInputTypes.has(rawType);
+					}
+					return true;
+				});
+
+				if (controls.length === 0 || isPureLoginForm(controls)) {
+					continue;
+				}
+
+				const requiredFields = controls.filter(
+					(el) =>
+						el.required ||
+						el.hasAttribute('required') ||
+						el.getAttribute('aria-required') === 'true'
+				).length;
+				const hasSubmitButton = Boolean(
+					formEl.querySelector(
+						'button:not([type="button" i]):not([type="reset" i]), input[type="submit" i], input[type="image" i]'
+					)
+				);
+				const contactStats = inspectFormContactInputs(formEl, controls);
+
+				leadForms.push({
+					selector: cssPath(formEl),
+					html: formEl.outerHTML.slice(0, 260),
+					totalFields: controls.length,
+					requiredFields,
+					hasSubmitButton,
+					...contactStats
+				});
+			}
+			return leadForms;
+		};
+
 		const collectConversionAndCopySignals = () => {
 			const body = document.body as HTMLElement | null;
 			const bodyText = body ? body.innerText || '' : '';
@@ -401,12 +579,8 @@ export async function extractMarketingSEOData(
 				}
 			}
 
-			let leadFormCount = 0;
-			for (const formEl of document.querySelectorAll('form')) {
-				if ((formEl.getAttribute('role') ?? '').toLowerCase() !== 'search') {
-					leadFormCount += 1;
-				}
-			}
+			const leadForms = collectLeadForms();
+			const leadFormCount = leadForms.length;
 
 			const h1Texts: string[] = [];
 			for (const el of document.querySelectorAll('h1')) {
@@ -444,6 +618,7 @@ export async function extractMarketingSEOData(
 				telLinks,
 				mailtoLinksCount,
 				leadFormCount,
+				leadForms,
 				h1Texts,
 				mainText,
 				introText150Words,

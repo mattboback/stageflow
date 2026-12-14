@@ -1168,3 +1168,303 @@ func TestSEOSpecialistDeduplicationAndPerformanceDomainScores(t *testing.T) {
 		t.Fatalf("expected all 9 issues retained when specialists are restricted, got %d", restrictedTotal)
 	}
 }
+
+func contentAndMarketingSuppressionDocs(now time.Time) map[string]report.UnifiedReportV2 {
+	pages := []report.PageSummary{
+		{Id: "page-1", Url: "https://example.com/", IssueCount: 1},
+		{Id: "page-2", Url: "https://example.com/services", IssueCount: 1},
+	}
+
+	return map[string]report.UnifiedReportV2{
+		"seo": {
+			Version: reportVersion,
+			Meta:    report.ReportMeta{JobId: "job-content-mkt", ScannedAt: &now, CompletedAt: &now},
+			Pages:   pages,
+			Issues: []report.IssueDetail{
+				{
+					Id: "seo-tl-1", Scanner: "seo", RuleId: "seo-title-length",
+					Severity: report.IssueSeverityMinor, Title: "Title too long", Description: "72 chars",
+					PageId: "page-1", PageUrl: "https://example.com/", ElementCount: 1,
+				},
+				{
+					Id: "seo-dl-1", Scanner: "seo", RuleId: "seo-description-length",
+					Severity: report.IssueSeverityMinor, Title: "Description too long", Description: "170 chars",
+					PageId: "page-1", PageUrl: "https://example.com/", ElementCount: 1,
+				},
+				{
+					Id: "seo-thin-1", Scanner: "seo", RuleId: "seo-thin-content",
+					Severity: report.IssueSeverityModerate, Title: "Thin content", Description: "180 words",
+					PageId: "page-1", PageUrl: "https://example.com/", ElementCount: 1,
+				},
+				{
+					Id: "seo-thin-2", Scanner: "seo", RuleId: "seo-thin-content",
+					Severity: report.IssueSeverityModerate, Title: "Thin content", Description: "90 words",
+					PageId: "page-2", PageUrl: "https://example.com/services", ElementCount: 1,
+				},
+				{
+					Id: "seo-keep-1", Scanner: "seo", RuleId: "seo-missing-h1",
+					Severity: report.IssueSeveritySerious, Title: "Missing H1", Description: "No H1",
+					PageId: "page-1", PageUrl: "https://example.com/", ElementCount: 1,
+				},
+			},
+			Scanners: []report.ScannerSummary{{Id: "seo", Status: report.ScannerStatusSuccess}},
+		},
+		"marketing-seo": {
+			Version: reportVersion,
+			Meta:    report.ReportMeta{JobId: "job-content-mkt", ScannedAt: &now, CompletedAt: &now},
+			Pages:   pages,
+			Issues: []report.IssueDetail{{
+				Id: "mkt-px-1", Scanner: "marketing-seo", RuleId: "marketing-seo-title-pixel-width",
+				Severity: report.IssueSeverityModerate, Title: "SERP title pixel truncation",
+				Description: "612px > 580px", PageId: "page-1", PageUrl: "https://example.com/", ElementCount: 1,
+			}},
+			Scanners: []report.ScannerSummary{{
+				Id: "marketing-seo", Status: report.ScannerStatusSuccess,
+				Pages: []report.ScannerPageCoverage{
+					{PageId: "page-1", Status: report.ScannerPageCoverageStatusSuccess},
+					{PageId: "page-2", Status: report.ScannerPageCoverageStatusSuccess},
+				},
+			}},
+		},
+		"content-seo": {
+			Version: reportVersion,
+			Meta:    report.ReportMeta{JobId: "job-content-mkt", ScannedAt: &now, CompletedAt: &now},
+			Pages:   pages,
+			Issues: []report.IssueDetail{{
+				Id: "content-thin-1", Scanner: "content-seo", RuleId: "content-seo-thin-main-copy",
+				Severity: report.IssueSeveritySerious, Title: "Thin editorial main copy",
+				Description: "88 editorial words", PageId: "page-1", PageUrl: "https://example.com/", ElementCount: 1,
+			}},
+			Scanners: []report.ScannerSummary{{
+				Id: "content-seo", Status: report.ScannerStatusSuccess,
+				Pages: []report.ScannerPageCoverage{
+					{
+						PageId: "page-1",
+						Status: report.ScannerPageCoverageStatusSuccess,
+						Rules: []report.RuleEvaluation{
+							{RuleId: "content-seo-crawl-depth", Outcome: report.RuleEvaluationOutcomePass},
+						},
+					},
+					{PageId: "page-2", Status: report.ScannerPageCoverageStatusSuccess},
+				},
+			}},
+		},
+	}
+}
+
+func assertContentAndMarketingSuppressionReport(t *testing.T, out report.UnifiedReportV2) {
+	t.Helper()
+
+	kept := make(map[string]bool, len(out.Issues))
+	for _, issue := range out.Issues {
+		kept[issue.RuleId] = true
+	}
+
+	for _, suppressed := range []string{"seo-title-length", "seo-description-length", "seo-thin-content"} {
+		if kept[suppressed] {
+			t.Fatalf("expected %s to be suppressed, kept=%v", suppressed, kept)
+		}
+	}
+
+	if len(out.Summary.CategoryScores) != 1 ||
+		out.Summary.CategoryScores[0].Category != report.DomainCategorySeo ||
+		out.Summary.CategoryScores[0].IssueCount != 3 ||
+		out.Summary.CategoryScores[0].PassCount == nil ||
+		*out.Summary.CategoryScores[0].PassCount != 1 {
+		t.Fatalf("expected content-seo attributed to SEO CategoryScoreSummary, got %+v", out.Summary.CategoryScores)
+	}
+}
+
+func TestContentSEODomainAttributionAndSpecialistSuppression(t *testing.T) {
+	ctx := context.Background()
+	mem := newMemoryFiles()
+	aggregator := New(mem)
+	docs := contentAndMarketingSuppressionDocs(time.Now().UTC())
+
+	expected := []string{"content-seo", "marketing-seo", "seo"}
+	results := make(map[string]*models.ScannerResult, len(docs))
+
+	for id, doc := range docs {
+		raw, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		path := "job-content-mkt/" + id + "/results.json"
+		mem.files[path] = raw
+		results[id] = &models.ScannerResult{ScannerType: id, ResultsPath: path, Success: true}
+	}
+
+	job := &models.Job{ID: "job-content-mkt", ExpectedScanners: expected, ScannerResults: results}
+
+	key, total, err := aggregator.BuildAggregatedReport(ctx, job)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Kept: seo-missing-h1, marketing-seo-title-pixel-width, content-seo-thin-main-copy (3 issues).
+	// Suppressed: seo-title-length, seo-description-length (by marketing-seo), seo-thin-content x2 (by content-seo).
+	if total != 3 {
+		t.Fatalf("expected 3 deduplicated issues, got %d", total)
+	}
+
+	var out report.UnifiedReportV2
+	if unmarshalErr := json.Unmarshal(mem.files[key], &out); unmarshalErr != nil {
+		t.Fatal(unmarshalErr)
+	}
+
+	assertContentAndMarketingSuppressionReport(t, out)
+
+	// Restricted options on marketing-seo and content-seo preserve base seo fallbacks.
+	restrictedJob := &models.Job{
+		ID:               "job-content-mkt",
+		ExpectedScanners: expected,
+		ScannerResults:   results,
+		Config: models.JobConfig{
+			ScannerConfigs: map[string]map[string]any{
+				"marketing-seo": {"disabledRules": []string{"marketing-seo-title-pixel-width"}},
+				"content-seo":   {"disabledRules": []string{"content-seo-thin-main-copy"}},
+			},
+		},
+	}
+
+	_, restrictedTotal, err := aggregator.BuildAggregatedReport(ctx, restrictedJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if restrictedTotal != 7 {
+		t.Fatalf(
+			"expected all 7 issues retained when marketing-seo and content-seo are restricted, got %d",
+			restrictedTotal,
+		)
+	}
+}
+
+func authWallTestDocs(now time.Time) map[string]report.UnifiedReportV2 {
+	pages := []report.PageSummary{
+		{Id: "page-dashboard", Url: "https://example.com/dashboard", IssueCount: 1},
+		{Id: "page-billing", Url: "https://example.com/billing", IssueCount: 1},
+	}
+
+	scanners := []string{"axe", "content-seo", "marketing-seo", "seo"}
+	docs := make(map[string]report.UnifiedReportV2, len(scanners))
+
+	for _, s := range scanners {
+		sev := report.IssueSeverityInfo
+		if s == "content-seo" {
+			sev = report.IssueSeveritySerious
+		}
+
+		issues := []report.IssueDetail{
+			{
+				Id:          s + "-aw-dash",
+				Scanner:     s,
+				RuleId:      "auth-wall-detected",
+				Severity:    sev,
+				Title:       "Scan landed on a login page",
+				Description: "Login wall detected",
+				PageId:      "page-dashboard",
+				PageUrl:     "https://example.com/dashboard",
+				ScannerData: map[string]any{"final_url": "https://example.com/login"},
+			},
+		}
+		if s == "axe" || s == "seo" {
+			issues = append(issues, report.IssueDetail{
+				Id:          s + "-aw-bill",
+				Scanner:     s,
+				RuleId:      "auth-wall-detected",
+				Severity:    report.IssueSeverityInfo,
+				Title:       "Scan landed on a login page",
+				Description: "Login wall detected",
+				PageId:      "page-billing",
+				PageUrl:     "https://example.com/billing",
+			})
+		}
+
+		docs[s] = report.UnifiedReportV2{
+			Version:  reportVersion,
+			Meta:     report.ReportMeta{JobId: "job-authwall", ScannedAt: &now, CompletedAt: &now},
+			Pages:    pages,
+			Issues:   issues,
+			Scanners: []report.ScannerSummary{{Id: s, Status: report.ScannerStatusSuccess}},
+		}
+	}
+
+	return docs
+}
+
+func assertDeduplicatedAuthWallReport(t *testing.T, out report.UnifiedReportV2) {
+	t.Helper()
+
+	byPage := make(map[string]report.IssueDetail, len(out.Issues))
+	for _, issue := range out.Issues {
+		byPage[issue.PageId] = issue
+	}
+
+	dash, ok := byPage["page-dashboard"]
+	if !ok || dash.Severity != report.IssueSeveritySerious || dash.Scanner != "content-seo" {
+		t.Fatalf("expected highest-severity serious representative on page-dashboard, got %+v", dash)
+	}
+
+	rawDetected, ok := dash.ScannerData["detected_by_scanners"].([]any)
+	if !ok || len(rawDetected) != 4 {
+		t.Fatalf("expected 4 detected_by_scanners on page-dashboard, got %#v", dash.ScannerData["detected_by_scanners"])
+	}
+
+	for i, want := range []string{"axe", "content-seo", "marketing-seo", "seo"} {
+		if rawDetected[i] != want {
+			t.Fatalf("detected_by_scanners[%d] = %v, want %s", i, rawDetected[i], want)
+		}
+	}
+
+	bill, ok := byPage["page-billing"]
+	if !ok || bill.Severity != report.IssueSeverityInfo {
+		t.Fatalf("expected info auth-wall issue on page-billing, got %+v", bill)
+	}
+
+	billDetected, ok := bill.ScannerData["detected_by_scanners"].([]any)
+	if !ok || len(billDetected) != 2 || billDetected[0] != "axe" || billDetected[1] != "seo" {
+		t.Fatalf("expected [axe, seo] on page-billing, got %#v", bill.ScannerData["detected_by_scanners"])
+	}
+}
+
+func TestDeduplicateAuthWallIssuesPerPage(t *testing.T) {
+	ctx := context.Background()
+	mem := newMemoryFiles()
+	aggregator := New(mem)
+	docs := authWallTestDocs(time.Now().UTC())
+
+	expected := make([]string, 0, len(docs))
+	results := make(map[string]*models.ScannerResult, len(docs))
+
+	for id, doc := range docs {
+		raw, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		path := "job-authwall/" + id + "/results.json"
+		mem.files[path] = raw
+		results[id] = &models.ScannerResult{ScannerType: id, ResultsPath: path, Success: true}
+		expected = append(expected, id)
+	}
+
+	job := &models.Job{ID: "job-authwall", ExpectedScanners: expected, ScannerResults: results}
+
+	key, total, err := aggregator.BuildAggregatedReport(ctx, job)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if total != 2 {
+		t.Fatalf("expected 1 auth-wall issue per page (2 total), got %d", total)
+	}
+
+	var out report.UnifiedReportV2
+	if unmarshalErr := json.Unmarshal(mem.files[key], &out); unmarshalErr != nil {
+		t.Fatal(unmarshalErr)
+	}
+
+	assertDeduplicatedAuthWallReport(t, out)
+}

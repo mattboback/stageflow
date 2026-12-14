@@ -31,8 +31,8 @@ func TestJobMemoryFitsBudget(t *testing.T) {
 		fallbackTotal += scanner.MaxMemoryMB
 	}
 
-	if fallbackTotal != 10112 {
-		t.Fatalf("expected 8-scanner worst-case fallback 10112 MB, got %d MB", fallbackTotal)
+	if fallbackTotal != 10240 {
+		t.Fatalf("expected 9-scanner worst-case fallback 10240 MB, got %d MB", fallbackTotal)
 	}
 
 	if fallbackTotal > jobMemoryBudgetMB {

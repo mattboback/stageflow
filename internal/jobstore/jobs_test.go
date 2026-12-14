@@ -648,7 +648,7 @@ func mustClaimJobWithID(t *testing.T, d *Database, wantID string) *models.Job {
 	return claimed
 }
 
-func TestIsDOMSuiteScannerIncludesAllSevenPlaywrightScanners(t *testing.T) {
+func TestIsDOMSuiteScannerIncludesAllEightPlaywrightScanners(t *testing.T) {
 	domCount := 0
 
 	for _, id := range scannercatalog.IDs() {
@@ -662,8 +662,8 @@ func TestIsDOMSuiteScannerIncludesAllSevenPlaywrightScanners(t *testing.T) {
 		}
 	}
 
-	if domCount != 7 {
-		t.Fatalf("expected 7 DOM suite scanners, got %d", domCount)
+	if domCount != 8 {
+		t.Fatalf("expected 8 DOM suite scanners, got %d", domCount)
 	}
 }
 
@@ -672,7 +672,7 @@ func TestClaimNextWithBudgetConcurrentLightweightAndFiveScannerOverlap(t *testin
 	ctx := context.Background()
 	allScanners := scannercatalog.IDs()
 
-	// (a) Two lightweight SEO-only jobs (640 MB + 640 MB) claim concurrently.
+	// (a) Two lightweight SEO-only jobs (512 MB + 512 MB) claim concurrently.
 	admitModulesJob(t, d, "seo-1", []string{"seo"})
 	admitModulesJob(t, d, "seo-2", []string{"seo"})
 
@@ -689,7 +689,7 @@ func TestClaimNextWithBudgetConcurrentLightweightAndFiveScannerOverlap(t *testin
 		}
 	}
 
-	// (b) & (c) Two full 8-scanner jobs (5632 MB each): second waits until first's 7-scanner DOM suite settles.
+	// (b) & (c) Two full 9-scanner jobs (5632 MB each): second waits until first's 8-scanner DOM suite settles.
 	admitModulesJob(t, d, "full-1", allScanners)
 	admitModulesJob(t, d, "full-2", allScanners)
 
@@ -702,9 +702,10 @@ func TestClaimNextWithBudgetConcurrentLightweightAndFiveScannerOverlap(t *testin
 		t.Fatalf("expected full-2 to wait while 5632 MB is reserved, got %#v (%v)", overBudget, err)
 	}
 
-	// Settle the 7 DOM scanners (3584 MB freed, leaving only lighthouse = 2048 MB).
+	// Settle the 8 DOM scanners (3584 MB freed, leaving only lighthouse = 2048 MB).
 	settleScannersSuccess(t, d, "full-1", []string{
 		"axe",
+		"content-seo",
 		"link-checker",
 		"marketing-seo",
 		"schema-seo",

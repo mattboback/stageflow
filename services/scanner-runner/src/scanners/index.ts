@@ -1,4 +1,5 @@
 export { AxeScanner } from './axe';
+export { ContentSEOScanner } from './content-seo';
 export { LighthouseScanner } from './lighthouse';
 export { LinkCheckerScanner } from './link-checker';
 export { MarketingSEOScanner } from './marketing-seo';

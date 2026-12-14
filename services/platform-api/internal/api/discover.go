@@ -26,10 +26,10 @@ const (
 	discoveryMaxBodyBytes  = 5 << 20
 	discoveryMaxRedirects  = 5
 	discoveryMaxOriginHops = 2
-	discoveryMaxSitemaps   = 10
-	discoveryMaxCrawlPages = 30
+	discoveryMaxSitemaps   = 25
+	discoveryMaxCrawlPages = 120
 	discoveryConcurrency   = 6
-	discoveryCrawlDepth    = 2
+	discoveryCrawlDepth    = 4
 	discoveryMaxCandidates = 1000
 	discoveryMaxWarnings   = 20
 	discoveryUserAgent     = "StageFlow-Discovery/1.0 (+https://stageflow.org)"
@@ -649,7 +649,7 @@ func (d *discoverer) acceptRemainingSitemapCandidates(accepted map[string]bool) 
 	}
 
 	if hasRemainingCrawl {
-		d.stop("page_limit", "Discovery reached its 30 HTML-page fetch limit.")
+		d.stop("page_limit", fmt.Sprintf("Discovery reached its %d HTML-page fetch limit.", discoveryMaxCrawlPages))
 	}
 }
 

@@ -27,3 +27,23 @@ export interface LinkCheckResult {
 	/** Outer HTML snippet of the originating `<a ...>` element. */
 	html?: string;
 }
+
+export interface FragmentLinkInfo {
+	href: string;
+	targetUrlWithoutHash: string;
+	fragment: string;
+	isSamePage: boolean;
+	isInternal: boolean;
+	selector: string;
+	html: string;
+}
+
+export interface BrokenFragmentOccurrence {
+	href: string;
+	targetUrl: string;
+	targetPageUrl: string;
+	fragment: string;
+	isSamePage: boolean;
+	selector: string;
+	html: string;
+}

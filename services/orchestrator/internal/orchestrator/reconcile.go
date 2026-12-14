@@ -333,7 +333,7 @@ func (o *Orchestrator) finalizeExtractedProvenance(
 		data,
 		&provenance,
 	); decodeErr != nil || provenance.JobID != job.ID || len(provenance.Pages) == 0 ||
-		len(provenance.Pages) > 100 {
+		len(provenance.Pages) > maxJobPages {
 		return o.failAndCleanup(ctx, job, "extraction", "extractor published invalid page coverage")
 	}
 

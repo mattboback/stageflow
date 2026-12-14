@@ -200,6 +200,7 @@ func assertDOMSuiteLaunchPlan(t *testing.T, suite *ScannerLaunchPlan) {
 
 	wantDOM := []string{
 		"axe",
+		"content-seo",
 		"link-checker",
 		"marketing-seo",
 		"schema-seo",
@@ -207,7 +208,7 @@ func assertDOMSuiteLaunchPlan(t *testing.T, suite *ScannerLaunchPlan) {
 		"seo",
 		"sitemap-seo",
 	}
-	wantJoined := "axe,link-checker,marketing-seo,schema-seo,security-headers,seo,sitemap-seo"
+	wantJoined := "axe,content-seo,link-checker,marketing-seo,schema-seo,security-headers,seo,sitemap-seo"
 
 	if suite.Name != "scanner-dom-suite-job-suite" || !reflect.DeepEqual(suite.Scanners, wantDOM) {
 		t.Fatalf("unexpected dom-suite plan: %+v", suite)
@@ -231,8 +232,8 @@ func assertDOMSuiteLaunchPlan(t *testing.T, suite *ScannerLaunchPlan) {
 		t.Fatalf("unexpected dom-suite limits: %+v", suite.ResourceLimits)
 	}
 
-	if len(suite.Volumes) != 9 {
-		t.Fatalf("len(suite.Volumes) = %d, want 9 (/job, /out/.shared + 7 scanner dirs)", len(suite.Volumes))
+	if len(suite.Volumes) != 10 {
+		t.Fatalf("len(suite.Volumes) = %d, want 10 (/job, /out/.shared + 8 scanner dirs)", len(suite.Volumes))
 	}
 }
 

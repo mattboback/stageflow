@@ -264,7 +264,7 @@ func matchesAccessibilityCategory(rawCat, scanner string) bool {
 
 func isSEOScanner(scanner string) bool {
 	switch scanner {
-	case "seo", "marketing-seo", "schema-seo", "sitemap-seo":
+	case "seo", "content-seo", "marketing-seo", "schema-seo", "sitemap-seo":
 		return true
 	default:
 		return false
@@ -283,6 +283,10 @@ func matchesSEOCategory(rawCat, scanner string) bool {
 		"social",
 		"technical",
 		"content",
+		"content-seo",
+		"link-graph",
+		"eeat",
+		"authority",
 		"images",
 		"structured-data",
 		"indexing",

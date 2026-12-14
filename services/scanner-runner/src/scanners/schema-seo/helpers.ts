@@ -1,5 +1,5 @@
 import type { IssueRemediation } from '@stageflow/contracts-report';
-import type { SchemaCheckNode } from './types';
+import type { FlattenedSchemaEntity, SchemaCheckNode } from './types';
 
 const LOCAL_BUSINESS_TYPES = new Set([
 	'LocalBusiness',
@@ -252,6 +252,38 @@ export function asNonEmptyString(value: unknown): string | undefined {
 	}
 	const trimmed = value.trim();
 	return trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function parseFiniteNumber(value: unknown): number | null {
+	if (typeof value === 'number') {
+		return Number.isFinite(value) ? value : null;
+	}
+	if (typeof value === 'string') {
+		const trimmed = value.trim();
+		if (!trimmed) {
+			return null;
+		}
+		const parsed = Number(trimmed);
+		return Number.isFinite(parsed) ? parsed : null;
+	}
+	return null;
+}
+
+export function extractFailingEntityIds(entities: readonly FlattenedSchemaEntity[]): string[] {
+	if (entities.length === 0) {
+		return [];
+	}
+	const ids: string[] = [];
+	for (const item of entities) {
+		const effectiveId = item.id ?? item.ownerId;
+		if (!effectiveId) {
+			return [];
+		}
+		if (!ids.includes(effectiveId)) {
+			ids.push(effectiveId);
+		}
+	}
+	return ids.sort();
 }
 
 export function isInternationalPhoneFormat(raw: string): boolean {

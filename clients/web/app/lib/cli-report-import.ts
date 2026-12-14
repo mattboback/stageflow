@@ -4,6 +4,7 @@ import type { UnifiedReport } from './types/unified-report';
 
 const DEFAULT_SCANNERS = [
 	'axe',
+	'content-seo',
 	'lighthouse',
 	'link-checker',
 	'marketing-seo',

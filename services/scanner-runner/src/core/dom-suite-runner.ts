@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import sharp from 'sharp';
 
 import type { AxeScanner } from '../scanners/axe';
+import type { ContentSEOScanner } from '../scanners/content-seo';
 import type { LinkCheckerScanner } from '../scanners/link-checker';
 import type { LinkCheckResult } from '../scanners/link-checker/types';
 import type { MarketingSEOScanner } from '../scanners/marketing-seo';
@@ -51,7 +52,7 @@ import {
 } from './auth-hydrator';
 import { detectAuthWall } from './auth-wall';
 import { BrowserManager } from './browser-manager';
-import { enforceOutputBudget } from './output-budget';
+import { enforceOutputBudget, MAX_DOM_SUITE_OUTPUT_BYTES } from './output-budget';
 import { PageIterator } from './page-iterator';
 import {
 	createLiteralRedactor,
@@ -87,6 +88,7 @@ import { WebServerFormatter } from './web-server-formatter';
 
 export const DOM_SUITE_SCANNER_IDS = [
 	'axe',
+	'content-seo',
 	'link-checker',
 	'marketing-seo',
 	'schema-seo',
@@ -219,12 +221,15 @@ export class DomSuiteRunner {
 		const screenshotsCfg = loadAxeScreenshotConfig();
 		const screenshotsEnabled = screenshotsCfg.screenshotsEnabled;
 		const hasAxe = constituents.some((c) => c.id === 'axe');
+		const requiresImages = constituents.some(
+			(c) => c.id === 'content-seo' || c.id === 'marketing-seo' || c.id === 'seo'
+		);
 		const primaryScannerId = hasAxe ? 'axe' : firstConstituent.id;
 
 		const browserConfig: ScannerConfig['browser'] = {
 			...baseConfig.browser,
 			deviceScaleFactor: screenshotsEnabled ? 1.5 : 1,
-			blockNonVisualAssets: !hasAxe || !screenshotsEnabled
+			blockNonVisualAssets: !requiresImages && (!hasAxe || !screenshotsEnabled)
 		};
 
 		const suiteConfig: ScannerConfig = {
@@ -248,8 +253,16 @@ export class DomSuiteRunner {
 
 			if (item.id === 'axe') {
 				(item.scanner as AxeScanner).configureOptions(item.options);
+			} else if (item.id === 'content-seo') {
+				const contentScanner = item.scanner as ContentSEOScanner;
+				contentScanner.resetState();
+				contentScanner.setSharedLinkCache(sharedLinkCache);
 			} else if (item.id === 'link-checker') {
-				(item.scanner as LinkCheckerScanner).setSharedLinkCache(sharedLinkCache);
+				const linkScanner = item.scanner as LinkCheckerScanner;
+				if (typeof linkScanner.resetState === 'function') {
+					linkScanner.resetState();
+				}
+				linkScanner.setSharedLinkCache(sharedLinkCache);
 			} else if (item.id === 'seo') {
 				const seoScanner = item.scanner as SEOScanner;
 				seoScanner.resetState();
@@ -299,8 +312,15 @@ export class DomSuiteRunner {
 			});
 			const pageIterationMs = Date.now() - pageIterStart;
 
-			// Post-page hooks (cross-page entity graphs, social cards, canonical probes, crawler/sitemap files)
-			const finalizableIds = ['seo', 'schema-seo', 'marketing-seo', 'sitemap-seo'] as const;
+			// Post-page hooks (cross-page entity graphs, social cards, canonical probes, crawler/sitemap files, fragment anchors)
+			const finalizableIds = [
+				'seo',
+				'content-seo',
+				'schema-seo',
+				'marketing-seo',
+				'sitemap-seo',
+				'link-checker'
+			] as const;
 			await Promise.all(
 				finalizableIds.map(async (id) => {
 					const state = states.get(id);
@@ -355,7 +375,7 @@ export class DomSuiteRunner {
 			}
 			const writeResultsMs = Date.now() - writeStart;
 
-			await enforceOutputBudget(suiteConfig.resultsDir);
+			await enforceOutputBudget(suiteConfig.resultsDir, { maxBytes: MAX_DOM_SUITE_OUTPUT_BYTES });
 
 			const timing = buildScanTiming({
 				totalMs: Date.now() - runStartedMs,
@@ -497,7 +517,10 @@ export class DomSuiteRunner {
 					redact
 				}).then(async (scannerMap) => {
 					perPageResultsByIndex.set(index, scannerMap);
-					await enforceOutputBudget(suiteConfig.resultsDir, { minIntervalMs: 1_000 });
+					await enforceOutputBudget(suiteConfig.resultsDir, {
+						minIntervalMs: 1_000,
+						maxBytes: MAX_DOM_SUITE_OUTPUT_BYTES
+					});
 					for (const [scannerId, state] of states) {
 						const res = scannerMap.get(scannerId);
 						if (res) {
@@ -737,6 +760,7 @@ export class DomSuiteRunner {
 
 				const concurrentPassIds: DomSuiteScannerId[] = [
 					'seo',
+					'content-seo',
 					'schema-seo',
 					'marketing-seo',
 					'sitemap-seo',
@@ -905,6 +929,11 @@ export class DomSuiteRunner {
 					skipSettle: true
 				});
 				scannerViolations.set('seo', issuesToPageOverviewViolations(res.issues));
+			} else if (scannerId === 'content-seo') {
+				res = await (state.scanner as ContentSEOScanner).scanPage(scanContext, {
+					skipSettle: true
+				});
+				scannerViolations.set('content-seo', issuesToPageOverviewViolations(res.issues));
 			} else if (scannerId === 'schema-seo') {
 				res = await (state.scanner as SchemaSEOScanner).scanPage(scanContext, {
 					skipSettle: true

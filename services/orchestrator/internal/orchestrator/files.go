@@ -20,8 +20,11 @@ import (
 	"github.com/mattboback/stageflow/services/orchestrator/internal/podman"
 )
 
-const maxOutcomeBytes = 1 << 20
-const maxProgressBytes = 8 << 20
+const (
+	maxOutcomeBytes  = 1 << 20
+	maxProgressBytes = 8 << 20
+	maxJobPages      = 250
+)
 
 type scannerOutcome struct {
 	Status       string `json:"status"`
@@ -106,7 +109,7 @@ func (o *Orchestrator) readOutcome(id, name string) (*scannerOutcome, error) {
 		return nil, errors.New("invalid outcome status")
 	}
 
-	if len(out.Error) > 4096 || out.PagesScanned < 0 || out.PagesScanned > 100 {
+	if len(out.Error) > 4096 || out.PagesScanned < 0 || out.PagesScanned > maxJobPages {
 		return nil, errors.New("invalid outcome counts")
 	}
 
@@ -137,7 +140,7 @@ func parseProgressLines(data []byte) (int, int, error) {
 			continue
 		}
 
-		if entry.Pages < 0 || entry.Total < 1 || entry.Total > 100 || entry.Pages > entry.Total {
+		if entry.Pages < 0 || entry.Total < 1 || entry.Total > maxJobPages || entry.Pages > entry.Total {
 			continue
 		}
 

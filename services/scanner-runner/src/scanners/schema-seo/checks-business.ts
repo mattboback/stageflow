@@ -2,6 +2,8 @@ import {
 	asNonEmptyString,
 	buildSchemaNodes,
 	cleanPageUrl,
+	extractFailingEntityIds,
+	extractNormalizedTypes,
 	formatSuggestedE164Phone,
 	hasNonEmptyValue,
 	isInternationalPhoneFormat,
@@ -9,7 +11,8 @@ import {
 	isOrganizationOrLocalBusinessType,
 	isPhoneBearingType,
 	isServiceType,
-	jsonLdRemediation
+	jsonLdRemediation,
+	parseFiniteNumber
 } from './helpers';
 import type { FlattenedSchemaEntity, PageSchemaData, SchemaCheck } from './types';
 
@@ -86,6 +89,164 @@ function summarizeEntitySnippet(item: FlattenedSchemaEntity, extraKeys: string[]
 		}
 	}
 	return JSON.stringify(subset, null, 2);
+}
+
+function collectSearchActionEntities(entities: FlattenedSchemaEntity[]): FlattenedSchemaEntity[] {
+	const searchActions: FlattenedSchemaEntity[] = [];
+	const seenActionObjs = new WeakSet();
+
+	for (const ent of entities) {
+		if (ent.types.includes('SearchAction') && !seenActionObjs.has(ent.entity)) {
+			seenActionObjs.add(ent.entity);
+			searchActions.push(ent);
+		}
+		if (!ent.types.includes('WebSite') || !hasNonEmptyValue(ent.entity.potentialAction)) {
+			continue;
+		}
+		const actions: unknown[] = Array.isArray(ent.entity.potentialAction)
+			? ent.entity.potentialAction
+			: [ent.entity.potentialAction];
+		for (const rawAct of actions) {
+			if (!rawAct || typeof rawAct !== 'object' || Array.isArray(rawAct)) {
+				continue;
+			}
+			const actObj = rawAct as Record<string, unknown>;
+			const actTypes = extractNormalizedTypes(actObj);
+			if (actTypes.includes('SearchAction') && !seenActionObjs.has(actObj)) {
+				seenActionObjs.add(actObj);
+				const inheritedId = ent.id ?? ent.ownerId;
+				searchActions.push({
+					types: actTypes,
+					...(inheritedId ? { ownerId: inheritedId } : {}),
+					entity: actObj,
+					isTopLevel: false,
+					selector: ent.selector,
+					html: ent.html
+				});
+			}
+		}
+	}
+
+	return searchActions;
+}
+
+function validateGeoAndContactEntities(params: {
+	geoCoords: FlattenedSchemaEntity[];
+	geoCircles: FlattenedSchemaEntity[];
+	contactPoints: FlattenedSchemaEntity[];
+	problems: string[];
+	failingEntities: FlattenedSchemaEntity[];
+}): void {
+	const { geoCoords, geoCircles, contactPoints, problems, failingEntities } = params;
+
+	for (const geo of geoCoords) {
+		const lat = parseFiniteNumber(geo.entity.latitude);
+		const lng = parseFiniteNumber(geo.entity.longitude);
+		const beforeLen = problems.length;
+		if (lat === null || lng === null) {
+			problems.push('GeoCoordinates is missing valid numeric "latitude" and/or "longitude"');
+		} else {
+			if (lat < -90 || lat > 90) {
+				problems.push(`GeoCoordinates "latitude" (${lat}) is outside [-90, 90]`);
+			}
+			if (lng < -180 || lng > 180) {
+				problems.push(`GeoCoordinates "longitude" (${lng}) is outside [-180, 180]`);
+			}
+		}
+		if (problems.length > beforeLen) {
+			failingEntities.push(geo);
+		}
+	}
+
+	for (const circle of geoCircles) {
+		const beforeLen = problems.length;
+		if (!hasNonEmptyValue(circle.entity.geoMidpoint)) {
+			problems.push('GeoCircle is missing required "geoMidpoint"');
+		}
+		const radiusNum = parseFiniteNumber(circle.entity.geoRadius);
+		if (!hasNonEmptyValue(circle.entity.geoRadius) || (radiusNum !== null && radiusNum <= 0)) {
+			problems.push('GeoCircle is missing required "geoRadius"');
+		}
+		if (problems.length > beforeLen) {
+			failingEntities.push(circle);
+		}
+	}
+
+	for (const cp of contactPoints) {
+		const beforeLen = problems.length;
+		if (!asNonEmptyString(cp.entity.contactType)) {
+			problems.push('ContactPoint is missing required "contactType"');
+		}
+		const hasMethod =
+			hasNonEmptyValue(cp.entity.telephone) ||
+			hasNonEmptyValue(cp.entity.email) ||
+			hasNonEmptyValue(cp.entity.url);
+		if (!hasMethod) {
+			problems.push(
+				'ContactPoint is missing all contact methods ("telephone", "email", and "url")'
+			);
+		}
+		if (problems.length > beforeLen) {
+			failingEntities.push(cp);
+		}
+	}
+}
+
+function validateSearchActionEntity(sa: FlattenedSchemaEntity): string[] {
+	const problems: string[] = [];
+	const rawTarget: unknown = Array.isArray(sa.entity.target)
+		? sa.entity.target[0]
+		: sa.entity.target;
+	let targetTemplate: string | undefined;
+	if (typeof rawTarget === 'string') {
+		targetTemplate = asNonEmptyString(rawTarget);
+	} else if (rawTarget && typeof rawTarget === 'object' && !Array.isArray(rawTarget)) {
+		const tObj = rawTarget as Record<string, unknown>;
+		targetTemplate = asNonEmptyString(tObj.urlTemplate) ?? asNonEmptyString(tObj.url);
+	}
+	targetTemplate ??= asNonEmptyString(sa.entity.urlTemplate);
+
+	const placeholders: string[] = [];
+	if (targetTemplate) {
+		const placeholderRegex = /\{([A-Za-z0-9_.-]+)\}/g;
+		let m: RegExpExecArray | null;
+		while ((m = placeholderRegex.exec(targetTemplate)) !== null) {
+			if (m[1]) {
+				placeholders.push(m[1]);
+			}
+		}
+	}
+
+	if (!targetTemplate) {
+		problems.push('SearchAction is missing "target" URL template (or "urlTemplate")');
+	} else if (placeholders.length === 0) {
+		problems.push(
+			`SearchAction target "${targetTemplate}" lacks a "{search_term_string}" placeholder variable`
+		);
+	}
+
+	const rawQi = sa.entity['query-input'] ?? sa.entity.queryInput;
+	let queryInputVar: string | undefined;
+	if (typeof rawQi === 'string') {
+		const nameMatch = /\bname\s*=\s*["']?([A-Za-z0-9_.-]+)["']?/i.exec(rawQi);
+		if (nameMatch?.[1]) {
+			queryInputVar = nameMatch[1];
+		} else if (/^[A-Za-z0-9_.-]+$/.test(rawQi.trim())) {
+			queryInputVar = rawQi.trim();
+		}
+	} else if (rawQi && typeof rawQi === 'object' && !Array.isArray(rawQi)) {
+		queryInputVar = asNonEmptyString((rawQi as Record<string, unknown>).valueName);
+	}
+
+	if (!queryInputVar) {
+		problems.push('SearchAction is missing "query-input" variable declaration');
+	} else if (placeholders.length > 0 && !placeholders.includes(queryInputVar)) {
+		problems.push(
+			`SearchAction query-input "${queryInputVar}" does not match target placeholder "{${placeholders[0]}}"`
+		);
+	}
+
+	return problems;
 }
 
 export const BUSINESS_SCHEMA_CHECKS: SchemaCheck[] = [
@@ -184,11 +345,13 @@ export const BUSINESS_SCHEMA_CHECKS: SchemaCheck[] = [
 				failing.map((f) => f.entity),
 				'Include streetAddress and postalCode on LocalBusiness.address, or use Organization + areaServed for non-storefront service-area businesses.'
 			);
+			const entityIds = extractFailingEntityIds(failing.map((f) => f.entity));
 
 			return {
 				passed: false,
 				message: `${primaryType} "${businessName}" has address missing ${first.missingFields.join(' and ')}. Google LocalBusiness Rich Results requires a full PostalAddress with streetAddress and postalCode for storefronts; pure service-area businesses without a public storefront should either include their registered streetAddress/postalCode or use Organization with areaServed.`,
 				details: {
+					...(entityIds.length > 0 ? { entityIds } : {}),
 					entities: failing.map((f) => ({
 						name: f.entity.name ?? null,
 						types: f.entity.types,
@@ -273,11 +436,13 @@ export const BUSINESS_SCHEMA_CHECKS: SchemaCheck[] = [
 				failing.map((f) => f.entity),
 				`Add missing LocalBusiness recommended properties: ${first.missingProperties.join(', ')}.`
 			);
+			const entityIds = extractFailingEntityIds(failing.map((f) => f.entity));
 
 			return {
 				passed: false,
 				message: `${primaryType} "${businessName}" omits Google-recommended Rich Result properties: ${first.missingProperties.join(', ')}.`,
 				details: {
+					...(entityIds.length > 0 ? { entityIds } : {}),
 					entities: failing.map((f) => ({
 						name: f.entity.name ?? null,
 						types: f.entity.types,
@@ -367,11 +532,13 @@ export const BUSINESS_SCHEMA_CHECKS: SchemaCheck[] = [
 				invalidPhones.map((p) => p.entity),
 				`Change telephone "${first.rawPhone}" to international E.164 format "${first.suggestedE164}".`
 			);
+			const entityIds = extractFailingEntityIds(invalidPhones.map((p) => p.entity));
 
 			return {
 				passed: false,
 				message: `${primaryType} telephone "${first.rawPhone}" is missing an international country prefix. Google recommends E.164 / "+country" format such as "${first.suggestedE164}".`,
 				details: {
+					...(entityIds.length > 0 ? { entityIds } : {}),
 					invalidPhones: invalidPhones.map((p) => ({
 						entityName: p.entity.name ?? null,
 						entityType: p.entity.types[0] ?? 'Thing',
@@ -440,11 +607,13 @@ export const BUSINESS_SCHEMA_CHECKS: SchemaCheck[] = [
 				missing,
 				'Add a sameAs array of official profile URLs for Knowledge Graph entity reconciliation.'
 			);
+			const entityIds = extractFailingEntityIds(missing);
 
 			return {
 				passed: false,
 				message: `${primaryType} "${entityName}" omits a valid sameAs profile list. Linking official profiles (Google Business Profile, LinkedIn, BBB/industry directories) helps Google reconcile your Knowledge Graph entity.`,
 				details: {
+					...(entityIds.length > 0 ? { entityIds } : {}),
 					entitiesMissingSameAs: missing.map((m) => ({
 						name: m.name ?? null,
 						types: m.types,
@@ -588,11 +757,13 @@ export const BUSINESS_SCHEMA_CHECKS: SchemaCheck[] = [
 				failing.map((f) => f.entity),
 				`Add missing Service properties: ${first.missingFields.join(', ')}.`
 			);
+			const entityIds = extractFailingEntityIds(failing.map((f) => f.entity));
 
 			return {
 				passed: false,
 				message: `Service "${serviceName}" is missing recommended completeness properties: ${first.missingFields.join(', ')}.`,
 				details: {
+					...(entityIds.length > 0 ? { entityIds } : {}),
 					incompleteServices: failing.map((f) => ({
 						name: f.entity.name ?? null,
 						types: f.entity.types,
@@ -623,6 +794,95 @@ export const BUSINESS_SCHEMA_CHECKS: SchemaCheck[] = [
 							areaServed: first.entity.entity.areaServed ?? {
 								'@type': 'AdministrativeArea',
 								name: 'Greater Toronto Area'
+							}
+						},
+						null,
+						2
+					)
+				})
+			};
+		}
+	},
+	{
+		id: 'geo-and-contactpoint',
+		title: 'Invalid GeoCoordinates, GeoCircle, ContactPoint, or SearchAction Schema',
+		severity: 'minor',
+		category: 'structured-data',
+		helpUrl: 'https://schema.org/ContactPoint',
+		howToFix:
+			'Provide valid numeric latitude [-90, 90] and longitude [-180, 180] on GeoCoordinates, geoMidpoint and geoRadius on GeoCircle, contactType plus telephone/email/url on ContactPoint, and a matching {placeholder} URL template + query-input on WebSite SearchAction.',
+		check: (data: PageSchemaData) => {
+			const geoCoords = data.entities.filter((e) => e.types.includes('GeoCoordinates'));
+			const geoCircles = data.entities.filter((e) => e.types.includes('GeoCircle'));
+			const contactPoints = data.entities.filter((e) => e.types.includes('ContactPoint'));
+			const searchActions = collectSearchActionEntities(data.entities);
+
+			if (
+				geoCoords.length === 0 &&
+				geoCircles.length === 0 &&
+				contactPoints.length === 0 &&
+				searchActions.length === 0
+			) {
+				return null;
+			}
+
+			const problems: string[] = [];
+			const failingEntities: FlattenedSchemaEntity[] = [];
+
+			validateGeoAndContactEntities({
+				geoCoords,
+				geoCircles,
+				contactPoints,
+				problems,
+				failingEntities
+			});
+
+			for (const sa of searchActions) {
+				const saProblems = validateSearchActionEntity(sa);
+				if (saProblems.length > 0) {
+					problems.push(...saProblems);
+					failingEntities.push(sa);
+				}
+			}
+
+			if (problems.length === 0) {
+				return { passed: true, message: '' };
+			}
+
+			const uniqueProblems = [...new Set(problems)];
+			const nodes = buildSchemaNodes(
+				failingEntities,
+				'Fix GeoCoordinates, GeoCircle, ContactPoint, or SearchAction properties.'
+			);
+			const entityIds = extractFailingEntityIds(failingEntities);
+			const baseOrigin = (() => {
+				try {
+					return new URL(data.url).origin;
+				} catch {
+					return 'https://www.example.com';
+				}
+			})();
+
+			return {
+				passed: false,
+				message: `Structured data construct validation failed: ${uniqueProblems.slice(0, 4).join('; ')}.`,
+				details: {
+					...(entityIds.length > 0 ? { entityIds } : {}),
+					problems: uniqueProblems
+				},
+				...(nodes.length > 0 ? { nodes, scope: 'element' } : { scope: 'page' }),
+				remediation: jsonLdRemediation({
+					summary:
+						'Ensure GeoCoordinates, GeoCircle, ContactPoint, and SearchAction declare complete, valid Schema.org properties.',
+					afterCode: JSON.stringify(
+						{
+							'@context': 'https://schema.org',
+							'@type': 'WebSite',
+							url: `${baseOrigin}/`,
+							potentialAction: {
+								'@type': 'SearchAction',
+								target: `${baseOrigin}/search?q={search_term_string}`,
+								'query-input': 'required name=search_term_string'
 							}
 						},
 						null,

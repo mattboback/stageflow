@@ -6,7 +6,7 @@ import { VerifyFindingDialog } from '../components/report/VerifyFindingDialog';
 import { loadAllScansFixture } from '../test/load-fixture';
 import type { IssueDetail } from '../lib/types/unified-report';
 
-vi.mock('../lib/scan-policy', () => ({ MAX_SCAN_PAGES: 25, ZIP_UPLOAD_ENABLED: false }));
+vi.mock('../lib/scan-policy', () => ({ MAX_SCAN_PAGES: 100, ZIP_UPLOAD_ENABLED: false }));
 vi.mock('../lib/api/client', async (original) => ({
 	...(await original<typeof import('../lib/api/client')>()),
 	fetchScanners: vi.fn().mockResolvedValue({ scanners: [], categories: [] })
@@ -23,11 +23,16 @@ it('hides ZIP upload from hosted configuration', () => {
 	// With URL the only target type, there is no toggle to show.
 	expect(screen.queryByRole('group', { name: 'Target type' })).toBeNull();
 	expect(screen.queryByLabelText(/ZIP archive/i)).toBeNull();
-	expect(screen.getByText('Add up to 25 public URLs to scan.')).toBeTruthy();
+	expect(
+		screen.getByText(
+			'Scan up to 100 public URLs, choose the scanners you need, and run. No account, no install.'
+		)
+	).toBeTruthy();
+	expect(screen.getByText('Add up to 100 public URLs to scan.')).toBeTruthy();
 	expect(
 		screen.getByRole('button', {
 			name: 'Find pages on this site to scan',
-			description: 'Then pick up to 25 to scan.'
+			description: 'Then pick up to 100 to scan.'
 		})
 	).toBeTruthy();
 });

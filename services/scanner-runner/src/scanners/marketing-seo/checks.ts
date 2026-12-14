@@ -63,6 +63,33 @@ const LEGAL_SLUGS = new Set([
 	'terms-of-service'
 ]);
 
+const SLUG_ACRONYM_EXPANSIONS: Record<string, readonly (readonly string[])[]> = {
+	faq: [
+		['frequently', 'asked', 'questions'],
+		['common', 'questions']
+	],
+	faqs: [
+		['frequently', 'asked', 'questions'],
+		['common', 'questions']
+	],
+	cctv: [
+		['video', 'surveillance'],
+		['security', 'camera']
+	],
+	hvac: [
+		['heating', 'cooling'],
+		['heating', 'ventilation']
+	],
+	av: [['audio', 'visual'], ['audiovisual']],
+	b2b: [['business', 'business'], ['commercial'], ['enterprise']],
+	seo: [
+		['search', 'engine', 'optimization'],
+		['search', 'engine', 'optimisation']
+	],
+	ai: [['artificial', 'intelligence']],
+	api: [['application', 'programming', 'interface']]
+};
+
 function buildNodes(
 	items: { selector?: string; html?: string }[],
 	failureSummary?: string
@@ -183,7 +210,28 @@ export function findMissingSlugTokens(tokens: string[], text: string): string[] 
 		.split(/\s+/)
 		.filter(Boolean);
 	const wordSet = new Set(words);
-	const stemSet = new Set(words.map(stemToken));
+	const stemmedWords = words.map(stemToken);
+	const stemSet = new Set(stemmedWords);
+
+	const matchesExpansionPhrase = (phrase: readonly string[]): boolean => {
+		const requiredCounts = new Map<string, number>();
+		for (const term of phrase) {
+			const termStem = stemToken(term);
+			requiredCounts.set(termStem, (requiredCounts.get(termStem) ?? 0) + 1);
+		}
+		for (const [reqStem, needed] of requiredCounts) {
+			let actual = 0;
+			for (const [idx, w] of words.entries()) {
+				if (w === reqStem || stemmedWords[idx] === reqStem) {
+					actual += 1;
+				}
+			}
+			if (actual < needed) {
+				return false;
+			}
+		}
+		return true;
+	};
 
 	return tokens.filter((tok) => {
 		if (wordSet.has(tok)) {
@@ -191,6 +239,10 @@ export function findMissingSlugTokens(tokens: string[], text: string): string[] 
 		}
 		const stem = stemToken(tok);
 		if (stemSet.has(stem) || wordSet.has(stem)) {
+			return false;
+		}
+		const expansions = SLUG_ACRONYM_EXPANSIONS[tok];
+		if (expansions?.some(matchesExpansionPhrase)) {
 			return false;
 		}
 		return !words.some((w) => w.length >= 4 && stem.length >= 4 && w.startsWith(stem));
@@ -805,6 +857,120 @@ export const MARKETING_SEO_CHECKS: MarketingCheck[] = [
 					summary: 'Replace generic "learn more" / "click here" anchors with specific topic text.',
 					...(firstGeneric ? { beforeCode: firstGeneric.html } : {}),
 					afterCode: `<a href="${escapeHtmlAttr(firstGeneric?.href ?? '/services')}">Explore ${escapeHtmlText(firstGeneric?.href.split('/').filter(Boolean).pop()?.replace(/-/g, ' ') ?? 'related services')}</a>`
+				})
+			};
+		}
+	},
+	{
+		id: 'lead-form-friction',
+		title: 'Lead Capture Form Mobile Input & Conversion Friction',
+		severity: 'moderate',
+		category: 'content',
+		helpUrl: 'https://web.dev/learn/forms/autofill',
+		howToFix:
+			'Use semantic type="email" and type="tel" on contact inputs to trigger mobile keyboards, add autocomplete attributes (name, email, tel, organization), include a semantic submit button, and keep required lead-form fields <= 7.',
+		check: (data) => {
+			const leadForms = data.leadForms ?? [];
+			if (leadForms.length === 0) {
+				return null;
+			}
+
+			const failingForms: {
+				selector: string;
+				html: string;
+				totalFields: number;
+				requiredFields: number;
+				hasSubmitButton: boolean;
+				contactInputsCount: number;
+				autocompleteCount: number;
+				untypedContactInputs: {
+					expectedType: 'email' | 'tel';
+					nameOrLabel: string;
+					selector: string;
+					html: string;
+				}[];
+				problems: string[];
+			}[] = [];
+			const nodeTargets: { selector?: string; html?: string }[] = [];
+
+			for (const form of leadForms) {
+				const formProblems: string[] = [];
+				if (form.untypedContactInputs.length > 0) {
+					const desc = form.untypedContactInputs
+						.slice(0, 3)
+						.map((u) => `"${u.nameOrLabel}" uses type="text" instead of type="${u.expectedType}"`)
+						.join(', ');
+					formProblems.push(`untyped mobile contact input(s) (${desc})`);
+				}
+				if (form.requiredFields > 7) {
+					formProblems.push(
+						`${form.requiredFields} required fields (recommended <= 7 to minimize lead abandonment)`
+					);
+				}
+				if (!form.hasSubmitButton) {
+					formProblems.push(
+						'missing semantic submit button (<button type="submit"> or <input type="submit">)'
+					);
+				}
+				if (form.contactInputsCount >= 3 && form.autocompleteCount === 0) {
+					formProblems.push(
+						`${form.contactInputsCount} contact inputs lack autocomplete attributes for browser autofill`
+					);
+				}
+
+				if (formProblems.length > 0) {
+					failingForms.push({
+						...form,
+						problems: formProblems
+					});
+					for (const untyped of form.untypedContactInputs) {
+						nodeTargets.push({ selector: untyped.selector, html: untyped.html });
+					}
+					nodeTargets.push({ selector: form.selector, html: form.html });
+				}
+			}
+
+			const firstForm = failingForms[0];
+			if (!firstForm) {
+				return { passed: true, message: '' };
+			}
+
+			const allProblems = failingForms.flatMap((f) => f.problems);
+			const nodes = buildNodes(
+				nodeTargets,
+				'Use semantic email/tel input types, autocomplete tokens, a submit button, and <= 7 required fields.'
+			);
+			const firstUntyped = firstForm.untypedContactInputs[0];
+
+			return {
+				passed: false,
+				message: `Lead form conversion friction detected across ${failingForms.length} form(s): ${allProblems.slice(0, 4).join('; ')}.`,
+				details: {
+					failingFormCount: failingForms.length,
+					forms: failingForms.map((f) => ({
+						selector: f.selector,
+						totalFields: f.totalFields,
+						requiredFields: f.requiredFields,
+						hasSubmitButton: f.hasSubmitButton,
+						contactInputsCount: f.contactInputsCount,
+						autocompleteCount: f.autocompleteCount,
+						untypedContactInputs: f.untypedContactInputs,
+						problems: f.problems
+					}))
+				},
+				...(nodes.length > 0 ? { nodes, scope: 'element' } : { scope: 'page' }),
+				remediation: htmlRemediation({
+					summary:
+						'Use semantic type="email" / type="tel", autocomplete attributes, and a <button type="submit"> control.',
+					beforeCode: firstUntyped?.html ?? firstForm.html,
+					afterCode: [
+						'<form method="post" action="/contact">',
+						'  <input type="text" name="name" autocomplete="name" required>',
+						'  <input type="email" name="email" autocomplete="email" required>',
+						'  <input type="tel" name="phone" autocomplete="tel">',
+						'  <button type="submit">Request Consultation</button>',
+						'</form>'
+					].join('\n')
 				})
 			};
 		}

@@ -18,6 +18,7 @@ import (
 func TestBuiltinScanners(t *testing.T) {
 	want := []string{
 		"axe",
+		"content-seo",
 		"lighthouse",
 		"link-checker",
 		"marketing-seo",
@@ -162,6 +163,9 @@ func TestLookup(t *testing.T) {
 		"axe":          "axe",
 		"A11Y":         "axe",
 		"keyboard":     "axe",
+		"content":      "content-seo",
+		"link-graph":   "content-seo",
+		"eeat":         "content-seo",
 		"404":          "link-checker",
 		"csp":          "security-headers",
 		"Lighthouse":   "lighthouse",
@@ -211,17 +215,20 @@ func TestSelect(t *testing.T) {
 		modules []string
 		want    string
 	}{
-		{nil, "axe,lighthouse,link-checker,marketing-seo,schema-seo,security-headers,seo,sitemap-seo"},
-		{[]string{}, "axe,lighthouse,link-checker,marketing-seo,schema-seo,security-headers,seo,sitemap-seo"},
+		{nil, "axe,content-seo,lighthouse,link-checker,marketing-seo,schema-seo,security-headers,seo,sitemap-seo"},
+		{[]string{}, "axe,content-seo,lighthouse,link-checker,marketing-seo,schema-seo,security-headers,seo,sitemap-seo"},
 		{[]string{"lighthouse"}, "lighthouse"},
 		{[]string{" A11Y "}, "axe"},
 		{[]string{"quality"}, "lighthouse,link-checker"},
 		// An ID or alias wins over the category of the same name.
 		{[]string{"seo"}, "seo"},
+		{[]string{"content"}, "content-seo"},
+		{[]string{"link-graph"}, "content-seo"},
+		{[]string{"eeat"}, "content-seo"},
 		{[]string{"rich-results"}, "schema-seo"},
 		{[]string{"local-seo"}, "marketing-seo"},
 		{[]string{"sitemap"}, "sitemap-seo"},
-		{[]string{"rich-results", "local-seo", "sitemap"}, "marketing-seo,schema-seo,sitemap-seo"},
+		{[]string{"content", "rich-results", "local-seo", "sitemap"}, "content-seo,marketing-seo,schema-seo,sitemap-seo"},
 		{[]string{"accessibility"}, "axe"},
 		{[]string{"wcag", "axe", "keyboard", ""}, "axe"},
 		{[]string{"seo", "csp", "axe"}, "axe,security-headers,seo"},

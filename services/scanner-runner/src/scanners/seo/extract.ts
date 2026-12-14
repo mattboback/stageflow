@@ -9,6 +9,7 @@ import type {
 	LinkData,
 	MetaRobotsTagData,
 	PageSEOData,
+	SiteIconTagData,
 	StructuredDataBlock
 } from './types';
 
@@ -192,8 +193,8 @@ export async function extractSEOData(
 
 		const collectSocialAndStructured = () => {
 			const ogTags: Record<string, string> = {};
-			for (const el of document.querySelectorAll('meta[property^="og:" i]')) {
-				const property = el.getAttribute('property')?.toLowerCase();
+			for (const el of document.querySelectorAll('meta[property^="og:" i], meta[name^="og:" i]')) {
+				const property = (el.getAttribute('property') ?? el.getAttribute('name'))?.toLowerCase();
 				const content = el.getAttribute('content');
 				if (property && content) {
 					ogTags[property] = content;
@@ -277,7 +278,48 @@ export async function extractSEOData(
 				}
 			}
 
-			return { metaRobotsTags, canonicalTags, hreflangTags };
+			const icons: SiteIconTagData[] = [];
+			for (const el of document.querySelectorAll('link[rel]')) {
+				const relLower = (el.getAttribute('rel') ?? '').trim().toLowerCase();
+				const relTokens = relLower.split(/\s+/).filter(Boolean);
+				const isIconOrManifest =
+					relTokens.includes('icon') ||
+					relTokens.includes('apple-touch-icon') ||
+					relTokens.includes('apple-touch-icon-precomposed') ||
+					relTokens.includes('manifest');
+				if (isIconOrManifest) {
+					icons.push({
+						rel: relLower,
+						href: (el.getAttribute('href') ?? '').trim(),
+						sizes: (el.getAttribute('sizes') ?? '').trim(),
+						type: (el.getAttribute('type') ?? '').trim(),
+						selector: cssPath(el),
+						html: el.outerHTML.slice(0, 220)
+					});
+				}
+			}
+
+			const anchorIdSet = new Set<string>();
+			for (const el of document.querySelectorAll('[id]')) {
+				const id = el.id.trim();
+				if (id) {
+					anchorIdSet.add(id);
+				}
+			}
+			for (const el of document.querySelectorAll('a[name]')) {
+				const name = (el.getAttribute('name') ?? '').trim();
+				if (name) {
+					anchorIdSet.add(name);
+				}
+			}
+
+			return {
+				metaRobotsTags,
+				canonicalTags,
+				hreflangTags,
+				icons,
+				anchorIds: Array.from(anchorIdSet)
+			};
 		};
 
 		const headings = collectHeadings();
@@ -285,13 +327,36 @@ export async function extractSEOData(
 		const links = collectLinks();
 		const { ogTags, twitterTags, structuredData, structuredDataBlocks } =
 			collectSocialAndStructured();
-		const { metaRobotsTags, canonicalTags, hreflangTags } = collectIndexingAndAlternates();
+		const { metaRobotsTags, canonicalTags, hreflangTags, icons, anchorIds } =
+			collectIndexingAndAlternates();
 
 		const body = document.body as HTMLElement | null;
 		const bodyText = body ? body.innerText || '' : '';
 		const wordCount = bodyText.split(/\s+/).filter((word) => word.length > 0).length;
 		const headCanonical = canonicalTags.find((tag) => tag.inHead && tag.href.length > 0)?.href;
 		const anyCanonical = canonicalTags.find((tag) => tag.href.length > 0)?.href;
+
+		const outerHtml = document.documentElement.outerHTML;
+		const htmlByteLength = new TextEncoder().encode(outerHtml).byteLength;
+
+		let ttfbMs: number | null = null;
+		try {
+			const navEntries = performance.getEntriesByType(
+				'navigation'
+			) as PerformanceNavigationTiming[];
+			const nav = navEntries[0];
+			if (
+				nav &&
+				typeof nav.responseStart === 'number' &&
+				typeof nav.requestStart === 'number' &&
+				nav.requestStart >= 0 &&
+				nav.responseStart > nav.requestStart
+			) {
+				ttfbMs = Math.round(nav.responseStart - nav.requestStart);
+			}
+		} catch {
+			ttfbMs = null;
+		}
 
 		return {
 			title: document.title || null,
@@ -303,6 +368,10 @@ export async function extractSEOData(
 			metaRobotsTags,
 			canonicalTags,
 			hreflangTags,
+			icons,
+			anchorIds,
+			htmlByteLength,
+			ttfbMs,
 			structuredDataBlocks,
 			viewport: getMeta('viewport'),
 			charset:
@@ -321,6 +390,7 @@ export async function extractSEOData(
 	}, url);
 
 	const rawHeaders = options?.navigationResponse?.headers ?? {};
+	const hasNavigationHeaders = Object.keys(rawHeaders).length > 0;
 	const lowerHeaders: Record<string, string> = {};
 	for (const [k, v] of Object.entries(rawHeaders)) {
 		const lower = k.toLowerCase();
@@ -328,6 +398,8 @@ export async function extractSEOData(
 	}
 
 	const xRobotsTag = lowerHeaders['x-robots-tag'] ?? null;
+	const rawContentEncoding = lowerHeaders['content-encoding']?.trim().toLowerCase() ?? '';
+	const contentEncoding = rawContentEncoding.length > 0 ? rawContentEncoding : null;
 	const linkHeader = lowerHeaders.link ?? null;
 	const parsedLinkHeader = parseLinkHeaderEntries(linkHeader);
 
@@ -335,11 +407,16 @@ export async function extractSEOData(
 	const mergedHreflangs = [...domData.hreflangTags, ...parsedLinkHeader.hreflangs];
 	const effectiveCanonical = domData.canonical ?? parsedLinkHeader.canonicals[0]?.href ?? null;
 
+	const optionalDom = domData as Partial<PageSEOData>;
 	return {
 		...domData,
 		canonical: effectiveCanonical,
 		xRobotsTag,
 		linkHeader,
+		hasNavigationHeaders,
+		contentEncoding,
+		htmlByteLength: optionalDom.htmlByteLength ?? 0,
+		ttfbMs: optionalDom.ttfbMs ?? null,
 		canonicalTags: mergedCanonicals,
 		hreflangTags: mergedHreflangs,
 		...(options?.navigationResponse?.status !== undefined

@@ -24,15 +24,15 @@ func loadConfig() *Config {
 		DatabaseURL:         config.GetEnv("DATABASE_URL", ""),
 		AllowPrivateTargets: config.GetEnvBool("PLATFORM_API_ALLOW_PRIVATE_TARGETS", false),
 		APIToken:            config.GetEnv("PLATFORM_API_TOKEN", ""),
-		MaxPages:            config.GetEnvInt("PLATFORM_API_MAX_PAGES", 100),
+		MaxPages:            config.GetEnvInt("PLATFORM_API_MAX_PAGES", 250),
 		ZIPUploadEnabled:    config.GetEnvBool("PLATFORM_API_ZIP_UPLOAD_ENABLED", true),
 	}
 }
 
 // Validate ensures required configuration is present before startup.
 func (c *Config) Validate() error {
-	if c.MaxPages > 100 {
-		return errors.New("PLATFORM_API_MAX_PAGES must be at most 100")
+	if c.MaxPages > 250 {
+		return errors.New("PLATFORM_API_MAX_PAGES must be at most 250")
 	}
 
 	return config.ValidateAll(

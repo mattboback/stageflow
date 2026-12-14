@@ -176,6 +176,58 @@ describe('SEO checks', () => {
 			expect(incomplete?.message).toContain('missing og:type');
 			expect(incomplete?.message).toContain('missing twitter:card');
 		});
+
+		it('validates social-image-metadata for SVG format, missing alt text, and missing or undersized dimensions', () => {
+			// Inapplicable when og:image is missing or relative (handled by missing-og-tags / invalid-social-image)
+			expect(
+				getCheck('social-image-metadata').check(
+					baseData({ ogTags: { 'og:title': 'T', 'og:description': 'D' } })
+				)
+			).toBeNull();
+			expect(
+				getCheck('social-image-metadata').check(
+					baseData({ ogTags: { ...baseData().ogTags, 'og:image': '/relative.png' } })
+				)
+			).toBeNull();
+
+			// Flags SVG og:image, missing alt, and undersized dimensions
+			const badMeta = getCheck('social-image-metadata').check(
+				baseData({
+					ogTags: {
+						...baseData().ogTags,
+						'og:image': 'https://example.com/brand-card.svg',
+						'og:image:width': '400',
+						'og:image:height': '200'
+					},
+					twitterTags: {}
+				})
+			);
+			expect(badMeta?.passed).toBe(false);
+			expect(badMeta?.details).toMatchObject({
+				ogImage: 'https://example.com/brand-card.svg',
+				width: 400,
+				height: 200,
+				hasAlt: false
+			});
+			expect(badMeta?.message).toContain('SVG');
+			expect(badMeta?.message).toContain('alt text');
+			expect(badMeta?.message).toContain('400x200');
+			expect(badMeta?.remediation?.afterCode).toContain('property="og:image:width"');
+
+			// Passes with raster image, >= 600x315 dimensions, and alt text (either og:image:alt or twitter:image:alt)
+			const goodMeta = getCheck('social-image-metadata').check(
+				baseData({
+					ogTags: {
+						...baseData().ogTags,
+						'og:image': 'https://example.com/share-card.webp',
+						'og:image:width': '1200',
+						'og:image:height': '630',
+						'og:image:alt': 'Product dashboard overview'
+					}
+				})
+			);
+			expect(goodMeta).toEqual({ passed: true, message: '' });
+		});
 	});
 
 	// === TECHNICAL & CANONICAL CHECKS ===
@@ -235,6 +287,63 @@ describe('SEO checks', () => {
 			expect(badCanonical?.message).toContain('insecure http://');
 			expect(badCanonical?.message).toContain('conflicting canonical');
 			expect(badCanonical?.nodes).toHaveLength(2);
+		});
+
+		it('validates crawl-budget-hygiene (inapplicable in static mode or without headers; flags slow TTFB or >10KB uncompressed HTML)', () => {
+			// No navigation headers (e.g. page.setContent()) -> inapplicable
+			expect(getCheck('crawl-budget-hygiene').check(baseData())).toBeNull();
+			expect(
+				getCheck('crawl-budget-hygiene').check(
+					baseData({
+						hasNavigationHeaders: false,
+						htmlByteLength: 85_000,
+						contentEncoding: null
+					})
+				)
+			).toBeNull();
+
+			// Static mode -> inapplicable even if headers exist
+			expect(
+				getCheck('crawl-budget-hygiene').check(
+					baseData({
+						provenanceMode: 'static',
+						hasNavigationHeaders: true,
+						htmlByteLength: 85_000,
+						contentEncoding: null
+					})
+				)
+			).toBeNull();
+
+			// Flags uncompressed > 10 KB HTML and slow TTFB > 1500ms
+			const slowUncompressed = getCheck('crawl-budget-hygiene').check(
+				baseData({
+					hasNavigationHeaders: true,
+					statusCode: 200,
+					ttfbMs: 1840,
+					contentEncoding: null,
+					htmlByteLength: 42_000
+				})
+			);
+			expect(slowUncompressed?.passed).toBe(false);
+			expect(slowUncompressed?.details).toMatchObject({
+				ttfbMs: 1840,
+				contentEncoding: null,
+				htmlByteLength: 42_000
+			});
+			expect(slowUncompressed?.message).toContain('1840ms');
+			expect(slowUncompressed?.message).toContain('42000 bytes');
+
+			// Passes when compressed and fast TTFB
+			const healthy = getCheck('crawl-budget-hygiene').check(
+				baseData({
+					hasNavigationHeaders: true,
+					statusCode: 200,
+					ttfbMs: 210,
+					contentEncoding: 'br',
+					htmlByteLength: 64_000
+				})
+			);
+			expect(healthy).toEqual({ passed: true, message: '' });
 		});
 	});
 

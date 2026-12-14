@@ -194,7 +194,11 @@ export function domainForIssue(
 		cat === 'structured-data' ||
 		cat === 'sitemap' ||
 		cat === 'local' ||
-		cat === 'serp'
+		cat === 'serp' ||
+		cat === 'content' ||
+		cat === 'link-graph' ||
+		cat === 'eeat' ||
+		cat === 'authority'
 	) {
 		return 'seo';
 	}
@@ -231,7 +235,7 @@ const DOMAIN_DEFS: readonly {
 	{
 		category: 'seo',
 		label: 'SEO',
-		scanners: ['seo', 'marketing-seo', 'schema-seo', 'sitemap-seo', 'lighthouse']
+		scanners: ['seo', 'content-seo', 'marketing-seo', 'schema-seo', 'sitemap-seo', 'lighthouse']
 	},
 	{ category: 'performance', label: 'Performance', scanners: ['lighthouse'] },
 	{ category: 'security', label: 'Security', scanners: ['security-headers'] },

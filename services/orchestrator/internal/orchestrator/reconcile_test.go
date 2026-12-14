@@ -354,6 +354,15 @@ func TestProgressIgnoresIncompleteTrailingLine(t *testing.T) {
 		t.Fatalf("progress %s", raw)
 	}
 }
+
+func TestParseProgressLinesHonors250PageCap(t *testing.T) {
+	pages, total, err := parseProgressLines(
+		[]byte("{\"pages_scanned\":150,\"total_pages\":250}\n{\"pages_scanned\":251,\"total_pages\":251}\n"),
+	)
+	if err != nil || pages != 150 || total != 250 {
+		t.Fatalf("parseProgressLines = (%d, %d, %v), want (150, 250, nil)", pages, total, err)
+	}
+}
 func TestAbsoluteDeadlineIgnoresRecentProgress(t *testing.T) {
 	o, _ := testOrchestrator(t)
 	start := time.Now().Add(-time.Hour)

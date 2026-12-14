@@ -14,7 +14,7 @@ StageFlow separates intake, durable job coordination and browser execution. The 
 | `services/scanner-runner`    | Node.js/TypeScript Playwright runtime; each container runs one scanner over the job's pages                                        |
 | `internal/jobstore`          | PostgreSQL queue, job state machine and status snapshot shared by the API and orchestrator                                         |
 | `internal/artifacts`         | Job file store on the artifact volume, confined with `os.Root` and atomic renames                                                  |
-| `libs/go/scannercatalog`     | The five scanners, read from embedded manifests with their resource limits and option schemas                                      |
+| `libs/go/scannercatalog`     | The nine scanners, read from embedded manifests with their resource limits and option schemas                                      |
 | `libs/contracts`             | JSON Schemas with committed Go and TypeScript types, checked for drift in CI                                                       |
 | `clients/web`, `clients/cli` | The React Router app and the Go CLI                                                                                                |
 

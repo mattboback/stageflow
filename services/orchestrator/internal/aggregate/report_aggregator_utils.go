@@ -453,7 +453,7 @@ func issueDomain(issue report.IssueDetail) (report.DomainCategory, bool) {
 	switch issue.Scanner {
 	case "axe":
 		return report.DomainCategoryAccessibility, true
-	case "seo", "marketing-seo", "schema-seo", "sitemap-seo":
+	case "seo", "content-seo", "marketing-seo", "schema-seo", "sitemap-seo":
 		return report.DomainCategorySeo, true
 	case "security-headers":
 		return report.DomainCategorySecurity, true
@@ -470,7 +470,7 @@ func ruleDomain(scannerID, ruleID string) (report.DomainCategory, bool) {
 	switch scannerID {
 	case "axe":
 		return report.DomainCategoryAccessibility, true
-	case "seo", "marketing-seo", "schema-seo", "sitemap-seo":
+	case "seo", "content-seo", "marketing-seo", "schema-seo", "sitemap-seo":
 		return report.DomainCategorySeo, true
 	case "security-headers":
 		return report.DomainCategorySecurity, true
@@ -532,7 +532,7 @@ func buildCategoryScores(
 		switch scanner.Id {
 		case "axe":
 			present[report.DomainCategoryAccessibility] = true
-		case "seo", "marketing-seo", "schema-seo", "sitemap-seo":
+		case "seo", "content-seo", "marketing-seo", "schema-seo", "sitemap-seo":
 			present[report.DomainCategorySeo] = true
 		case "security-headers":
 			present[report.DomainCategorySecurity] = true

@@ -361,6 +361,276 @@ describe('SchemaSEOScanner', () => {
 			// inapplicable rules when LocalBusiness / Service / ImageObject are absent
 			const lbRule = res.rules?.find((r) => r.ruleId === 'schema-seo-localbusiness-address');
 			expect(lbRule?.outcome).toBe('inapplicable');
+			expect(res.rules?.find((r) => r.ruleId === 'schema-seo-review-snippet-policy')?.outcome).toBe(
+				'inapplicable'
+			);
+			expect(res.rules?.find((r) => r.ruleId === 'schema-seo-geo-and-contactpoint')?.outcome).toBe(
+				'inapplicable'
+			);
+		} finally {
+			await ctx.close();
+		}
+	});
+
+	it('validates schema-seo-review-snippet-policy (self-serving LocalBusiness/Organization reviews, out-of-range ratings, missing reviewCount/author) and schema-seo-geo-and-contactpoint', async () => {
+		const ctx = await browser.newContext();
+		const pInvalid = await ctx.newPage();
+		const pValid = await ctx.newPage();
+
+		try {
+			await pInvalid.setContent(`<!doctype html>
+<html>
+<head>
+  <title>Invalid Reviews, Geo, ContactPoint, and SearchAction</title>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "ProfessionalService",
+        "name": "Acme Security",
+        "aggregateRating": {
+          "@type": "AggregateRating",
+          "ratingValue": 6.4,
+          "reviewCount": 0
+        },
+        "review": {
+          "@type": "Review",
+          "author": { "@type": "Person", "name": "   " },
+          "reviewRating": { "@type": "Rating", "ratingValue": 0, "worstRating": 1, "bestRating": 5 }
+        },
+        "geo": {
+          "@type": "GeoCoordinates",
+          "latitude": 94.5,
+          "longitude": "not-a-number"
+        },
+        "areaServed": {
+          "@type": "GeoCircle"
+        },
+        "contactPoint": {
+          "@type": "ContactPoint"
+        }
+      },
+      {
+        "@type": "WebSite",
+        "url": "https://www.acme.example/",
+        "potentialAction": {
+          "@type": "SearchAction",
+          "target": "https://www.acme.example/search?q={search_term_string}",
+          "query-input": "required name=wrong_var"
+        }
+      }
+    ]
+  }
+  </script>
+</head>
+<body><h1>Invalid Schema Constructs</h1></body>
+</html>`);
+
+			await pValid.setContent(`<!doctype html>
+<html>
+<head>
+  <title>Valid Product Reviews, Geo, ContactPoint, and SearchAction</title>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Product",
+        "name": "Enterprise Door Controller",
+        "image": "https://www.acme.example/controller.jpg",
+        "offers": {
+          "@type": "Offer",
+          "price": "499.00",
+          "priceCurrency": "CAD",
+          "availability": "https://schema.org/InStock"
+        },
+        "aggregateRating": {
+          "@type": "AggregateRating",
+          "ratingValue": 4.9,
+          "reviewCount": 38
+        },
+        "review": {
+          "@type": "Review",
+          "author": { "@type": "Person", "name": "Jordan Patel" },
+          "reviewRating": { "@type": "Rating", "ratingValue": 5 }
+        }
+      },
+      {
+        "@type": "GeoCoordinates",
+        "latitude": 43.6532,
+        "longitude": -79.3832
+      },
+      {
+        "@type": "GeoCircle",
+        "geoMidpoint": { "@type": "GeoCoordinates", "latitude": 43.6532, "longitude": -79.3832 },
+        "geoRadius": 50000
+      },
+      {
+        "@type": "ContactPoint",
+        "contactType": "customer support",
+        "telephone": "+1-647-555-0144"
+      },
+      {
+        "@type": "WebSite",
+        "url": "https://www.acme.example/",
+        "potentialAction": {
+          "@type": "SearchAction",
+          "target": "https://www.acme.example/search?q={search_term_string}",
+          "query-input": "required name=search_term_string"
+        }
+      }
+    ]
+  }
+  </script>
+</head>
+<body><h1>Valid Schema Constructs</h1></body>
+</html>`);
+
+			const scanner = new SchemaSEOScanner();
+			const rInvalid = await scanner.scanPage(
+				makeContext(pInvalid, 'p-inv', 'https://www.acme.example/'),
+				{ skipSettle: true }
+			);
+			const rValid = await scanner.scanPage(
+				makeContext(pValid, 'p-val', 'https://www.acme.example/products/controller'),
+				{ skipSettle: true }
+			);
+
+			const reviewIssue = rInvalid.issues.find((i) => i.id === 'schema-seo-review-snippet-policy');
+			expect(reviewIssue).toBeDefined();
+			expect(reviewIssue?.severity).toBe('serious');
+			expect(reviewIssue?.description).toContain('Self-serving review markup');
+			expect(reviewIssue?.description).toContain('outside [1, 5]');
+			expect(reviewIssue?.description).toContain('reviewCount');
+			expect(reviewIssue?.description).toContain('author');
+
+			const geoCpIssue = rInvalid.issues.find((i) => i.id === 'schema-seo-geo-and-contactpoint');
+			expect(geoCpIssue).toBeDefined();
+			expect(geoCpIssue?.severity).toBe('minor');
+			const geoProblems = (geoCpIssue?.metadata?.problems as string[]).join(' | ');
+			expect(geoProblems).toContain('GeoCoordinates');
+			expect(geoProblems).toContain('GeoCircle');
+			expect(geoProblems).toContain('ContactPoint');
+			expect(geoProblems).toContain('SearchAction');
+
+			// Valid Product review + valid GeoCoordinates/GeoCircle/ContactPoint/SearchAction pass!
+			expect(
+				rValid.rules?.find((r) => r.ruleId === 'schema-seo-review-snippet-policy')?.outcome
+			).toBe('pass');
+			expect(
+				rValid.rules?.find((r) => r.ruleId === 'schema-seo-geo-and-contactpoint')?.outcome
+			).toBe('pass');
+		} finally {
+			await ctx.close();
+		}
+	});
+
+	it('rolls up identical site-wide @id entity failures across >= 3 pages on the same origin into 1 scope:origin anchor issue', async () => {
+		const ctx = await browser.newContext();
+		const p1 = await ctx.newPage();
+		const p2 = await ctx.newPage();
+		const p3 = await ctx.newPage();
+
+		try {
+			const sharedHeaderJsonLd = `
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "LocalBusiness",
+    "@id": "https://www.mnbsecurity.com/#business",
+    "name": "MNB Security",
+    "url": "https://www.mnbsecurity.com/",
+    "telephone": "(647) 995-4215",
+    "address": {
+      "@type": "PostalAddress",
+      "addressLocality": "Toronto",
+      "addressRegion": "ON"
+    }
+  }
+  </script>`;
+
+			await p1.setContent(
+				`<!doctype html><html><head>${sharedHeaderJsonLd}</head><body><h1>Home</h1></body></html>`
+			);
+			await p2.setContent(
+				`<!doctype html><html><head>${sharedHeaderJsonLd}</head><body><h1>About</h1></body></html>`
+			);
+			await p3.setContent(`<!doctype html><html><head>${sharedHeaderJsonLd}
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Service",
+    "name": "Page-Specific Un-IDed Service"
+  }
+  </script>
+</head><body><h1>Services</h1></body></html>`);
+
+			const scanner = new SchemaSEOScanner();
+			const r1 = await scanner.scanPage(makeContext(p1, 'p-home', 'https://www.mnbsecurity.com/'), {
+				skipSettle: true
+			});
+			const r2 = await scanner.scanPage(
+				makeContext(p2, 'p-about', 'https://www.mnbsecurity.com/about'),
+				{ skipSettle: true }
+			);
+			const r3 = await scanner.scanPage(
+				makeContext(p3, 'p-services', 'https://www.mnbsecurity.com/services'),
+				{ skipSettle: true }
+			);
+
+			// Before finalization, all 3 pages had duplicate localbusiness-address, phone-format, etc.
+			expect(
+				[r1, r2, r3].filter((r) =>
+					r.issues.some((i) => i.id === 'schema-seo-localbusiness-address')
+				)
+			).toHaveLength(3);
+
+			const provenance: Provenance = {
+				version: '1.0.0',
+				job_id: 'schema-rollup-job',
+				base_url: 'https://www.mnbsecurity.com',
+				pages: [
+					{ id: 'p-home', url: 'https://www.mnbsecurity.com/', path: '/' },
+					{ id: 'p-about', url: 'https://www.mnbsecurity.com/about', path: '/about' },
+					{ id: 'p-services', url: 'https://www.mnbsecurity.com/services', path: '/services' }
+				]
+			};
+
+			const finalized = await scanner.finalizePageResults(provenance, [r1, r2, r3]);
+			const anchor = finalized[0]!;
+			const about = finalized[1]!;
+			const services = finalized[2]!;
+
+			// Rolled up to 1 origin issue on anchor (https://www.mnbsecurity.com/), removed from non-anchor pages!
+			const allAddressIssues = finalized.flatMap((p) =>
+				p.issues.filter((i) => i.id === 'schema-seo-localbusiness-address')
+			);
+			expect(allAddressIssues).toHaveLength(1);
+
+			const anchorAddress = anchor.issues.find((i) => i.id === 'schema-seo-localbusiness-address');
+			expect(anchorAddress?.scope).toBe('origin');
+			expect(anchorAddress?.metadata).toMatchObject({
+				entityIds: ['https://www.mnbsecurity.com/#business'],
+				affectedPagesCount: 3,
+				affectedPages: [
+					'https://www.mnbsecurity.com/',
+					'https://www.mnbsecurity.com/about',
+					'https://www.mnbsecurity.com/services'
+				]
+			});
+
+			// Non-anchor pages have rule outcome 'inapplicable' and 0 duplicate #business issues!
+			expect(about.issues).toHaveLength(0);
+			expect(
+				about.rules?.find((r) => r.ruleId === 'schema-seo-localbusiness-address')?.outcome
+			).toBe('inapplicable');
+			expect(
+				anchor.rules?.find((r) => r.ruleId === 'schema-seo-localbusiness-address')?.outcome
+			).toBe('fail');
+
+			// Page-specific Service completeness issue on /services stays on /services with scope 'element'
+			expect(services.issues.map((i) => i.id)).toEqual(['schema-seo-service-completeness']);
 		} finally {
 			await ctx.close();
 		}

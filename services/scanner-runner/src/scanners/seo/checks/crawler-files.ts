@@ -1,14 +1,24 @@
+import { isIP } from 'node:net';
 import type { RuleEvaluation } from '@stageflow/contracts-report';
-import { followValidatedRedirects } from '../../../core/redirect-guard';
-import { BlockedTargetError, type TargetValidationPolicy } from '../../../core/target-validation';
+import { followValidatedRedirects, isRedirectStatus } from '../../../core/redirect-guard';
+import {
+	BlockedTargetError,
+	type TargetValidationPolicy,
+	validateTargetURLForPolicy
+} from '../../../core/target-validation';
 import type { Provenance } from '../../../core/types';
 import { SEO_FIXES } from '../fix-guidance';
-import { htmlRemediation, normalizeUrlForComparison } from '../remediation';
+import { escapeHtmlAttr, htmlRemediation, normalizeUrlForComparison } from '../remediation';
+import type { SiteIconTagData } from '../types';
 import type { CrossPagePageContext } from './cross-page';
 import { AI_CRAWLER_BOTS, isPageNoindex, parseBlockedAiCrawlersFromPage } from './indexing';
 
 const CRAWLER_FILE_TIMEOUT_MS = 5_000;
+const ORIGIN_CANONICAL_TIMEOUT_MS = 4_000;
+const MAX_ORIGIN_CANONICAL_HOPS = 5;
 const MAX_TEXT_FILE_BYTES = 512 * 1024;
+const MAX_ICON_PROBE_BYTES = 256 * 1024;
+const MAX_LLMS_LINK_PROBE_BYTES = 64 * 1024;
 const MAX_SITEMAP_BYTES = 5 * 1024 * 1024;
 const USER_AGENT = 'Stageflow-SEO/1.0';
 
@@ -16,6 +26,7 @@ interface FetchedCrawlerFile {
 	url: string;
 	status: number | null;
 	contentType: string;
+	xRobotsTag?: string | null;
 	body: string;
 	exceededLimit: boolean;
 	error: string | null;
@@ -403,6 +414,7 @@ async function fetchBoundedFile(
 		);
 
 		const contentType = response.headers.get('content-type') ?? '';
+		const xRobotsTag = response.headers.get('x-robots-tag');
 		const reader = response.body?.getReader();
 		if (!reader) {
 			const fallbackText =
@@ -412,6 +424,7 @@ async function fetchBoundedFile(
 				url: finalURL,
 				status: response.status,
 				contentType,
+				xRobotsTag,
 				body: byteLen > maxBytes ? fallbackText.slice(0, maxBytes) : fallbackText,
 				exceededLimit: byteLen > maxBytes,
 				error: null
@@ -443,6 +456,7 @@ async function fetchBoundedFile(
 			url: finalURL,
 			status: response.status,
 			contentType,
+			xRobotsTag,
 			body: Buffer.concat(chunks).toString('utf8'),
 			exceededLimit,
 			error: null
@@ -1083,6 +1097,829 @@ function evaluateLlmsAndAiCrawlersForOrigin(params: {
 	}
 }
 
+interface OriginVariantHop {
+	fromUrl: string;
+	status: number;
+	toUrl: string;
+}
+
+interface ProbedOriginVariant {
+	startUrl: string;
+	reachable: boolean;
+	finalUrl: string;
+	finalStatus: number | null;
+	hops: OriginVariantHop[];
+}
+
+async function probeSingleOriginVariant(
+	startUrl: string,
+	targetValidationPolicy: TargetValidationPolicy
+): Promise<ProbedOriginVariant> {
+	const controller = new AbortController();
+	const timer = setTimeout(() => {
+		controller.abort();
+	}, ORIGIN_CANONICAL_TIMEOUT_MS);
+
+	let currentUrl = startUrl;
+	let method: 'HEAD' | 'GET' = 'HEAD';
+	const hops: OriginVariantHop[] = [];
+
+	try {
+		for (let hop = 0; hop <= MAX_ORIGIN_CANONICAL_HOPS; hop++) {
+			await validateTargetURLForPolicy(currentUrl, targetValidationPolicy);
+			let resp = await fetch(currentUrl, {
+				method,
+				redirect: 'manual',
+				signal: controller.signal,
+				headers: { 'User-Agent': USER_AGENT }
+			});
+			void resp.body?.cancel();
+
+			if (
+				method === 'HEAD' &&
+				(resp.status === 403 || resp.status === 405 || resp.status === 501)
+			) {
+				method = 'GET';
+				resp = await fetch(currentUrl, {
+					method: 'GET',
+					redirect: 'manual',
+					signal: controller.signal,
+					headers: { 'User-Agent': USER_AGENT }
+				});
+				void resp.body?.cancel();
+			}
+
+			const location = resp.headers.get('location');
+			if (!isRedirectStatus(resp.status) || !location) {
+				return {
+					startUrl,
+					reachable: true,
+					finalUrl: currentUrl,
+					finalStatus: resp.status,
+					hops
+				};
+			}
+
+			let nextUrl: string;
+			try {
+				nextUrl = new URL(location, currentUrl).toString();
+			} catch {
+				return {
+					startUrl,
+					reachable: true,
+					finalUrl: currentUrl,
+					finalStatus: resp.status,
+					hops
+				};
+			}
+
+			hops.push({ fromUrl: currentUrl, status: resp.status, toUrl: nextUrl });
+			if (resp.status === 303) {
+				method = 'GET';
+			}
+			currentUrl = nextUrl;
+
+			if (hop === MAX_ORIGIN_CANONICAL_HOPS) {
+				return {
+					startUrl,
+					reachable: true,
+					finalUrl: currentUrl,
+					finalStatus: resp.status,
+					hops
+				};
+			}
+		}
+
+		return {
+			startUrl,
+			reachable: true,
+			finalUrl: currentUrl,
+			finalStatus: null,
+			hops
+		};
+	} catch {
+		return {
+			startUrl,
+			reachable: false,
+			finalUrl: currentUrl,
+			finalStatus: null,
+			hops
+		};
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+async function evaluateOriginCanonicalizationForOrigin(params: {
+	origin: string;
+	isStaticMode: boolean;
+	anchor: CrossPagePageContext;
+	anchorRules: RuleEvaluation[];
+	scannerName: string;
+	targetValidationPolicy: TargetValidationPolicy;
+}): Promise<void> {
+	const { origin, isStaticMode, anchor, anchorRules, scannerName, targetValidationPolicy } = params;
+	const ruleId = `${scannerName}-origin-canonicalization`;
+
+	let parsedOrigin: URL;
+	try {
+		parsedOrigin = new URL(origin);
+	} catch {
+		upsertRuleOutcome(anchorRules, ruleId, 'inapplicable');
+		return;
+	}
+
+	const rawHost = parsedOrigin.hostname.replace(/^\[/, '').replace(/\]$/, '').toLowerCase();
+	if (
+		isStaticMode ||
+		rawHost === 'localhost' ||
+		rawHost.endsWith('.localhost') ||
+		isIP(rawHost) !== 0 ||
+		!rawHost.includes('.') ||
+		parsedOrigin.port !== ''
+	) {
+		upsertRuleOutcome(anchorRules, ruleId, 'inapplicable');
+		return;
+	}
+
+	const apex = rawHost.replace(/^www\./i, '');
+	const variantUrls = [
+		`http://${apex}/`,
+		`http://www.${apex}/`,
+		`https://${apex}/`,
+		`https://www.${apex}/`
+	];
+
+	const probedVariants = await Promise.all(
+		variantUrls.map((u) => probeSingleOriginVariant(u, targetValidationPolicy))
+	);
+	const reachable = probedVariants.filter((v) => v.reachable);
+	if (reachable.length === 0) {
+		upsertRuleOutcome(anchorRules, ruleId, 'incomplete');
+		return;
+	}
+
+	const problems: string[] = [];
+
+	for (const variant of reachable) {
+		if (variant.hops.length >= 2) {
+			const chain = [variant.startUrl, ...variant.hops.map((h) => h.toUrl)].join(' -> ');
+			problems.push(
+				`${variant.startUrl} requires ${variant.hops.length} redirect hops (${chain}) instead of a single direct permanent redirect`
+			);
+		}
+		for (const hop of variant.hops) {
+			if (hop.status !== 302 && hop.status !== 307) {
+				continue;
+			}
+			try {
+				const fromU = new URL(hop.fromUrl);
+				const toU = new URL(hop.toUrl);
+				const isSchemeUpgrade = fromU.protocol === 'http:' && toU.protocol === 'https:';
+				const isHostChange = fromU.hostname.toLowerCase() !== toU.hostname.toLowerCase();
+				if (isSchemeUpgrade || isHostChange) {
+					problems.push(
+						`${hop.fromUrl} -> ${hop.toUrl} uses temporary HTTP ${hop.status} instead of permanent 301 or 308`
+					);
+				}
+			} catch {
+				// ignore malformed hop URL
+			}
+		}
+	}
+
+	const httpsApex = probedVariants.find((v) => v.startUrl === `https://${apex}/`);
+	const httpsWww = probedVariants.find((v) => v.startUrl === `https://www.${apex}/`);
+	if (
+		httpsApex?.reachable &&
+		httpsApex.hops.length === 0 &&
+		httpsApex.finalStatus === 200 &&
+		httpsWww?.reachable &&
+		httpsWww.hops.length === 0 &&
+		httpsWww.finalStatus === 200
+	) {
+		problems.push(
+			`both https://${apex}/ and https://www.${apex}/ return HTTP 200 OK without redirecting to a single canonical host (split-host duplicate indexing)`
+		);
+	}
+
+	if (problems.length > 0) {
+		upsertRuleOutcome(anchorRules, ruleId, 'fail');
+		const preferredHost = rawHost.startsWith('www.') ? `www.${apex}` : apex;
+		anchor.pageResult.issues.push({
+			id: ruleId,
+			scanner: scannerName,
+			severity: 'serious',
+			category: 'technical',
+			scope: 'origin',
+			title: 'Origin Host / HTTPS Canonicalization Issues',
+			description: `Origin canonicalization failure for ${apex}: ${problems.join('; ')}.`,
+			helpUrl: 'https://developers.google.com/search/docs/crawling-indexing/301-redirects',
+			...(SEO_FIXES['origin-canonicalization']
+				? { howToFix: SEO_FIXES['origin-canonicalization'] }
+				: {}),
+			remediation: htmlRemediation({
+				summary:
+					SEO_FIXES['origin-canonicalization'] ??
+					`Redirect all HTTP and non-canonical host variants directly to https://${preferredHost}/ with HTTP 301.`,
+				language: 'nginx',
+				afterCode: `server {\n  listen 80;\n  listen 443 ssl;\n  server_name ${preferredHost === apex ? `www.${apex}` : apex};\n  return 301 https://${preferredHost}$request_uri;\n}`
+			}),
+			metadata: {
+				apex,
+				problems,
+				variants: probedVariants
+			}
+		});
+	} else {
+		upsertRuleOutcome(anchorRules, ruleId, 'pass');
+	}
+}
+
+function parseIconMinDimensions(icon: SiteIconTagData): {
+	isScalable: boolean;
+	hasExplicitSizes: boolean;
+	maxMinDim: number;
+} {
+	const sizesLower = icon.sizes.trim().toLowerCase();
+	const sizeTokens = sizesLower.split(/\s+/).filter(Boolean);
+	const isScalable =
+		sizeTokens.includes('any') ||
+		icon.type.toLowerCase().includes('svg') ||
+		/\.svg(?:\?|#|$)/i.test(icon.href);
+
+	const dimRegex = /(\d+)[xX](\d+)/g;
+	let match: RegExpExecArray | null;
+	let hasExplicitSizes = false;
+	let maxMinDim = 0;
+	while ((match = dimRegex.exec(sizesLower)) !== null) {
+		hasExplicitSizes = true;
+		const w = Number.parseInt(match[1] ?? '0', 10);
+		const h = Number.parseInt(match[2] ?? '0', 10);
+		const minDim = Math.min(w, h);
+		if (minDim > maxMinDim) {
+			maxMinDim = minDim;
+		}
+	}
+
+	return { isScalable, hasExplicitSizes, maxMinDim };
+}
+
+async function evaluateSerpSiteIconForOrigin(params: {
+	origin: string;
+	isStaticMode: boolean;
+	parsedRobots: ParsedRobotsResult | null;
+	anchor: CrossPagePageContext;
+	anchorRules: RuleEvaluation[];
+	scannerName: string;
+	targetValidationPolicy: TargetValidationPolicy;
+}): Promise<void> {
+	const {
+		origin,
+		isStaticMode,
+		parsedRobots,
+		anchor,
+		anchorRules,
+		scannerName,
+		targetValidationPolicy
+	} = params;
+	const ruleId = `${scannerName}-serp-site-icon`;
+
+	if (isStaticMode) {
+		upsertRuleOutcome(anchorRules, ruleId, 'inapplicable');
+		return;
+	}
+
+	const allIcons = anchor.seoData.icons ?? [];
+	const standardIcons = allIcons.filter((ic) => {
+		const relTokens = ic.rel.toLowerCase().split(/\s+/).filter(Boolean);
+		return relTokens.includes('icon') && ic.href.trim().length > 0;
+	});
+
+	let primaryIconUrl = `${origin}/favicon.ico`;
+	let bestScore = -1;
+
+	for (const ic of standardIcons) {
+		let resolved: string;
+		try {
+			const parsed = new URL(ic.href.trim(), anchor.seoData.url);
+			if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+				continue;
+			}
+			resolved = parsed.toString();
+		} catch {
+			continue;
+		}
+		const info = parseIconMinDimensions(ic);
+		const score = info.isScalable ? 10_000 : info.maxMinDim;
+		if (score > bestScore) {
+			bestScore = score;
+			primaryIconUrl = resolved;
+		}
+	}
+
+	const problems: string[] = [];
+
+	if (standardIcons.length > 0) {
+		const analyzed = standardIcons.map((ic) => ({ ic, info: parseIconMinDimensions(ic) }));
+		const anyScalable = analyzed.some((a) => a.info.isScalable);
+		const anyExplicitSizes = analyzed.some((a) => a.info.hasExplicitSizes);
+		const anyUnsizedIco = analyzed.some(
+			(a) => !a.info.hasExplicitSizes && /\.ico(?:\?|#|$)/i.test(a.ic.href)
+		);
+		const anyAtLeast48 = analyzed.some((a) => a.info.maxMinDim >= 48);
+
+		if (!anyScalable && anyExplicitSizes && !anyAtLeast48 && !anyUnsizedIco) {
+			const declaredSizes = analyzed.map((a) => a.ic.sizes.trim()).filter((s) => s.length > 0);
+			problems.push(
+				`declared <link rel="icon"> sizes (${declaredSizes.join(', ')}) are all < 48x48px (Google Search SERP requires >= 48x48px multiples or an SVG icon)`
+			);
+		}
+	}
+
+	const iconFile = await fetchBoundedFile(
+		primaryIconUrl,
+		MAX_ICON_PROBE_BYTES,
+		targetValidationPolicy
+	);
+	const lowerCt = iconFile.contentType.toLowerCase();
+	if (iconFile.error || iconFile.status === null || iconFile.status !== 200) {
+		problems.push(
+			`site icon ${primaryIconUrl} ${iconFile.status ? `returned HTTP ${iconFile.status}` : `could not be reached (${iconFile.error ?? 'network error'})`}`
+		);
+	} else if (looksLikeHtmlDocument(iconFile.contentType, iconFile.body)) {
+		problems.push(`site icon ${primaryIconUrl} returned text/html instead of an image`);
+	} else if (
+		(lowerCt.startsWith('application/json') || lowerCt.startsWith('text/plain')) &&
+		iconFile.body.trim().length > 0 &&
+		!/<svg[\s>]/i.test(iconFile.body)
+	) {
+		problems.push(
+			`site icon ${primaryIconUrl} returned ${iconFile.contentType} instead of an image`
+		);
+	}
+
+	if (parsedRobots) {
+		try {
+			const parsedIcon = new URL(primaryIconUrl);
+			if (parsedIcon.origin === origin) {
+				const iconPathAndQuery = `${parsedIcon.pathname}${parsedIcon.search}`;
+				if (!isPathAllowedByRobots(iconPathAndQuery, 'googlebot', parsedRobots.groups)) {
+					problems.push(`site icon ${iconPathAndQuery} is blocked by robots.txt for Googlebot`);
+				}
+			}
+		} catch {
+			// ignore invalid URL
+		}
+	}
+
+	if (problems.length > 0) {
+		upsertRuleOutcome(anchorRules, ruleId, 'fail');
+		anchor.pageResult.issues.push({
+			id: ruleId,
+			scanner: scannerName,
+			severity: 'moderate',
+			category: 'technical',
+			scope: 'origin',
+			title: 'Missing, Undersized, or Uncrawlable Google SERP Site Icon',
+			description: `SERP site icon validation failed for ${origin}: ${problems.join('; ')}.`,
+			helpUrl: 'https://developers.google.com/search/docs/appearance/favicon-in-search',
+			...(SEO_FIXES['serp-site-icon'] ? { howToFix: SEO_FIXES['serp-site-icon'] } : {}),
+			remediation: htmlRemediation({
+				summary:
+					SEO_FIXES['serp-site-icon'] ??
+					'Declare an HTTP 200 >= 48x48px or SVG site icon crawlable by Googlebot.',
+				afterCode: `<link rel="icon" href="${escapeHtmlAttr(`${origin}/favicon-48x48.png`)}" sizes="48x48" type="image/png">\n<link rel="icon" href="${escapeHtmlAttr(`${origin}/icon.svg`)}" type="image/svg+xml">`
+			}),
+			metadata: {
+				primaryIconUrl,
+				status: iconFile.status,
+				contentType: iconFile.contentType,
+				declaredIcons: standardIcons.map((ic) => ({
+					rel: ic.rel,
+					href: ic.href,
+					sizes: ic.sizes,
+					type: ic.type
+				})),
+				problems
+			}
+		});
+	} else {
+		upsertRuleOutcome(anchorRules, ruleId, 'pass');
+	}
+}
+
+export function extractLlmsMarkdownLinks(rawBody: string): { label: string; target: string }[] {
+	const withoutFences = rawBody.replace(/```[\s\S]*?```/g, '').replace(/~~~[\s\S]*?~~~/g, '');
+	const links: { label: string; target: string }[] = [];
+	const linkRegex = /(?<!!)\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
+	let match: RegExpExecArray | null;
+	while ((match = linkRegex.exec(withoutFences)) !== null) {
+		const label = (match[1] ?? '').trim();
+		const target = (match[2] ?? '').trim();
+		if (label && target) {
+			links.push({ label, target });
+		}
+	}
+	return links;
+}
+
+function probedHtmlOrHeaderHasNoindex(probed: FetchedCrawlerFile): boolean {
+	if (probed.xRobotsTag && /\b(?:noindex|none)\b/i.test(probed.xRobotsTag)) {
+		const lower = probed.xRobotsTag.toLowerCase();
+		// Ignore bot-scoped noindex directed only at an AI crawler rather than search/all
+		if (!/^(?:gptbot|claudebot|google-extended|perplexitybot|ccbot)\s*:/i.test(lower.trim())) {
+			return true;
+		}
+	}
+	const metaMatch =
+		/<meta\b[^>]*\bname\s*=\s*["']?(?:robots|googlebot)["']?[^>]*\bcontent\s*=\s*["']([^"']+)["'][^>]*>/i.exec(
+			probed.body
+		) ??
+		/<meta\b[^>]*\bcontent\s*=\s*["']([^"']+)["'][^>]*\bname\s*=\s*["']?(?:robots|googlebot)["']?[^>]*>/i.exec(
+			probed.body
+		);
+	if (metaMatch?.[1] && /\b(?:noindex|none)\b/i.test(metaMatch[1])) {
+		return true;
+	}
+	return false;
+}
+
+async function runWithConcurrency<T, R>(
+	items: T[],
+	concurrency: number,
+	worker: (item: T) => Promise<R>
+): Promise<R[]> {
+	const results: R[] = [];
+	let cursor = 0;
+	const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+		while (cursor < items.length) {
+			const idx = cursor;
+			cursor += 1;
+			const item = items[idx];
+			if (item !== undefined) {
+				results[idx] = await worker(item);
+			}
+		}
+	});
+	await Promise.all(runners);
+	return results;
+}
+
+function collectDepth1IndexableCanonicalPages(
+	origin: string,
+	originPages: CrossPagePageContext[],
+	parsedRobots: ParsedRobotsResult | null
+): { normUrl: string; pathname: string; url: string }[] {
+	const seen = new Set<string>();
+	const depth1: { normUrl: string; pathname: string; url: string }[] = [];
+
+	for (const ctx of originPages) {
+		if ((ctx.seoData.statusCode ?? 200) >= 400 || isPageNoindex(ctx.seoData)) {
+			continue;
+		}
+		const normPage = normalizeUrlForComparison(ctx.pageResult.url);
+		if (!normPage || seen.has(normPage)) {
+			continue;
+		}
+		if (
+			(ctx.seoData.redirectChain?.length ?? 0) > 0 &&
+			ctx.pageResult.finalUrl &&
+			normalizeUrlForComparison(ctx.pageResult.finalUrl) !== normPage
+		) {
+			continue;
+		}
+		if (ctx.seoData.canonical) {
+			const normCan = normalizeUrlForComparison(ctx.seoData.canonical, ctx.seoData.url);
+			if (normCan && normCan !== normPage) {
+				continue;
+			}
+		}
+		if (isUrlDisallowedOnOrigin(ctx.pageResult.url, origin, parsedRobots)) {
+			continue;
+		}
+
+		let parsed: URL;
+		try {
+			parsed = new URL(ctx.pageResult.url);
+		} catch {
+			continue;
+		}
+		if (parsed.origin !== origin || parsed.search !== '') {
+			continue;
+		}
+		const segments = parsed.pathname.split('/').filter((s) => s.length > 0);
+		if (segments.length !== 1) {
+			continue;
+		}
+		const single = segments[0] ?? '';
+		if (/\.(?:xml|txt|json|pdf|zip)$/i.test(single)) {
+			continue;
+		}
+
+		seen.add(normPage);
+		depth1.push({
+			normUrl: normPage,
+			pathname: `/${single}`,
+			url: ctx.pageResult.url
+		});
+	}
+
+	return depth1;
+}
+
+interface ResolvedLlmsOriginLink {
+	rawTarget: string;
+	fullUrl: string;
+	urlWithoutHash: string;
+	normUrl: string;
+	fragment: string;
+}
+
+function parseLlmsOriginLinks(
+	rawBody: string,
+	origin: string
+): {
+	sitemapLinks: string[];
+	originResolvedLinks: ResolvedLlmsOriginLink[];
+	allLlmsOriginNormSet: Set<string>;
+} {
+	const rawLinks = extractLlmsMarkdownLinks(rawBody);
+	const sitemapLinks: string[] = [];
+	const originResolvedLinks: ResolvedLlmsOriginLink[] = [];
+	const allLlmsOriginNormSet = new Set<string>();
+
+	for (const item of rawLinks) {
+		let parsed: URL;
+		try {
+			parsed = new URL(item.target, `${origin}/llms.txt`);
+		} catch {
+			continue;
+		}
+		if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+			continue;
+		}
+		if (/\/sitemap(?:[_-]?index)?\.xml$/i.test(parsed.pathname)) {
+			sitemapLinks.push(parsed.toString());
+			continue;
+		}
+		if (parsed.origin !== origin) {
+			continue;
+		}
+
+		const fullUrl = parsed.toString();
+		const rawFrag = parsed.hash ? parsed.hash.slice(1).trim() : '';
+		parsed.hash = '';
+		const urlWithoutHash = parsed.toString();
+		const normUrl = normalizeUrlForComparison(urlWithoutHash) ?? urlWithoutHash;
+		allLlmsOriginNormSet.add(normUrl);
+
+		if (originResolvedLinks.length < 25) {
+			originResolvedLinks.push({
+				rawTarget: item.target,
+				fullUrl,
+				urlWithoutHash,
+				normUrl,
+				fragment: rawFrag
+			});
+		}
+	}
+
+	return { sitemapLinks, originResolvedLinks, allLlmsOriginNormSet };
+}
+
+function checkLlmsDepth1Coverage(params: {
+	origin: string;
+	originPages: CrossPagePageContext[];
+	parsedRobots: ParsedRobotsResult | null;
+	allLlmsOriginNormSet: Set<string>;
+	problems: string[];
+}): string[] {
+	const { origin, originPages, parsedRobots, allLlmsOriginNormSet, problems } = params;
+	if (originPages.length < 5 || process.env.SCAN_PURPOSE === 'verification') {
+		return [];
+	}
+
+	const depth1Pages = collectDepth1IndexableCanonicalPages(origin, originPages, parsedRobots);
+	const missing = depth1Pages.filter((d) => !allLlmsOriginNormSet.has(d.normUrl));
+	const privacyEntry = depth1Pages.find(
+		(d) => d.pathname.toLowerCase() === '/privacy' || d.pathname.toLowerCase() === '/privacy-policy'
+	);
+	const hasAnyPrivacyInLlms = [...allLlmsOriginNormSet].some((u) => {
+		try {
+			const p = new URL(u).pathname.replace(/\/+$/, '').toLowerCase();
+			return p === '/privacy' || p === '/privacy-policy';
+		} catch {
+			return false;
+		}
+	});
+
+	if (depth1Pages.length > 0 && missing.length > depth1Pages.length * 0.5) {
+		problems.push(
+			`/llms.txt omits ${missing.length} of ${depth1Pages.length} key depth-1 indexable pages (${missing
+				.slice(0, 4)
+				.map((m) => m.pathname)
+				.join(', ')})`
+		);
+		return missing.map((m) => m.url);
+	}
+
+	if (privacyEntry && !hasAnyPrivacyInLlms && allLlmsOriginNormSet.size >= 4) {
+		problems.push(
+			`/llms.txt lists ${allLlmsOriginNormSet.size} site links but omits indexable legal/trust page ${privacyEntry.pathname}`
+		);
+		return [privacyEntry.url];
+	}
+
+	return [];
+}
+
+async function evaluateLlmsTxtLinksAndCoverageForOrigin(params: {
+	origin: string;
+	isStaticMode: boolean;
+	originPages: CrossPagePageContext[];
+	parsedRobots: ParsedRobotsResult | null;
+	llmsFile: FetchedCrawlerFile;
+	anchor: CrossPagePageContext;
+	anchorRules: RuleEvaluation[];
+	scannerName: string;
+	targetValidationPolicy: TargetValidationPolicy;
+}): Promise<void> {
+	const {
+		origin,
+		isStaticMode,
+		originPages,
+		parsedRobots,
+		llmsFile,
+		anchor,
+		anchorRules,
+		scannerName,
+		targetValidationPolicy
+	} = params;
+	const ruleId = `${scannerName}-llms-txt-links-and-coverage`;
+
+	if (
+		isStaticMode ||
+		Boolean(llmsFile.error) ||
+		llmsFile.status !== 200 ||
+		llmsFile.exceededLimit ||
+		looksLikeHtmlDocument(llmsFile.contentType, llmsFile.body)
+	) {
+		upsertRuleOutcome(anchorRules, ruleId, 'inapplicable');
+		return;
+	}
+
+	const { sitemapLinks, originResolvedLinks, allLlmsOriginNormSet } = parseLlmsOriginLinks(
+		llmsFile.body,
+		origin
+	);
+
+	const scannedByNorm = new Map<string, CrossPagePageContext>();
+	for (const ctx of originPages) {
+		const norm = normalizeUrlForComparison(ctx.pageResult.url);
+		if (norm) {
+			scannedByNorm.set(norm, ctx);
+		}
+		if (ctx.pageResult.finalUrl) {
+			const normFinal = normalizeUrlForComparison(ctx.pageResult.finalUrl);
+			if (normFinal) {
+				scannedByNorm.set(normFinal, ctx);
+			}
+		}
+	}
+
+	const brokenLinks: { url: string; reason: string }[] = [];
+	const noindexLinks: string[] = [];
+	const brokenFragments: { url: string; fragment: string; targetPage: string }[] = [];
+	const unscannedUrlsToProbe = new Set<string>();
+
+	for (const entry of originResolvedLinks) {
+		const scanned = scannedByNorm.get(entry.normUrl);
+		if (!scanned) {
+			unscannedUrlsToProbe.add(entry.urlWithoutHash);
+			continue;
+		}
+
+		const status = scanned.seoData.statusCode ?? 200;
+		if (status >= 400) {
+			brokenLinks.push({ url: entry.fullUrl, reason: `HTTP ${status}` });
+			continue;
+		}
+		if (isPageNoindex(scanned.seoData)) {
+			noindexLinks.push(entry.fullUrl);
+		}
+		if (entry.fragment && entry.fragment.toLowerCase() !== 'top' && scanned.seoData.anchorIds) {
+			let decoded: string;
+			try {
+				decoded = decodeURIComponent(entry.fragment);
+			} catch {
+				decoded = entry.fragment;
+			}
+			const anchorSet = new Set(scanned.seoData.anchorIds);
+			if (
+				decoded.toLowerCase() !== 'top' &&
+				!anchorSet.has(decoded) &&
+				!anchorSet.has(entry.fragment)
+			) {
+				brokenFragments.push({
+					url: entry.fullUrl,
+					fragment: decoded,
+					targetPage: scanned.pageResult.url
+				});
+			}
+		}
+	}
+
+	if (unscannedUrlsToProbe.size > 0) {
+		const probeTargets = [...unscannedUrlsToProbe];
+		const probedFiles = await runWithConcurrency(probeTargets, 5, (u) =>
+			fetchBoundedFile(u, MAX_LLMS_LINK_PROBE_BYTES, targetValidationPolicy)
+		);
+		for (const [idx, probed] of probedFiles.entries()) {
+			const targetUrl = probeTargets[idx] ?? probed.url;
+			if (probed.error || probed.status === null || probed.status >= 400) {
+				brokenLinks.push({
+					url: targetUrl,
+					reason: probed.status ? `HTTP ${probed.status}` : (probed.error ?? 'unreachable')
+				});
+			} else if (probedHtmlOrHeaderHasNoindex(probed)) {
+				noindexLinks.push(targetUrl);
+			}
+		}
+	}
+
+	const problems: string[] = [];
+	if (sitemapLinks.length > 0) {
+		problems.push(
+			`/llms.txt links to raw XML sitemap (${sitemapLinks[0]}) — curate clean Markdown or HTML content pages instead of XML sitemaps`
+		);
+	}
+	if (brokenLinks.length > 0) {
+		problems.push(
+			`${brokenLinks.length} broken link(s) in /llms.txt (${brokenLinks
+				.slice(0, 3)
+				.map((b) => `${b.url}: ${b.reason}`)
+				.join(', ')})`
+		);
+	}
+	if (noindexLinks.length > 0) {
+		problems.push(
+			`${noindexLinks.length} /llms.txt link(s) point to noindex pages (${noindexLinks.slice(0, 3).join(', ')})`
+		);
+	}
+	if (brokenFragments.length > 0) {
+		problems.push(
+			`${brokenFragments.length} /llms.txt link(s) reference missing #fragment anchors (${brokenFragments
+				.slice(0, 3)
+				.map((f) => `${f.url} missing #${f.fragment}`)
+				.join(', ')})`
+		);
+	}
+
+	const missingDepth1Pages = checkLlmsDepth1Coverage({
+		origin,
+		originPages,
+		parsedRobots,
+		allLlmsOriginNormSet,
+		problems
+	});
+
+	if (problems.length > 0) {
+		upsertRuleOutcome(anchorRules, ruleId, 'fail');
+		anchor.pageResult.issues.push({
+			id: ruleId,
+			scanner: scannerName,
+			severity: 'minor',
+			category: 'crawler-files',
+			scope: 'origin',
+			title: '/llms.txt Contains Broken Links, XML Sitemap Noise, or Incomplete Page Coverage',
+			description: `${origin}/llms.txt quality and coverage issues: ${problems.join('; ')}.`,
+			helpUrl: 'https://llmstxt.org/',
+			...(SEO_FIXES['llms-txt-links-and-coverage']
+				? { howToFix: SEO_FIXES['llms-txt-links-and-coverage'] }
+				: {}),
+			remediation: htmlRemediation({
+				summary:
+					SEO_FIXES['llms-txt-links-and-coverage'] ??
+					'Keep /llms.txt links pointing to HTTP 200 indexable pages and include key depth-1 trust and legal pages.',
+				language: 'markdown',
+				afterCode: `## Key Pages\n\n- [About](${origin}/about): Company overview\n- [Services](${origin}/services): Core offerings\n- [Privacy Policy](${origin}/privacy): Data handling and privacy terms`
+			}),
+			metadata: {
+				url: `${origin}/llms.txt`,
+				sitemapLinks,
+				brokenLinks: brokenLinks.slice(0, 10),
+				noindexLinks: noindexLinks.slice(0, 10),
+				brokenFragments: brokenFragments.slice(0, 10),
+				missingDepth1Pages: missingDepth1Pages.slice(0, 10),
+				problems
+			}
+		});
+	} else {
+		upsertRuleOutcome(anchorRules, ruleId, 'pass');
+	}
+}
+
 export async function evaluateOriginCrawlerFiles(params: {
 	provenance: Provenance;
 	pages: CrossPagePageContext[];
@@ -1160,5 +1997,36 @@ export async function evaluateOriginCrawlerFiles(params: {
 			anchorRules,
 			scannerName
 		});
+
+		await Promise.all([
+			evaluateOriginCanonicalizationForOrigin({
+				origin,
+				isStaticMode,
+				anchor,
+				anchorRules,
+				scannerName,
+				targetValidationPolicy
+			}),
+			evaluateSerpSiteIconForOrigin({
+				origin,
+				isStaticMode,
+				parsedRobots,
+				anchor,
+				anchorRules,
+				scannerName,
+				targetValidationPolicy
+			}),
+			evaluateLlmsTxtLinksAndCoverageForOrigin({
+				origin,
+				isStaticMode,
+				originPages,
+				parsedRobots,
+				llmsFile,
+				anchor,
+				anchorRules,
+				scannerName,
+				targetValidationPolicy
+			})
+		]);
 	}
 }

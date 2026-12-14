@@ -32,6 +32,8 @@ func formatScannerDataHighlights(issue report.IssueDetail) string {
 		return formatLinkCheckerHighlights(data)
 	case "security-headers":
 		return formatSecurityHighlights(data)
+	case "content-seo":
+		return formatContentSEOHighlights(data)
 	case "marketing-seo":
 		return formatMarketingSEOHighlights(data)
 	case "schema-seo":
@@ -255,6 +257,118 @@ func formatSEOHighlights(data map[string]any) string {
 	}
 
 	return formatGenericScannerHighlights(data)
+}
+
+func formatContentSEOHighlights(data map[string]any) string {
+	var parts []string
+
+	if words := stringifyScalar(data["editorialWordCount"]); words != "" {
+		label := "editorialWordCount=" + words
+		minWords := firstNonEmptyScalar(data, "minRecommendedWords", "minEditorialWords", "minWords")
+
+		if minWords != "" {
+			label += fmt.Sprintf(" (min %s)", minWords)
+		}
+
+		parts = append(parts, label)
+	}
+
+	if sim := stringifyScalar(data["maxSimilarityPct"]); sim != "" {
+		if !strings.HasSuffix(sim, "%") {
+			sim += "%"
+		}
+
+		parts = append(parts, "maxSimilarityPct="+sim)
+	}
+
+	if stems := stringifyStringSlice(data["sharedKeywordStems"]); len(stems) > 0 {
+		parts = append(parts, "sharedKeywordStems="+joinBoundedStrings(stems, maxHighlightedScalar))
+	}
+
+	if depth := stringifyScalar(data["crawlDepth"]); depth != "" {
+		parts = append(parts, "crawlDepth="+depth)
+	}
+
+	if incoming := stringifyScalar(data["incomingContextualLinks"]); incoming != "" {
+		parts = append(parts, "incomingContextualLinks="+incoming)
+	} else if incomingList := stringifyContentSEOItems(data["incomingContextualLinks"]); len(incomingList) > 0 {
+		parts = append(parts, "incomingContextualLinks="+joinBoundedStrings(incomingList, maxHighlightedLinks))
+	}
+
+	if imgs := stringifyContentSEOItems(data["flaggedImages"]); len(imgs) > 0 {
+		parts = append(parts, "flaggedImages="+joinBoundedStrings(imgs, maxHighlightedLinks))
+	}
+
+	if missing := stringifyStringSlice(data["missingTrustSignals"]); len(missing) > 0 {
+		parts = append(parts, "missingTrustSignals="+joinBoundedStrings(missing, maxHighlightedScalar))
+	}
+
+	if phones := stringifyContentSEOItems(data["phoneDiscrepancies"]); len(phones) > 0 {
+		parts = append(parts, "phoneDiscrepancies="+joinBoundedStrings(phones, maxHighlightedLinks))
+	}
+
+	if len(parts) > 0 {
+		return strings.Join(parts, " · ")
+	}
+
+	return formatSEOHighlights(data)
+}
+
+func stringifyContentSEOItems(raw any) []string {
+	if strs := stringifyStringSlice(raw); len(strs) > 0 {
+		return strs
+	}
+
+	items, ok := raw.([]any)
+	if !ok || len(items) == 0 {
+		return nil
+	}
+
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		m, isMap := item.(map[string]any)
+		if !isMap {
+			continue
+		}
+
+		if formatted := formatSingleContentSEOItem(m); formatted != "" {
+			out = append(out, formatted)
+		}
+	}
+
+	return out
+}
+
+func formatSingleContentSEOItem(m map[string]any) string {
+	primary := firstNonEmptyScalar(m, "src", "url", "imageUrl", "pageUrl", "phone", "rawPhone", "selector", "id")
+
+	var detailParts []string
+	if kb := stringifyScalar(m["sizeKB"]); kb != "" {
+		detailParts = append(detailParts, kb+" KB")
+	} else if b := firstNonEmptyScalar(m, "byteSize", "bytes"); b != "" {
+		detailParts = append(detailParts, b+" B")
+	}
+
+	if format := stringifyScalar(m["format"]); format != "" {
+		detailParts = append(detailParts, format)
+	}
+
+	if extra := firstNonEmptyScalar(m, "reason", "phone", "rawPhone", "status"); extra != "" && extra != primary {
+		detailParts = append(detailParts, truncateInline(extra))
+	} else if pages := stringifyStringSlice(m["pages"]); len(pages) > 0 {
+		detailParts = append(detailParts, joinBoundedStrings(pages, 2))
+	}
+
+	detail := strings.Join(detailParts, ", ")
+
+	switch {
+	case primary != "" && detail != "":
+		return fmt.Sprintf("%s (%s)", truncateInline(primary), detail)
+	case primary != "":
+		return truncateInline(primary)
+	default:
+		return detail
+	}
 }
 
 func formatMarketingSEOHighlights(data map[string]any) string {

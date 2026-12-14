@@ -83,6 +83,20 @@ export const SEO_FIXES: Record<string, string> = {
 		'Include only HTTP 200, indexable, canonical URLs in sitemap.xml — remove noindex, redirecting, 4xx/5xx, or robots-disallowed URLs, and add missing indexable canonical pages.',
 	'llms-txt':
 		'Publish a plain-text Markdown /llms.txt file starting with an H1 site title (# Site Name), a > summary blockquote, and curated Markdown links to key documentation or product pages.',
+	'llms-txt-links-and-coverage':
+		'Ensure /llms.txt links resolve to HTTP 200 indexable content pages with valid #fragment anchors, remove raw /sitemap.xml links, and include key depth-1 trust and legal pages such as /about, /services, and /privacy.',
 	'ai-crawler-blocked':
-		'Review /robots.txt and X-Robots-Tag rules for GPTBot, OAI-SearchBot, ChatGPT-User, ClaudeBot, PerplexityBot, and Google-Extended to confirm whether blocking AI search/training crawlers is intentional.'
+		'Review /robots.txt and X-Robots-Tag rules for GPTBot, OAI-SearchBot, ChatGPT-User, ClaudeBot, PerplexityBot, and Google-Extended to confirm whether blocking AI search/training crawlers is intentional.',
+	'crawl-budget-hygiene':
+		'Enable Brotli (br) or Gzip HTML response compression for documents over 10 KB and configure CDN/edge or server caching so Time to First Byte (TTFB) stays well below 1500 ms.',
+	'social-image-metadata':
+		'Use a raster PNG, JPEG, or WebP og:image (avoid SVG) and declare <meta property="og:image:width" content="1200">, <meta property="og:image:height" content="630">, and <meta property="og:image:alt" content="…"> inside <head>.',
+	'origin-canonicalization':
+		'Redirect all non-canonical HTTP and www/apex origin variants directly to your single canonical HTTPS host in one permanent 301 or 308 hop, avoiding multi-hop chains, temporary 302/307 redirects, and split-host 200 responses.',
+	'trailing-slash-consistency':
+		'Enforce one consistent URL trailing-slash convention across all <link rel="canonical"> tags and internal <a href> links on the origin.',
+	'internal-link-redirects':
+		'Update internal <a href> links so they point directly to the final HTTP 200 canonical destination URL without intermediate 3xx redirects or non-canonical query/path variants.',
+	'serp-site-icon':
+		'Serve an HTTP 200 site icon crawlable by Googlebot in /robots.txt at >= 48x48px (ideally multiples of 48px such as 48x48, 96x96, 144x144, or an SVG <link rel="icon" type="image/svg+xml">) so Google Search can display your favicon in SERPs.'
 };

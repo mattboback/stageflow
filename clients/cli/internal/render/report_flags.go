@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/mattboback/stageflow/clients/cli/internal/exitcode"
 )
@@ -25,13 +26,27 @@ type ReportFlags struct {
 	FailSeverity   string
 	SummaryOnly    bool
 	NoColor        bool
+
+	maxIssuesFlag *pflag.Flag
+}
+
+func isMachineReadableFormat(format Format) bool {
+	return format == FormatJSON || format == FormatSARIF
+}
+
+func (o ReportFlags) effectiveMaxIssues(format Format) int {
+	if o.maxIssuesFlag != nil && !o.maxIssuesFlag.Changed && isMachineReadableFormat(format) {
+		return 0
+	}
+
+	return o.MaxIssues
 }
 
 func (o ReportFlags) RenderOptions(format Format) Options {
 	return Options{
 		Format:         format,
 		GatePolicy:     o.GatePolicy,
-		MaxIssues:      o.MaxIssues,
+		MaxIssues:      o.effectiveMaxIssues(format),
 		MaxOccurrences: o.MaxOccurrences,
 		Severities:     splitCSV(o.RawSeverities),
 		Categories:     splitCSV(o.RawCategories),
@@ -47,6 +62,7 @@ func BindReportFlags(cmd *cobra.Command, opts *ReportFlags, hideAdvanced bool) {
 	cmd.Flags().StringVar(&opts.GatePolicy, "gate-policy", "raw", "Finding policy for gates: raw or actionable")
 	cmd.Flags().
 		IntVar(&opts.MaxIssues, "max-issues", DefaultMaxIssues, "Max issues to include in output (0 = unlimited)")
+	opts.maxIssuesFlag = cmd.Flags().Lookup("max-issues")
 	cmd.Flags().IntVar(
 		&opts.MaxOccurrences,
 		"max-occurrences",

@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { usePlaygroundSession } from './usePlaygroundSession';
 
-vi.mock('../scan-policy', () => ({ MAX_SCAN_PAGES: 25, ZIP_UPLOAD_ENABLED: false }));
+vi.mock('../scan-policy', () => ({ MAX_SCAN_PAGES: 100, ZIP_UPLOAD_ENABLED: false }));
 afterEach(() => vi.restoreAllMocks());
 
 function mountSession() {
@@ -16,7 +16,7 @@ function mountSession() {
 			return Promise.resolve(
 				new Response(
 					JSON.stringify({
-						urls: Array.from({ length: 25 }, (_, i) => `https://example.com/${i}`),
+						urls: Array.from({ length: 100 }, (_, i) => `https://example.com/${i}`),
 						source: 'crawl',
 						complete: false,
 						truncated: true
@@ -39,13 +39,13 @@ describe('hosted configure intake', () => {
 		act(() => {
 			result.current.pasteUrls(
 				0,
-				Array.from({ length: 26 }, (_, i) => `https://example.com/${i}`).join('\n')
+				Array.from({ length: 101 }, (_, i) => `https://example.com/${i}`).join('\n')
 			);
 		});
 		expect(result.current.urls).toEqual(before);
-		expect(result.current.error).toContain('25 URLs');
-		for (let i = 0; i < 30; i++) act(() => result.current.addUrlRow());
-		expect(result.current.urls).toHaveLength(25);
+		expect(result.current.error).toContain('100 URLs');
+		for (let i = 0; i < 105; i++) act(() => result.current.addUrlRow());
+		expect(result.current.urls).toHaveLength(100);
 		act(() => result.current.setMode('zip'));
 		expect(result.current.mode).toBe('url');
 	});
@@ -57,10 +57,10 @@ describe('hosted configure intake', () => {
 		const selected = result.current.discoveryPreview!.result.urls;
 		act(() => result.current.applyDiscoveredUrls(selected));
 		expect(result.current.discoveryPreview).not.toBeNull();
-		expect(result.current.discoverNotice).toContain('25 URLs');
+		expect(result.current.discoverNotice).toContain('100 URLs');
 		expect(result.current.urls).toContain('https://example.com/manual?explicit=1');
-		act(() => result.current.applyDiscoveredUrls(selected.slice(0, 24)));
-		expect(result.current.urls).toHaveLength(25);
+		act(() => result.current.applyDiscoveredUrls(selected.slice(0, 99)));
+		expect(result.current.urls).toHaveLength(100);
 		expect(result.current.urls).toContain('https://example.com/manual?explicit=1');
 	});
 });

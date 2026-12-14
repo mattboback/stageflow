@@ -154,9 +154,14 @@ func TestFilterByCategory_PerformanceAndNewSEOScanners(t *testing.T) {
 		{Id: "lh-perf", Scanner: "lighthouse", Category: testsupport.StringPtr("performance")},
 		{Id: "lh-seo", Scanner: "lighthouse", Category: testsupport.StringPtr("seo")},
 		{Id: "seo-base", Scanner: "seo"},
+		{Id: "content-seo", Scanner: "content-seo"},
 		{Id: "mkt-seo", Scanner: "marketing-seo", Category: testsupport.StringPtr("local-seo")},
 		{Id: "schema-seo", Scanner: "schema-seo", Category: testsupport.StringPtr("rich-results")},
 		{Id: "sitemap-seo", Scanner: "sitemap-seo"},
+		{Id: "cat-content-seo", Scanner: "custom", Category: testsupport.StringPtr("content-seo")},
+		{Id: "cat-link-graph", Scanner: "custom", Category: testsupport.StringPtr("link-graph")},
+		{Id: "cat-eeat", Scanner: "custom", Category: testsupport.StringPtr("eeat")},
+		{Id: "cat-authority", Scanner: "custom", Category: testsupport.StringPtr("authority")},
 		{Id: "axe-a11y", Scanner: "axe", Category: testsupport.StringPtr("accessibility")},
 	}
 
@@ -165,7 +170,12 @@ func TestFilterByCategory_PerformanceAndNewSEOScanners(t *testing.T) {
 	testsupport.RequireEqual(t, perf[0].Id, "lh-perf", "performance issue id")
 
 	seo := filterByCategory(issues, []string{"seo"})
-	testsupport.RequireEqual(t, len(seo), 5, "seo matches lighthouse seo + all 4 seo scanners")
+	testsupport.RequireEqual(
+		t,
+		len(seo),
+		10,
+		"seo matches lighthouse seo + all 5 seo scanners + content-seo subcategories",
+	)
 }
 
 func TestFilterByCategory_Empty(t *testing.T) {

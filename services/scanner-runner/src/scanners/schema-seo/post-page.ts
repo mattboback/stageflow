@@ -310,6 +310,182 @@ function verifyCrossPageImageLicenseAnchors(
 	}
 }
 
+function setRuleInapplicableWithoutSubjects(rules: RuleEvaluation[], ruleId: string): void {
+	const idx = rules.findIndex((r) => r.ruleId === ruleId);
+	if (idx >= 0) {
+		rules[idx] = { ruleId, outcome: 'inapplicable' };
+	} else {
+		rules.push({ ruleId, outcome: 'inapplicable' });
+	}
+}
+
+function readEntityIdsFromIssueMetadata(
+	metadata: Record<string, unknown> | undefined
+): string[] | null {
+	const raw = metadata?.entityIds;
+	if (!Array.isArray(raw) || raw.length === 0) {
+		return null;
+	}
+	const strings = raw.filter(
+		(item): item is string => typeof item === 'string' && item.trim().length > 0
+	);
+	if (strings.length !== raw.length) {
+		return null;
+	}
+	return [...strings].sort();
+}
+
+export function rollupSharedOriginEntityIssues(
+	successfulPages: SchemaPageContext[],
+	scannerName: string
+): void {
+	const excludedRuleId = `${scannerName}-unresolved-id-reference`;
+	const pagesByOrigin = new Map<string, SchemaPageContext[]>();
+
+	for (const ctx of successfulPages) {
+		const rawOriginUrl =
+			ctx.pageResult.finalUrl && ctx.pageResult.finalUrl.length > 0
+				? ctx.pageResult.finalUrl
+				: ctx.pageResult.url;
+		let origin: string;
+		try {
+			origin = new URL(rawOriginUrl).origin;
+		} catch {
+			continue;
+		}
+		const bucket = pagesByOrigin.get(origin) ?? [];
+		bucket.push(ctx);
+		pagesByOrigin.set(origin, bucket);
+	}
+
+	for (const [, originPages] of pagesByOrigin) {
+		if (originPages.length < 3) {
+			continue;
+		}
+		const sortedPages = [...originPages].sort((a, b) =>
+			a.pageResult.url.localeCompare(b.pageResult.url)
+		);
+		const originAnchor = sortedPages[0];
+		if (!originAnchor) {
+			continue;
+		}
+
+		const candidateRuleIds = new Set<string>();
+		for (const ctx of sortedPages) {
+			for (const issue of ctx.pageResult.issues) {
+				if (issue.id.startsWith(`${scannerName}-`) && issue.id !== excludedRuleId) {
+					candidateRuleIds.add(issue.id);
+				}
+			}
+		}
+
+		for (const ruleId of candidateRuleIds) {
+			const failingEntries: {
+				ctx: SchemaPageContext;
+				issue: SchemaPageContext['pageResult']['issues'][number];
+				entityIdsKey: string;
+				entityIds: string[];
+			}[] = [];
+			let eligibleForRollup = true;
+
+			for (const ctx of sortedPages) {
+				const matchingIssues = ctx.pageResult.issues.filter((i) => i.id === ruleId);
+				if (matchingIssues.length === 0) {
+					continue;
+				}
+				if (matchingIssues.length > 1) {
+					eligibleForRollup = false;
+					break;
+				}
+				const issue = matchingIssues[0];
+				if (!issue) {
+					continue;
+				}
+				const entityIds = readEntityIdsFromIssueMetadata(issue.metadata);
+				if (!entityIds) {
+					eligibleForRollup = false;
+					break;
+				}
+				failingEntries.push({
+					ctx,
+					issue,
+					entityIds,
+					entityIdsKey: JSON.stringify(entityIds)
+				});
+			}
+
+			if (!eligibleForRollup || failingEntries.length < 3) {
+				continue;
+			}
+
+			const firstEntry = failingEntries[0];
+			if (!firstEntry) {
+				continue;
+			}
+			const allIdentical = failingEntries.every(
+				(entry) =>
+					entry.entityIdsKey === firstEntry.entityIdsKey &&
+					entry.issue.description === firstEntry.issue.description
+			);
+			if (!allIdentical) {
+				continue;
+			}
+
+			const affectedUrls = failingEntries.map((e) => e.ctx.pageResult.url);
+			const anchorEntry = failingEntries.find(
+				(e) => e.ctx.pageResult.pageId === originAnchor.pageResult.pageId
+			);
+
+			if (anchorEntry) {
+				anchorEntry.issue.scope = 'origin';
+				anchorEntry.issue.metadata = {
+					...(anchorEntry.issue.metadata ?? {}),
+					affectedPagesCount: failingEntries.length,
+					affectedPages: affectedUrls.slice(0, 20)
+				};
+				const anchorRules = (originAnchor.pageResult.rules ??= []);
+				const existingAnchorRuleIdx = anchorRules.findIndex((r) => r.ruleId === ruleId);
+				if (existingAnchorRuleIdx >= 0) {
+					anchorRules[existingAnchorRuleIdx] = { ruleId, outcome: 'fail' };
+				} else {
+					anchorRules.push({ ruleId, outcome: 'fail' });
+				}
+			} else {
+				const {
+					nodes: _droppedNodes,
+					nodeCount: _droppedNodeCount,
+					...cleanMetadata
+				} = firstEntry.issue.metadata ?? {};
+				originAnchor.pageResult.issues.push({
+					...firstEntry.issue,
+					scope: 'origin',
+					metadata: {
+						...cleanMetadata,
+						affectedPagesCount: failingEntries.length,
+						affectedPages: affectedUrls.slice(0, 20)
+					}
+				});
+				const anchorRules = (originAnchor.pageResult.rules ??= []);
+				const existingAnchorRuleIdx = anchorRules.findIndex((r) => r.ruleId === ruleId);
+				if (existingAnchorRuleIdx >= 0) {
+					anchorRules[existingAnchorRuleIdx] = { ruleId, outcome: 'fail' };
+				} else {
+					anchorRules.push({ ruleId, outcome: 'fail' });
+				}
+			}
+
+			for (const entry of failingEntries) {
+				if (entry.ctx.pageResult.pageId === originAnchor.pageResult.pageId) {
+					continue;
+				}
+				entry.ctx.pageResult.issues = entry.ctx.pageResult.issues.filter((i) => i.id !== ruleId);
+				const nonAnchorRules = (entry.ctx.pageResult.rules ??= []);
+				setRuleInapplicableWithoutSubjects(nonAnchorRules, ruleId);
+			}
+		}
+	}
+}
+
 export function evaluateCrossPageSchemaChecks(
 	pages: SchemaPageContext[],
 	scannerName: string
@@ -321,4 +497,5 @@ export function evaluateCrossPageSchemaChecks(
 
 	enrichUnresolvedIdReferencesAcrossPages(successfulPages, scannerName);
 	verifyCrossPageImageLicenseAnchors(successfulPages, scannerName);
+	rollupSharedOriginEntityIssues(successfulPages, scannerName);
 }

@@ -46,12 +46,13 @@ const CATEGORY_LABELS: Record<string, string> = {
 /* Lighthouse audits across categories; specialized SEO scanners carry crisp sub-domain pills. */
 const SCANNER_CATEGORY_OVERRIDES: Record<string, string[]> = {
 	lighthouse: ['Performance & Best Practices', 'SEO'],
+	'content-seo': ['Content & Link Graph', 'SEO'],
 	'marketing-seo': ['Local & SERP', 'SEO'],
 	'schema-seo': ['Schema.org', 'SEO'],
 	'sitemap-seo': ['XML & Image Sitemap', 'SEO']
 };
 
-const SEO_PICKER_ORDER = ['seo', 'marketing-seo', 'schema-seo', 'sitemap-seo'];
+const SEO_PICKER_ORDER = ['seo', 'content-seo', 'marketing-seo', 'schema-seo', 'sitemap-seo'];
 
 function categoryLabel(s: string): string {
 	if (CATEGORY_LABELS[s]) return CATEGORY_LABELS[s];
@@ -162,7 +163,7 @@ function PlaygroundSession({ projectId, seedUrl }: PlaygroundSessionProps) {
 									? 'Configure repeatable URL scans here. Credentials are prompted per run and never saved with the project.'
 									: ZIP_UPLOAD_ENABLED
 										? 'Point StageFlow at any public URL or a static-site archive, choose the scanners you need, and run. No account, no install.'
-										: 'Scan up to 25 public URLs, choose the scanners you need, and run. No account, no install.'}
+										: `Scan up to ${MAX_SCAN_PAGES} public URLs, choose the scanners you need, and run. No account, no install.`}
 							</p>
 						</div>
 						<div className="page-head__actions">
@@ -530,7 +531,7 @@ function PlaygroundSession({ projectId, seedUrl }: PlaygroundSessionProps) {
 												<small>{armed === total ? 'All enabled' : 'Partial selection'}</small>
 											</span>
 											<b className="num">
-												{armed} of {total || 8}
+												{armed} of {total || 9}
 											</b>
 										</li>
 										{mode === 'url' && (
@@ -601,7 +602,7 @@ function PlaygroundSession({ projectId, seedUrl }: PlaygroundSessionProps) {
 							: file
 								? '1 archive'
 								: 'No archive'}{' '}
-						· {armed} of {total || 8} scanners · auth{' '}
+						· {armed} of {total || 9} scanners · auth{' '}
 						{mode === 'url' && authConfig.enabled ? (isAuthValid ? 'on' : 'incomplete') : 'off'} ·{' '}
 						{runtimeEstimate.label}
 					</span>

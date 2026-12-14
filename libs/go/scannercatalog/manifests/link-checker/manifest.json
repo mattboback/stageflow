@@ -17,7 +17,7 @@
 	},
 	"requirements": {
 		"resources": {
-			"maxMemoryMB": 2048,
+			"maxMemoryMB": 1792,
 			"cpus": 1.5
 		}
 	},

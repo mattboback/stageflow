@@ -8,6 +8,7 @@ import type {
 	ScannerLogger
 } from '../../../src/core/types';
 import { MarketingSEOScanner } from '../../../src/scanners/marketing-seo';
+import { findMissingSlugTokens } from '../../../src/scanners/marketing-seo/checks';
 
 vi.mock('../../../src/core/page-settle', () => ({
 	waitForPageSettled: vi.fn().mockResolvedValue(undefined)
@@ -282,6 +283,183 @@ describe('MarketingSEOScanner', () => {
 				singleVerified[0]!.rules?.find((r) => r.ruleId === 'marketing-seo-duplicate-social-image')
 					?.outcome
 			).toBe('incomplete');
+		} finally {
+			await ctx.close();
+		}
+	});
+
+	it('detects lead-form-friction while ignoring search/login forms, filters logo/icon/<400x200 candidate og:image photos, and expands slug acronyms', async () => {
+		// 1. Unit assertions for acronym expansions in findMissingSlugTokens
+		expect(findMissingSlugTokens(['faq'], 'Frequently Asked Questions About Monitoring')).toEqual(
+			[]
+		);
+		expect(findMissingSlugTokens(['faqs'], 'Common Questions From Facility Managers')).toEqual([]);
+		expect(findMissingSlugTokens(['cctv'], 'Commercial Video Surveillance Systems')).toEqual([]);
+		expect(findMissingSlugTokens(['cctv'], 'HD Security Cameras for Warehouses')).toEqual([]);
+		expect(findMissingSlugTokens(['hvac'], 'Commercial Heating and Cooling Service')).toEqual([]);
+		expect(findMissingSlugTokens(['av'], 'Enterprise Audio Visual Integration')).toEqual([]);
+		expect(findMissingSlugTokens(['b2b'], 'Business to Business Security Solutions')).toEqual([]);
+		expect(findMissingSlugTokens(['b2b'], 'Small Business Bakery')).toEqual(['b2b']);
+		expect(findMissingSlugTokens(['seo'], 'Search Engine Optimization Audit')).toEqual([]);
+		expect(findMissingSlugTokens(['ai'], 'Artificial Intelligence Analytics')).toEqual([]);
+		expect(findMissingSlugTokens(['api'], 'Application Programming Interface Guide')).toEqual([]);
+
+		const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+		await ctx.route('https://www.mnbsecurity.com/**', (route) => route.abort());
+		const pFriction = await ctx.newPage();
+		const pCleanForm = await ctx.newPage();
+		const pHome = await ctx.newPage();
+
+		try {
+			const sharedOg = 'https://www.mnbsecurity.com/default-og.jpg';
+
+			// Page 1: has search form + pure login form (both ignored) + friction-heavy lead form,
+			// AND has logo/icon/350x190 images (excluded) + 800x450 real photo (included)
+			await pFriction.setContent(`<!doctype html>
+<html lang="en">
+<head>
+  <title>Frequently Asked Questions — Commercial Security in Toronto</title>
+  <meta name="description" content="Answers to frequently asked questions about commercial security system installation, monitoring, and maintenance across Toronto and the GTA.">
+  <meta property="og:image" content="${sharedOg}">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "ImageObject",
+    "contentUrl": "https://www.mnbsecurity.com/assets/brand-logo.png"
+  }
+  </script>
+</head>
+<body>
+  <header>
+    <form role="search"><input name="q" type="text"></form>
+    <form id="header-login">
+      <input name="email" type="email" autocomplete="username">
+      <input name="password" type="password" autocomplete="current-password">
+      <button type="submit">Sign In</button>
+    </form>
+  </header>
+  <main>
+    <h1>Frequently Asked Questions</h1>
+    <p>Frequently asked questions from Toronto facility managers about commercial security systems. <a href="/services">Explore commercial services</a>.</p>
+    <img src="https://www.mnbsecurity.com/images/site-logo.png" alt="Logo" width="600" height="300" style="display:block;width:600px;height:300px;">
+    <img src="https://www.mnbsecurity.com/icons/feature.png" alt="Icon" width="500" height="300" style="display:block;width:500px;height:300px;">
+    <img src="https://www.mnbsecurity.com/photos/small-thumb.jpg" alt="Small" width="350" height="190" style="display:block;width:350px;height:190px;">
+    <img src="https://www.mnbsecurity.com/photos/control-room.webp" alt="Control Room" width="800" height="450" fetchpriority="high" style="display:block;width:800px;height:450px;">
+
+    <form id="high-friction-quote">
+      <input id="f1" name="fullName" type="text" placeholder="Full Name" required>
+      <input id="f2" name="workEmail" type="text" placeholder="Work Email" required>
+      <input id="f3" name="phoneNumber" type="text" placeholder="Phone Number" required>
+      <input id="f4" name="company" type="text" required>
+      <input id="f5" name="street" type="text" required>
+      <input id="f6" name="city" type="text" required>
+      <input id="f7" name="postalCode" type="text" required>
+      <select id="f8" name="facilitySize" required><option value="lg">Large</option></select>
+      <button type="button">Send Quote Request</button>
+    </form>
+  </main>
+</body>
+</html>`);
+
+			// Page 2: has ONLY search/login + a clean friction-free lead form, and /services/cctv slug with "Video Surveillance"
+			await pCleanForm.setContent(`<!doctype html>
+<html lang="en">
+<head>
+  <title>Commercial Video Surveillance Installation in Toronto | MNB</title>
+  <meta name="description" content="Enterprise video surveillance installation, cloud recording, and remote security monitoring for commercial facilities across Toronto and Mississauga.">
+  <meta property="og:image" content="${sharedOg}">
+</head>
+<body>
+  <main>
+    <h1>Commercial Video Surveillance Installation in Toronto</h1>
+    <p>Our commercial video surveillance engineers design and install high-definition camera networks across Toronto.</p>
+    <form id="clean-lead-form" action="/contact" method="post">
+      <input name="name" type="text" autocomplete="name" required>
+      <input name="email" type="email" autocomplete="email" required>
+      <input name="phone" type="tel" autocomplete="tel">
+      <button type="submit">Request Assessment</button>
+    </form>
+  </main>
+</body>
+</html>`);
+
+			await pHome.setContent(`<!doctype html>
+<html lang="en">
+<head>
+  <title>MNB Security — Commercial Security Systems in Toronto</title>
+  <meta name="description" content="Commercial security, access control, and video surveillance specialists serving Toronto and the Greater Toronto Area. Book a site walkthrough.">
+  <meta property="og:image" content="${sharedOg}">
+</head>
+<body><main><h1>MNB Security</h1><a href="/contact">Request a Quote</a></main></body>
+</html>`);
+
+			const scanner = new MarketingSEOScanner();
+			const rHome = await scanner.scanPage(
+				makeContext(pHome, 'p-home', 'https://www.mnbsecurity.com/'),
+				{ skipSettle: true }
+			);
+			const rFriction = await scanner.scanPage(
+				makeContext(pFriction, 'p-faq', 'https://www.mnbsecurity.com/faqs'),
+				{ skipSettle: true }
+			);
+			const rClean = await scanner.scanPage(
+				makeContext(pCleanForm, 'p-cctv', 'https://www.mnbsecurity.com/services/cctv'),
+				{ skipSettle: true }
+			);
+
+			// Acronym expansion: /faqs satisfied by "Frequently Asked Questions", /services/cctv satisfied by "Video Surveillance"!
+			expect(rFriction.issues.some((i) => i.id === 'marketing-seo-slug-topic-alignment')).toBe(
+				false
+			);
+			expect(rClean.issues.some((i) => i.id === 'marketing-seo-slug-topic-alignment')).toBe(false);
+
+			// Home page has 0 lead forms -> inapplicable
+			expect(
+				rHome.rules?.find((r) => r.ruleId === 'marketing-seo-lead-form-friction')?.outcome
+			).toBe('inapplicable');
+
+			// Friction form flagged for untyped email/tel, > 7 required fields, missing submit button, and 0 autocomplete
+			const frictionIssue = rFriction.issues.find(
+				(i) => i.id === 'marketing-seo-lead-form-friction'
+			);
+			expect(frictionIssue).toBeDefined();
+			expect(frictionIssue?.severity).toBe('moderate');
+			expect(frictionIssue?.category).toBe('content');
+			expect(frictionIssue?.scope).toBe('element');
+			expect(frictionIssue?.description).toContain('type="email"');
+			expect(frictionIssue?.description).toContain('type="tel"');
+			expect(frictionIssue?.description).toContain('8 required fields');
+			expect(frictionIssue?.description).toContain('missing semantic submit button');
+			expect(frictionIssue?.description).toContain('lack autocomplete');
+
+			// Clean lead form passes!
+			expect(rClean.issues.some((i) => i.id === 'marketing-seo-lead-form-friction')).toBe(false);
+			expect(
+				rClean.rules?.find((r) => r.ruleId === 'marketing-seo-lead-form-friction')?.outcome
+			).toBe('pass');
+
+			// Cross-page candidate image filtering: excludes brand-logo.png, site-logo.png, icons/feature.png, and 350x190 small-thumb.jpg, keeping 800x450 control-room.webp!
+			const provenance: Provenance = {
+				version: '1.0.0',
+				job_id: 'mkt-precision-job',
+				base_url: 'https://www.mnbsecurity.com',
+				pages: [
+					{ id: 'p-home', url: 'https://www.mnbsecurity.com/', path: '/' },
+					{ id: 'p-faq', url: 'https://www.mnbsecurity.com/faqs', path: '/faqs' },
+					{
+						id: 'p-cctv',
+						url: 'https://www.mnbsecurity.com/services/cctv',
+						path: '/services/cctv'
+					}
+				]
+			};
+			const finalized = await scanner.finalizePageResults(provenance, [rHome, rFriction, rClean]);
+			const faqDupSocial = finalized[1]!.issues.find(
+				(i) => i.id === 'marketing-seo-duplicate-social-image'
+			);
+			expect(faqDupSocial?.metadata?.candidatePageImages).toEqual([
+				'https://www.mnbsecurity.com/photos/control-room.webp'
+			]);
 		} finally {
 			await ctx.close();
 		}

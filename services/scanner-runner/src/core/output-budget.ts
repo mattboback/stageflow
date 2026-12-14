@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { MAX_PROGRESS_BYTES, MAX_OUTCOME_BYTES } from './scanner-files';
 
 export const MAX_SCANNER_OUTPUT_BYTES = 128 * 1024 * 1024;
+export const MAX_DOM_SUITE_OUTPUT_BYTES = 384 * 1024 * 1024;
 
 const lastCleanCheckAt = new Map<string, number>();
 
@@ -13,6 +14,8 @@ export interface OutputBudgetOptions {
 	 * verification so the terminal check is always authoritative.
 	 */
 	minIntervalMs?: number;
+	/** Optional override for total byte budget (e.g. multi-scanner dom-suite). */
+	maxBytes?: number;
 }
 
 /** Bound retained disk artifacts and reject files outside the scanner budget. */
@@ -28,8 +31,9 @@ export async function enforceOutputBudget(
 		}
 	}
 
+	const maxBytes = options?.maxBytes ?? MAX_SCANNER_OUTPUT_BYTES;
 	// Reserve room for queued best-effort progress and the terminal outcome.
-	const artifactLimit = MAX_SCANNER_OUTPUT_BYTES - MAX_PROGRESS_BYTES - MAX_OUTCOME_BYTES;
+	const artifactLimit = maxBytes - MAX_PROGRESS_BYTES - MAX_OUTCOME_BYTES;
 	let total = 0;
 	const exceeded: string[] = [];
 
@@ -58,7 +62,7 @@ export async function enforceOutputBudget(
 	await visit(root);
 	if (exceeded.length > 0) {
 		lastCleanCheckAt.delete(root);
-		throw new Error(`Scanner artifacts exceeded the ${MAX_SCANNER_OUTPUT_BYTES} byte output limit`);
+		throw new Error(`Scanner artifacts exceeded the ${maxBytes} byte output limit`);
 	}
 	lastCleanCheckAt.set(root, Date.now());
 }

@@ -45,6 +45,24 @@ export interface PreloadedImageData {
 	imagesrcset: string;
 }
 
+export interface UntypedContactInputData {
+	expectedType: 'email' | 'tel';
+	nameOrLabel: string;
+	selector: string;
+	html: string;
+}
+
+export interface MarketingLeadFormData {
+	selector: string;
+	html: string;
+	totalFields: number;
+	requiredFields: number;
+	hasSubmitButton: boolean;
+	untypedContactInputs: UntypedContactInputData[];
+	contactInputsCount: number;
+	autocompleteCount: number;
+}
+
 export interface PageMarketingSEOData {
 	url: string;
 	statusCode?: number;
@@ -66,6 +84,7 @@ export interface PageMarketingSEOData {
 	telLinks: TelLinkData[];
 	mailtoLinksCount: number;
 	leadFormCount: number;
+	leadForms?: MarketingLeadFormData[];
 	mainCtaLinksCount: number;
 	h1Texts: string[];
 	mainText: string;

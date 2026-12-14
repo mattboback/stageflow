@@ -15,6 +15,7 @@ export interface JsonLdScriptBlock extends RawJsonLdBlock {
 export interface FlattenedSchemaEntity {
 	types: string[];
 	id?: string;
+	ownerId?: string;
 	name?: string;
 	url?: string;
 	entity: Record<string, unknown>;

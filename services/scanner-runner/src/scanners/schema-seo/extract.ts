@@ -75,6 +75,7 @@ function walkJsonLdNode(params: {
 	isTopLevel: boolean;
 	property: string | null;
 	parentType: string | undefined;
+	ancestorId: string | undefined;
 	block: JsonLdScriptBlock;
 	pageUrl: string;
 	entities: FlattenedSchemaEntity[];
@@ -87,6 +88,7 @@ function walkJsonLdNode(params: {
 		isTopLevel,
 		property,
 		parentType,
+		ancestorId,
 		block,
 		pageUrl,
 		entities,
@@ -141,6 +143,7 @@ function walkJsonLdNode(params: {
 		entities.push({
 			types,
 			...(rawId !== undefined ? { id: rawId } : {}),
+			...(rawId === undefined && ancestorId !== undefined ? { ownerId: ancestorId } : {}),
 			...(name !== undefined ? { name } : {}),
 			...(url !== undefined ? { url } : {}),
 			entity: obj,
@@ -168,12 +171,14 @@ function walkJsonLdNode(params: {
 				node: graphEntry,
 				isTopLevel: true,
 				property: '@graph',
-				parentType: types[0] ?? parentType
+				parentType: types[0] ?? parentType,
+				ancestorId: undefined
 			});
 		}
 	}
 
 	const nextParentType = types[0] ?? parentType;
+	const nextAncestorId = rawId ?? ancestorId;
 	for (const [key, value] of Object.entries(obj)) {
 		if (key === '@graph' || key === '@context' || key === '@type' || key === '@id') {
 			continue;
@@ -184,7 +189,8 @@ function walkJsonLdNode(params: {
 				node: value,
 				isTopLevel: key === 'mainEntity' && isTopLevel,
 				property: key,
-				parentType: nextParentType
+				parentType: nextParentType,
+				ancestorId: nextAncestorId
 			});
 		}
 	}
@@ -220,6 +226,7 @@ export function buildPageSchemaDataFromDom(
 				isTopLevel: true,
 				property: null,
 				parentType: undefined,
+				ancestorId: undefined,
 				block,
 				pageUrl,
 				entities,

@@ -104,6 +104,7 @@ describe('DomSuiteRunner', () => {
 	it('parses DOM_SUITE_SCANNERS and DOM_SUITE_OPTIONS_JSON strictly', () => {
 		expect(DOM_SUITE_SCANNER_IDS).toEqual([
 			'axe',
+			'content-seo',
 			'link-checker',
 			'marketing-seo',
 			'schema-seo',
@@ -470,9 +471,37 @@ describe('DomSuiteRunner', () => {
 			receivedCaches.push(cache);
 		});
 
+		let seoOnlyBrowserCfg: ScannerConfig['browser'] | undefined;
 		const runner = new DomSuiteRunner({
 			logger: createMockLogger(),
-			createBrowserManager: () => mockBrowserManager
+			createBrowserManager: (cfg) => {
+				seoOnlyBrowserCfg = cfg;
+				return mockBrowserManager;
+			}
+		});
+
+		const contentStub = new StubScanner('content-seo', (ctx) =>
+			Promise.resolve({
+				pageId: ctx.pageEntry.id,
+				url: ctx.pageEntry.url,
+				path: ctx.pageEntry.path,
+				success: true,
+				issues: [],
+				durationMs: 3,
+				startedAt: new Date().toISOString(),
+				finishedAt: new Date().toISOString()
+			})
+		);
+		vi.spyOn(contentStub, 'setSharedLinkCache').mockImplementation((cache?: unknown) => {
+			receivedCaches.push(cache);
+		});
+		vi.spyOn(contentStub, 'finalizePageResults').mockImplementation((_prov, pages) => {
+			finalizeOrder.push('content-seo');
+			return Promise.resolve(pages);
+		});
+		vi.spyOn(linkStub, 'finalizePageResults').mockImplementation((_prov, pages) => {
+			finalizeOrder.push('link-checker');
+			return Promise.resolve(pages);
 		});
 
 		const out = await runner.run({
@@ -493,6 +522,7 @@ describe('DomSuiteRunner', () => {
 				}
 			},
 			constituents: [
+				{ id: 'content-seo', scanner: contentStub },
 				{ id: 'schema-seo', scanner: schemaStub },
 				{ id: 'marketing-seo', scanner: marketingStub },
 				{ id: 'sitemap-seo', scanner: sitemapStub },
@@ -500,16 +530,27 @@ describe('DomSuiteRunner', () => {
 			]
 		});
 
+		// Images remain loaded when marketing-seo / content-seo run even without axe!
+		expect(seoOnlyBrowserCfg?.blockNonVisualAssets).toBe(false);
+
 		expect(Object.keys(out.resultsByScanner).sort()).toEqual([
+			'content-seo',
 			'link-checker',
 			'marketing-seo',
 			'schema-seo',
 			'sitemap-seo'
 		]);
-		expect(finalizeOrder.sort()).toEqual(['marketing-seo', 'schema-seo', 'sitemap-seo']);
-		// sitemap-seo and link-checker received the exact same shared Map instance
-		expect(receivedCaches).toHaveLength(2);
+		expect(finalizeOrder.sort()).toEqual([
+			'content-seo',
+			'link-checker',
+			'marketing-seo',
+			'schema-seo',
+			'sitemap-seo'
+		]);
+		// content-seo, sitemap-seo, and link-checker received the exact same shared Map instance
+		expect(receivedCaches).toHaveLength(3);
 		expect(receivedCaches[0]).toBe(receivedCaches[1]);
+		expect(receivedCaches[1]).toBe(receivedCaches[2]);
 
 		const marketingDoc = JSON.parse(
 			await readFile(join(resultsDir, 'marketing-seo', 'results.json'), 'utf8')

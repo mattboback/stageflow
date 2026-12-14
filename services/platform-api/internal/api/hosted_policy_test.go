@@ -40,7 +40,7 @@ func TestDisabledZIPIntakeDoesNotReadBodyOrTouchStorage(t *testing.T) {
 }
 
 func TestConfiguredURLPageLimit(t *testing.T) {
-	for _, limit := range []int{25, 100} {
+	for _, limit := range []int{100, 250} {
 		urls := make([]string, limit+1)
 		for i := range urls {
 			urls[i] = fmt.Sprintf("https://example.com/%d", i)
@@ -93,9 +93,9 @@ func TestDiscoveryUsesConfiguredLimitAndLabelsIncompleteCoverage(t *testing.T) {
 }
 
 func TestHostedURLLimitAppliesToTokenCallers(t *testing.T) {
-	for _, count := range []int{25, 26} {
+	for _, count := range []int{100, 101} {
 		server, _, jobs := newTestServer(t)
-		server.config.MaxPages = 25
+		server.config.MaxPages = 100
 		server.config.APIToken = "owner-token"
 
 		urls := make([]string, count)
@@ -111,7 +111,7 @@ func TestHostedURLLimitAppliesToTokenCallers(t *testing.T) {
 		server.handleJobURLSubmit(rec, req)
 
 		expected := http.StatusCreated
-		if count > 25 {
+		if count > 100 {
 			expected = http.StatusBadRequest
 		}
 
@@ -119,7 +119,7 @@ func TestHostedURLLimitAppliesToTokenCallers(t *testing.T) {
 			t.Fatalf("%d URLs: status %d, body %s", count, rec.Code, rec.Body.String())
 		}
 
-		if count > 25 && len(jobs.admitted) != 0 {
+		if count > 100 && len(jobs.admitted) != 0 {
 			t.Fatal("oversized job was admitted")
 		}
 	}

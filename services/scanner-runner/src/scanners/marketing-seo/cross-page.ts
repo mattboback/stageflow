@@ -46,6 +46,9 @@ function isHomePageUrl(rawUrl: string): boolean {
 	}
 }
 
+const ICON_OR_LOGO_IMAGE_PATH_REGEX =
+	/(?:favicon|apple-touch-icon|android-chrome|mstile|safari-pinned-tab|site-icon|(?:^|[/_-])(?:icon|logo)s?(?:[/_.-]|$))/i;
+
 function collectCandidateUniquePageImages(
 	data: PageMarketingSEOData,
 	sharedOgNorm: string
@@ -54,6 +57,9 @@ function collectCandidateUniquePageImages(
 	const seen = new Set<string>([sharedOgNorm]);
 
 	for (const imgUrl of data.jsonLdImageUrls) {
+		if (ICON_OR_LOGO_IMAGE_PATH_REGEX.test(imgUrl)) {
+			continue;
+		}
 		const norm = normalizeUrlForComparison(imgUrl, data.url);
 		if (norm && !seen.has(norm) && !/\.svg(?:\?|$)/i.test(norm)) {
 			seen.add(norm);
@@ -62,12 +68,17 @@ function collectCandidateUniquePageImages(
 	}
 
 	for (const img of data.images) {
-		if (!img.src || /\.svg(?:\?|$)/i.test(img.src) || /^data:/i.test(img.src)) {
+		if (
+			!img.src ||
+			/\.svg(?:\?|$)/i.test(img.src) ||
+			/^data:/i.test(img.src) ||
+			ICON_OR_LOGO_IMAGE_PATH_REGEX.test(img.src)
+		) {
 			continue;
 		}
 		const maxW = Math.max(img.naturalWidth, img.rectWidth);
 		const maxH = Math.max(img.naturalHeight, img.rectHeight);
-		if (maxW < 320 || maxH < 180) {
+		if (maxW < 400 || maxH < 200) {
 			continue;
 		}
 		const norm = normalizeUrlForComparison(img.src, data.url);

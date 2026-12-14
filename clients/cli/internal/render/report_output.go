@@ -419,7 +419,7 @@ func activeReportDomains(doc report.UnifiedReportV2) map[report.DomainCategory]b
 		switch strings.ToLower(scanner.Id) {
 		case "axe":
 			active[report.DomainCategoryAccessibility] = true
-		case "seo", "marketing-seo", "schema-seo", "sitemap-seo":
+		case "seo", "content-seo", "marketing-seo", "schema-seo", "sitemap-seo":
 			active[report.DomainCategorySeo] = true
 		case "security-headers":
 			active[report.DomainCategorySecurity] = true

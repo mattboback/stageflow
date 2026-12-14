@@ -8,6 +8,7 @@ import type { ScannerBase } from '../core/scanner-base';
 import { validateManifest } from '../core/manifest';
 import {
 	AxeScanner,
+	ContentSEOScanner,
 	LighthouseScanner,
 	LinkCheckerScanner,
 	MarketingSEOScanner,
@@ -19,6 +20,7 @@ import {
 
 export const BUILTIN_SCANNER_IDS = [
 	'axe',
+	'content-seo',
 	'lighthouse',
 	'link-checker',
 	'marketing-seo',
@@ -48,6 +50,7 @@ export interface ResolvedBuiltinScanner {
 
 const BUILTIN_SCANNERS: readonly BuiltinScannerDefinition[] = [
 	{ id: 'axe', create: () => new AxeScanner() },
+	{ id: 'content-seo', create: () => new ContentSEOScanner() },
 	{ id: 'lighthouse', create: () => new LighthouseScanner() },
 	{ id: 'link-checker', create: () => new LinkCheckerScanner() },
 	{ id: 'marketing-seo', create: () => new MarketingSEOScanner() },

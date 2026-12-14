@@ -16,6 +16,7 @@ describe('built-in scanner registry', () => {
 
 		expect(BUILTIN_SCANNER_IDS).toEqual([
 			'axe',
+			'content-seo',
 			'lighthouse',
 			'link-checker',
 			'marketing-seo',

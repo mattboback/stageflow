@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/spf13/cobra"
 
 	"github.com/mattboback/stageflow/clients/cli/internal/apiclient"
 	"github.com/mattboback/stageflow/clients/cli/internal/exitcode"
@@ -861,5 +864,131 @@ func TestRenderUnifiedReport_CoreWebVitalsAndSEOSpecialistHighlights(t *testing.
 		if !strings.Contains(mdOut, want) {
 			t.Fatalf("markdown output missing %q:\n%s", want, mdOut)
 		}
+	}
+}
+
+func TestRenderUnifiedReport_ContentSEOHighlightsAndDomainFallback(t *testing.T) {
+	status := apiclient.JobStatus{ID: "job-content-seo", State: apiclient.JobStateDone}
+	doc := testsupport.SampleReport(status.ID)
+	doc.Summary.CategoryScores = nil
+	doc.Assessment = nil
+	doc.Scanners = []report.ScannerSummary{{Id: "content-seo", Status: report.ScannerStatusSuccess}}
+	doc.Issues = []report.IssueDetail{
+		{
+			Id:       "content-1",
+			Scanner:  "content-seo",
+			RuleId:   "content-seo-thin-main-copy",
+			Severity: report.IssueSeverityModerate,
+			Title:    "Thin editorial copy",
+			PageId:   "page-1",
+			PageUrl:  "https://example.com/services",
+			ScannerData: map[string]any{
+				"editorialWordCount":      112,
+				"minRecommendedWords":     250,
+				"maxSimilarityPct":        86,
+				"sharedKeywordStems":      []string{"plumb", "drain"},
+				"crawlDepth":              4,
+				"incomingContextualLinks": 0,
+			},
+		},
+		{
+			Id:       "content-2",
+			Scanner:  "content-seo",
+			RuleId:   "content-seo-eeat-nap",
+			Severity: report.IssueSeveritySerious,
+			Title:    "Heavy images and E-E-A-T gaps",
+			PageId:   "page-1",
+			PageUrl:  "https://example.com/services",
+			ScannerData: map[string]any{
+				"flaggedImages": []any{
+					map[string]any{"src": "https://example.com/hero.png", "sizeKB": 1480, "format": "png"},
+				},
+				"missingTrustSignals": []string{"privacy-policy", "author-byline"},
+				"phoneDiscrepancies": []any{
+					map[string]any{"pageUrl": "/contact", "phone": "+1-555-0100"},
+				},
+			},
+		},
+		{
+			Id:       "content-fallback",
+			Scanner:  "content-seo",
+			RuleId:   "content-seo-duplicate",
+			Severity: report.IssueSeverityMinor,
+			Title:    "Duplicate doorway page",
+			PageId:   "page-1",
+			PageUrl:  "https://example.com/services",
+			ScannerData: map[string]any{
+				"peerUrls": []string{"https://example.com/services-2"},
+			},
+		},
+	}
+
+	var buf bytes.Buffer
+	testsupport.RequireNoErr(t, UnifiedReport(&buf, "http://localhost:8080", status, doc, Options{
+		Format:    FormatText,
+		MaxIssues: 10,
+	}))
+
+	out := buf.String()
+	for _, want := range []string{
+		"Domain scores: SEO 87 (B)",
+		"Details: editorialWordCount=112 (min 250) · maxSimilarityPct=86% · sharedKeywordStems=plumb, drain · crawlDepth=4 · incomingContextualLinks=0",
+		"Details: flaggedImages=https://example.com/hero.png (1480 KB, png) · missingTrustSignals=privacy-policy, author-byline · phoneDiscrepancies=/contact (+1-555-0100)",
+		"Details: peerUrls=https://example.com/services-2",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("content-seo text output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestRenderUnifiedReport_JSONNotTruncatedByDefaultOver200Issues(t *testing.T) {
+	status := apiclient.JobStatus{ID: "job-250-issues", State: apiclient.JobStateDone}
+	doc := testsupport.SampleReport(status.ID)
+
+	const issueCount = 250
+
+	doc.Issues = make([]report.IssueDetail, issueCount)
+	for i := range issueCount {
+		doc.Issues[i] = report.IssueDetail{
+			Id:           fmt.Sprintf("issue-%03d", i),
+			Scanner:      "axe",
+			RuleId:       "color-contrast",
+			Severity:     report.IssueSeverityModerate,
+			Title:        "Contrast finding",
+			Description:  "Insufficient contrast",
+			PageId:       "page-1",
+			PageUrl:      fmt.Sprintf("https://example.com/page-%03d", i),
+			ElementCount: 1,
+		}
+	}
+
+	doc.Summary.TotalIssues = issueCount
+
+	var flags ReportFlags
+
+	cmd := &cobra.Command{Use: "scan"}
+	BindReportFlags(cmd, &flags, true)
+
+	var jsonBuf bytes.Buffer
+	testsupport.RequireNoErr(
+		t,
+		UnifiedReport(&jsonBuf, "http://localhost:8080", status, doc, flags.RenderOptions(FormatJSON)),
+	)
+
+	var payload ReportEnvelope
+	testsupport.RequireNoErr(t, json.Unmarshal(jsonBuf.Bytes(), &payload))
+	testsupport.RequireEqual(t, len(payload.Report.Issues), issueCount, "all 250 JSON issues emitted")
+	testsupport.RequireEqual(t, payload.Filters.Truncated, false, "JSON report not truncated by default")
+	testsupport.RequireEqual(t, payload.Filters.MaxIssues, 0, "JSON max_issues=0 unlimited by default")
+
+	var textBuf bytes.Buffer
+	testsupport.RequireNoErr(
+		t,
+		UnifiedReport(&textBuf, "http://localhost:8080", status, doc, flags.RenderOptions(FormatText)),
+	)
+
+	if !strings.Contains(textBuf.String(), "Issues: 200 returned (truncated from 250; max=200)") {
+		t.Fatalf("expected human text format to retain DefaultMaxIssues=200:\n%s", textBuf.String())
 	}
 }

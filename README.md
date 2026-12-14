@@ -16,7 +16,7 @@ StageFlow audits a deployed website, saves a report and compares later releases 
 2. **Review the evidence.** See issues by page and scanner, inspect screenshot annotations and follow fix guidance.
 3. **Compare the next release.** Save a baseline, identify new and fixed findings, and use the CLI to fail a release gate on regressions.
 
-Five scanners run in isolated containers: axe for accessibility; Lighthouse for accessibility, best practices and SEO; and StageFlow's SEO, security-header and link checks. Reports distinguish scan failures and incomplete coverage from findings, so missing evidence does not silently become a clean pass.
+Nine scanners run in isolated containers: axe for accessibility; Lighthouse for accessibility, best practices, performance and SEO; and StageFlow's technical SEO, content & link-graph SEO, local & marketing SEO, Schema.org rich-result SEO, XML sitemap SEO, security-header and link checks. Reports distinguish scan failures and incomplete coverage from findings, so missing evidence does not silently become a clean pass.
 
 ## Quick start
 
@@ -24,7 +24,7 @@ Five scanners run in isolated containers: axe for accessibility; Lighthouse for 
 
 Open [stageflow.org](https://stageflow.org), enter a public URL and start a scan. No account is required. The [sample report](https://stageflow.org/demo) shows a before-and-after comparison without waiting for a scan. [Projects](https://stageflow.org/projects) keep saved runs and baselines in your browser.
 
-Hosted scans accept up to 25 public URLs. Hosted scan records and report files expire 24 hours after completion; save reports you want to keep. Private targets and ZIP uploads use a [self-hosted deployment](docs/self-hosting.md).
+Hosted scans accept up to 100 public URLs. Hosted scan records and report files expire 24 hours after completion; save reports you want to keep. Private targets and ZIP uploads use a [self-hosted deployment](docs/self-hosting.md).
 
 ### CLI
 

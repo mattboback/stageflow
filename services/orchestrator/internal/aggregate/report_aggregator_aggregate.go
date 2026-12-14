@@ -532,15 +532,63 @@ func scannerSucceeded(stats map[string]*report.ScannerSummary, scannerID string)
 	return stats[scannerID] != nil && stats[scannerID].Status == report.ScannerStatusSuccess
 }
 
+func scannerHasSuccessfulPages(stats map[string]*report.ScannerSummary, scannerID string) bool {
+	stat := stats[scannerID]
+	if stat == nil {
+		return false
+	}
+
+	if stat.Status == report.ScannerStatusSuccess {
+		return true
+	}
+
+	if stat.Status != report.ScannerStatusPartial {
+		return false
+	}
+
+	for _, p := range stat.Pages {
+		if p.Status == report.ScannerPageCoverageStatusSuccess {
+			return true
+		}
+	}
+
+	return false
+}
+
+func scannerCoveredPage(stats map[string]*report.ScannerSummary, scannerID, pageID string) bool {
+	stat := stats[scannerID]
+	if stat == nil || (stat.Status != report.ScannerStatusSuccess && stat.Status != report.ScannerStatusPartial) {
+		return false
+	}
+
+	if len(stat.Pages) > 0 && pageID != "" {
+		for _, p := range stat.Pages {
+			if p.PageId == pageID {
+				return p.Status == report.ScannerPageCoverageStatusSuccess
+			}
+		}
+
+		if stat.Status != report.ScannerStatusSuccess {
+			return false
+		}
+	}
+
+	return stat.Status == report.ScannerStatusSuccess
+}
+
 type specialistCoverage struct {
-	axeUnrestricted        bool
-	seoUnrestricted        bool
-	schemaSEOUnrestricted  bool
-	sitemapSEOUnrestricted bool
+	stats                    map[string]*report.ScannerSummary
+	axeUnrestricted          bool
+	seoUnrestricted          bool
+	schemaSEOUnrestricted    bool
+	sitemapSEOUnrestricted   bool
+	marketingSEOUnrestricted bool
+	contentSEOUnrestricted   bool
 }
 
 func (a *reportAggregation) resolveSpecialistCoverage() specialistCoverage {
 	return specialistCoverage{
+		stats: a.scannerStats,
 		axeUnrestricted: scannerSucceeded(a.scannerStats, "axe") &&
 			unrestrictedAxeConfiguration(a.job.Config.ScannerConfigs["axe"]),
 		seoUnrestricted: scannerSucceeded(a.scannerStats, "seo") &&
@@ -549,6 +597,10 @@ func (a *reportAggregation) resolveSpecialistCoverage() specialistCoverage {
 			unrestrictedScannerOptions("schema-seo", a.job.Config.ScannerConfigs["schema-seo"], a.scanContext),
 		sitemapSEOUnrestricted: scannerSucceeded(a.scannerStats, "sitemap-seo") &&
 			unrestrictedScannerOptions("sitemap-seo", a.job.Config.ScannerConfigs["sitemap-seo"], a.scanContext),
+		marketingSEOUnrestricted: scannerHasSuccessfulPages(a.scannerStats, "marketing-seo") &&
+			unrestrictedScannerOptions("marketing-seo", a.job.Config.ScannerConfigs["marketing-seo"], a.scanContext),
+		contentSEOUnrestricted: scannerHasSuccessfulPages(a.scannerStats, "content-seo") &&
+			unrestrictedScannerOptions("content-seo", a.job.Config.ScannerConfigs["content-seo"], a.scanContext),
 	}
 }
 
@@ -565,11 +617,24 @@ func (c specialistCoverage) suppresses(issue report.IssueDetail) bool {
 		return true
 	}
 
-	return c.sitemapSEOUnrestricted && sitemapSEOReplacesIssue(issue)
+	if c.sitemapSEOUnrestricted && sitemapSEOReplacesIssue(issue) {
+		return true
+	}
+
+	if c.marketingSEOUnrestricted &&
+		scannerCoveredPage(c.stats, "marketing-seo", issue.PageId) &&
+		marketingSEOReplacesIssue(issue) {
+		return true
+	}
+
+	return c.contentSEOUnrestricted &&
+		scannerCoveredPage(c.stats, "content-seo", issue.PageId) &&
+		contentSEOReplacesIssue(issue)
 }
 
 // coverageFilteredIssues assigns proven overlapping concerns to a successful
-// specialist with unrestricted coverage, and deduplicates origin-scoped server
+// specialist with unrestricted coverage, collapses duplicate per-page
+// auth-wall detections across scanners, and deduplicates origin-scoped server
 // findings once per origin.
 func (a *reportAggregation) coverageFilteredIssues(pages []report.PageSummary) []report.IssueDetail {
 	specialists := a.resolveSpecialistCoverage()
@@ -595,7 +660,135 @@ func (a *reportAggregation) coverageFilteredIssues(pages []report.PageSummary) [
 		issues = append(issues, issue)
 	}
 
+	issues = deduplicateAuthWallIssues(issues)
+
 	return deduplicateOriginScopedIssues(pages, issues)
+}
+
+type authWallIssueGroup struct {
+	representative report.IssueDetail
+	scanners       map[string]bool
+	count          int
+	emitted        bool
+}
+
+func issueSeverityRank(severity report.IssueSeverity) int {
+	switch severity {
+	case report.IssueSeverityCritical:
+		return 4
+	case report.IssueSeveritySerious:
+		return 3
+	case report.IssueSeverityModerate:
+		return 2
+	case report.IssueSeverityMinor:
+		return 1
+	case report.IssueSeverityInfo:
+		return 0
+	default:
+		return 0
+	}
+}
+
+func withDetectedByScanners(rep report.IssueDetail, scanners map[string]bool) report.IssueDetail {
+	detected := make([]string, 0, len(scanners))
+	for scanner := range scanners {
+		detected = append(detected, scanner)
+	}
+
+	sort.Strings(detected)
+
+	cloned := make(map[string]any, len(rep.ScannerData)+1)
+	for k, v := range rep.ScannerData {
+		cloned[k] = v
+	}
+
+	cloned["detected_by_scanners"] = detected
+	rep.ScannerData = cloned
+
+	return rep
+}
+
+func collectAuthWallIssueGroups(issues []report.IssueDetail) (map[string]*authWallIssueGroup, []string) {
+	groups := make(map[string]*authWallIssueGroup)
+	keysByIndex := make([]string, len(issues))
+
+	for i, issue := range issues {
+		if issue.RuleId != "auth-wall-detected" {
+			continue
+		}
+
+		key := firstNonEmpty(issue.PageId, normalizeURL(issue.PageUrl))
+		if key == "" {
+			continue
+		}
+
+		keysByIndex[i] = key
+
+		grp, exists := groups[key]
+		if !exists {
+			grp = &authWallIssueGroup{
+				representative: issue,
+				scanners:       make(map[string]bool),
+				count:          1,
+			}
+			if issue.Scanner != "" {
+				grp.scanners[issue.Scanner] = true
+			}
+
+			groups[key] = grp
+
+			continue
+		}
+
+		grp.count++
+		if issue.Scanner != "" {
+			grp.scanners[issue.Scanner] = true
+		}
+
+		candRank := issueSeverityRank(issue.Severity)
+		repRank := issueSeverityRank(grp.representative.Severity)
+
+		if candRank > repRank || (candRank == repRank && issue.Scanner < grp.representative.Scanner) {
+			grp.representative = issue
+		}
+	}
+
+	return groups, keysByIndex
+}
+
+func deduplicateAuthWallIssues(issues []report.IssueDetail) []report.IssueDetail {
+	if len(issues) <= 1 {
+		return issues
+	}
+
+	groups, keysByIndex := collectAuthWallIssueGroups(issues)
+	if len(groups) == 0 {
+		return issues
+	}
+
+	deduped := make([]report.IssueDetail, 0, len(issues))
+	for i, issue := range issues {
+		key := keysByIndex[i]
+		if key == "" {
+			deduped = append(deduped, issue)
+			continue
+		}
+
+		grp := groups[key]
+		if grp.emitted {
+			continue
+		}
+
+		grp.emitted = true
+		if grp.count <= 1 {
+			deduped = append(deduped, grp.representative)
+			continue
+		}
+
+		deduped = append(deduped, withDetectedByScanners(grp.representative, grp.scanners))
+	}
+
+	return deduped
 }
 
 type originIssueGroup struct {
@@ -809,6 +1002,27 @@ func sitemapSEOReplacesIssue(issue report.IssueDetail) bool {
 	default:
 		return false
 	}
+}
+
+func marketingSEOReplacesIssue(issue report.IssueDetail) bool {
+	if issue.Scanner != "seo" {
+		return false
+	}
+
+	switch strings.TrimPrefix(issue.RuleId, "seo-") {
+	case "title-length", "description-length":
+		return true
+	default:
+		return false
+	}
+}
+
+func contentSEOReplacesIssue(issue report.IssueDetail) bool {
+	if issue.Scanner != "seo" {
+		return false
+	}
+
+	return strings.TrimPrefix(issue.RuleId, "seo-") == "thin-content"
 }
 
 // robotsRepresentatives chooses a stable page per origin so URL ordering cannot

@@ -211,5 +211,65 @@ export const TECHNICAL_CHECKS: SEOCheck[] = [
 
 			return { passed: true, message: '' };
 		}
+	},
+	{
+		id: 'crawl-budget-hygiene',
+		title: 'Slow Server TTFB or Uncompressed HTML Document',
+		severity: 'moderate',
+		category: 'technical',
+		helpUrl:
+			'https://developers.google.com/search/docs/crawling-indexing/large-site-managing-crawl-budget',
+		check: (data) => {
+			if (data.provenanceMode === 'static' || !data.hasNavigationHeaders) {
+				return null;
+			}
+			if ((data.statusCode ?? 200) >= 400) {
+				return null;
+			}
+
+			const ttfbMs = data.ttfbMs ?? null;
+			const contentEncoding = data.contentEncoding ?? null;
+			const htmlByteLength = data.htmlByteLength ?? 0;
+
+			const isSlowTtfb = ttfbMs !== null && ttfbMs > 1500;
+			const isUncompressedHtml =
+				(!contentEncoding || contentEncoding === 'identity') && htmlByteLength > 10_240;
+
+			if (!isSlowTtfb && !isUncompressedHtml) {
+				return { passed: true, message: '' };
+			}
+
+			const problems: string[] = [];
+			if (isSlowTtfb) {
+				problems.push(
+					`server TTFB is ${ttfbMs}ms (exceeds 1500ms threshold, throttling crawler throughput)`
+				);
+			}
+			if (isUncompressedHtml) {
+				problems.push(
+					`HTML payload is ${htmlByteLength} bytes without Content-Encoding compression (br/gzip)`
+				);
+			}
+
+			return {
+				passed: false,
+				message: `Crawl budget hygiene issue(s): ${problems.join('; ')}.`,
+				details: {
+					ttfbMs,
+					contentEncoding,
+					htmlByteLength,
+					problems
+				},
+				scope: 'page',
+				remediation: htmlRemediation({
+					summary:
+						SEO_FIXES['crawl-budget-hygiene'] ??
+						'Enable Brotli/Gzip compression for HTML responses and cache rendered HTML to reduce TTFB below 1500ms.',
+					language: 'nginx',
+					afterCode:
+						'gzip on;\ngzip_types text/html application/ld+json application/json text/css application/javascript image/svg+xml;\nadd_header Cache-Control "public, s-maxage=300, stale-while-revalidate=600";'
+				})
+			};
+		}
 	}
 ];

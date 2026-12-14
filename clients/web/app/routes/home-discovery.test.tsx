@@ -56,6 +56,7 @@ describe('homepage discovery', () => {
 			urls: ['https://example.com/'],
 			modules: [
 				'axe',
+				'content-seo',
 				'lighthouse',
 				'link-checker',
 				'marketing-seo',

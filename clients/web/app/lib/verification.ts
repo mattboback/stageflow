@@ -7,6 +7,7 @@ const SUPPORTED_SCANNERS = new Set([
 	'axe',
 	'lighthouse',
 	'seo',
+	'content-seo',
 	'marketing-seo',
 	'schema-seo',
 	'sitemap-seo',

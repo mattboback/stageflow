@@ -73,6 +73,9 @@ function getDomainStandardMeta(issue: IssueDetail): { heading: string; value: st
 	if (issue.wcagTags && issue.wcagTags.length > 0) {
 		return { heading: 'WCAG standard', value: issue.wcagTags.join(' · ') };
 	}
+	if (issue.scanner === 'content-seo') {
+		return { heading: 'Standard', value: 'Google Helpful Content, E-E-A-T & Link Architecture' };
+	}
 	if (issue.scanner === 'schema-seo') {
 		return { heading: 'Standard', value: 'Google Rich Results / Schema.org' };
 	}

@@ -72,10 +72,11 @@ func TestDiscoverReadsSitemapIndexFromRobots(t *testing.T) {
 // A single-page app answers /sitemap.xml with 200 and its HTML shell.
 func TestDiscoverCrawlsWhenSitemapIsSoft200HTML(t *testing.T) {
 	pages := map[string]string{
-		"/":                  `<a href="/projects">Projects</a><a href="/cv.pdf">CV</a><a href="/cdn-cgi/l/email-protection">Email</a><a href="https://elsewhere.example/">Out</a>`,
-		"/projects":          `<a href="/projects/one">One</a><a href="/">Home</a>`,
-		"/projects/one":      `<a href="/projects/one/deep">Deep</a>`,
-		"/projects/one/deep": `<a href="/too-deep">Too deep</a>`,
+		"/":                      `<a href="/projects">Projects</a><a href="/cv.pdf">CV</a><a href="/cdn-cgi/l/email-protection">Email</a><a href="https://elsewhere.example/">Out</a>`,
+		"/projects":              `<a href="/projects/one">One</a><a href="/">Home</a>`,
+		"/projects/one":          `<a href="/projects/one/two">Two</a>`,
+		"/projects/one/two":      `<a href="/projects/one/two/deep">Deep</a>`,
+		"/projects/one/two/deep": `<a href="/too-deep">Too deep</a>`,
 	}
 
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -93,7 +94,13 @@ func TestDiscoverCrawlsWhenSitemapIsSoft200HTML(t *testing.T) {
 
 	result := discoverViaHandler(t, site.URL)
 
-	want := []string{site.URL + "/", site.URL + "/projects", site.URL + "/projects/one"}
+	want := []string{
+		site.URL + "/",
+		site.URL + "/projects",
+		site.URL + "/projects/one",
+		site.URL + "/projects/one/two",
+		site.URL + "/projects/one/two/deep",
+	}
 	if result.Source != discoverySourceCrawl || !slices.Equal(result.URLs, want) {
 		t.Fatalf("result = %+v, want crawl %v", result, want)
 	}
@@ -305,7 +312,7 @@ func TestDiscoverSitemapFetchCapIsGlobal(t *testing.T) {
 
 			fmt.Fprint(w, "<sitemapindex>")
 
-			for i := range 12 {
+			for i := range discoveryMaxSitemaps + 2 {
 				fmt.Fprintf(w, "<sitemap><loc>/map-%d.xml</loc></sitemap>", i)
 			}
 
@@ -347,12 +354,17 @@ func TestDiscoverReportsDepthLimitAndOnlyFetchedHTML(t *testing.T) {
 			fmt.Fprint(w, `<a href="/two">Two</a>`)
 		case "/two":
 			fmt.Fprint(w, `<a href="/three">Three</a>`)
+		case "/three":
+			fmt.Fprint(w, `<a href="/four">Four</a>`)
+		case "/four":
+			fmt.Fprint(w, `<a href="/five">Five</a>`)
 		}
 	}))
 	defer site.Close()
 
 	result := discoverViaHandler(t, site.URL)
-	if !slices.Equal(fetches, []string{"/", "/one", "/two"}) || !slices.Contains(result.StopReasons, "depth_limit") {
+	if !slices.Equal(fetches, []string{"/", "/one", "/two", "/three", "/four"}) ||
+		!slices.Contains(result.StopReasons, "depth_limit") {
 		t.Fatalf("fetches=%v result=%+v", fetches, result)
 	}
 }
