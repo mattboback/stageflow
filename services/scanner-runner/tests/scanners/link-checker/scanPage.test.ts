@@ -851,5 +851,102 @@ describe('LinkCheckerScanner.scanPage', () => {
 				}
 			}
 		});
+
+		it('matches path-scoped and domain-scoped cookies per target URL and enforces external concurrency cap across parallel scanPage calls', async () => {
+			let inFlightExternal = 0;
+			let maxObservedExternal = 0;
+			const sentCookieByUrl = new Map<string, string | undefined>();
+			const delayedOk = () =>
+				new Promise((resolve) => {
+					setTimeout(() => {
+						inFlightExternal -= 1;
+						resolve({ status: 200, headers: new Headers() });
+					}, 20);
+				});
+
+			globalThis.fetch = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+				const headers = init?.headers as Record<string, string> | undefined;
+				sentCookieByUrl.set(url, headers?.Cookie);
+				if (url.startsWith('https://ext.example')) {
+					inFlightExternal += 1;
+					maxObservedExternal = Math.max(maxObservedExternal, inFlightExternal);
+					return delayedOk();
+				}
+				return Promise.resolve({ status: 200, headers: new Headers() });
+			});
+
+			const cookiesMock = vi.fn().mockResolvedValue([
+				{
+					name: 'admin_tok',
+					value: 'secret',
+					domain: 'example.com',
+					path: '/admin',
+					secure: true,
+					expires: -1
+				},
+				{
+					name: 'site_sid',
+					value: 'pub',
+					domain: '.example.com',
+					path: '/',
+					secure: false,
+					expires: -1
+				}
+			]);
+
+			const scanner = new LinkCheckerScanner();
+			const makeConcurrentCtx = (pageId: string, links: { href: string; isInternal: boolean }[]) =>
+				createMockContext({
+					pageEntry: { id: pageId, url: `https://example.com/${pageId}`, path: `/${pageId}` },
+					page: createMockPage({
+						evaluate: vi.fn().mockResolvedValue({
+							links: links.map((l, i) => ({
+								href: l.href,
+								text: `Link ${i}`,
+								isInternal: l.isInternal,
+								element: 'a',
+								selector: `#l-${i}`
+							})),
+							emptyLinks: [],
+							noTextLinks: []
+						})
+					}),
+					context: { cookies: cookiesMock } as unknown as BrowserContext,
+					targetValidationPolicy: {
+						allowedOrigins: ['https://example.com', 'https://ext.example']
+					}
+				});
+
+			const p1 = scanner.scanPage(
+				makeConcurrentCtx('p1', [
+					{ href: 'https://example.com/admin/users', isInternal: true },
+					{ href: 'https://example.com/about', isInternal: true },
+					{ href: 'https://ext.example/a1', isInternal: false },
+					{ href: 'https://ext.example/a2', isInternal: false },
+					{ href: 'https://ext.example/a3', isInternal: false }
+				]),
+				{ skipSettle: true, skipScreenshots: true }
+			);
+			const p2 = scanner.scanPage(
+				makeConcurrentCtx('p2', [
+					{ href: 'https://ext.example/b1', isInternal: false },
+					{ href: 'https://ext.example/b2', isInternal: false },
+					{ href: 'https://ext.example/b3', isInternal: false }
+				]),
+				{ skipSettle: true, skipScreenshots: true }
+			);
+
+			await vi.advanceTimersByTimeAsync(200);
+			const [r1, r2] = await Promise.all([p1, p2]);
+
+			expect(r1.success).toBe(true);
+			expect(r2.success).toBe(true);
+			expect(maxObservedExternal).toBeLessThanOrEqual(3);
+			expect(sentCookieByUrl.get('https://example.com/admin/users')).toBe(
+				'admin_tok=secret; site_sid=pub'
+			);
+			expect(sentCookieByUrl.get('https://example.com/about')).toBe('site_sid=pub');
+			expect(sentCookieByUrl.get('https://ext.example/a1')).toBeUndefined();
+		});
 	});
 });

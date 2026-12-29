@@ -6,6 +6,9 @@ import {
 	isOrganizationOrLocalBusinessType,
 	isServiceType
 } from '../schema-seo/helpers';
+import { extractLinkHeaderCanonical } from '../seo/checks/head-signals';
+import { hasMetaRobotsNoindex, headerHasGoogleNoindex } from '../seo/checks/indexing';
+import { normalizeNavigationHeaders } from '../seo/shared/crawler-http';
 import type {
 	ContentImageData,
 	ContentInternalLinkData,
@@ -160,37 +163,6 @@ function extractJsonLdContentSignals(rawBlocks: string[]): {
 	};
 }
 
-function extractHeaderCanonical(linkHeader: string | undefined): string | null {
-	if (!linkHeader) {
-		return null;
-	}
-	for (const entry of linkHeader.split(/,(?=\s*<)/)) {
-		const urlMatch = /<([^>]+)>/.exec(entry);
-		if (!urlMatch?.[1]) {
-			continue;
-		}
-		const paramsPart = entry.slice(urlMatch.index + urlMatch[0].length);
-		const relMatch = /;\s*rel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;]+))/i.exec(paramsPart);
-		const rels = (relMatch?.[1] ?? relMatch?.[2] ?? relMatch?.[3] ?? '')
-			.toLowerCase()
-			.split(/\s+/)
-			.filter(Boolean);
-		if (rels.includes('canonical')) {
-			return urlMatch[1].trim();
-		}
-	}
-	return null;
-}
-
-function hasNoindexToken(directives: string[]): boolean {
-	return directives.some((raw) =>
-		raw
-			.toLowerCase()
-			.split(/[,\s;]+/)
-			.some((tok) => tok === 'noindex' || tok === 'none')
-	);
-}
-
 export function countEditorialWords(text: string): number {
 	if (!text) {
 		return 0;
@@ -203,16 +175,10 @@ export function buildContentSEODataFromDom(
 	pageUrl: string,
 	navigationResponse?: NavigationResponseInfo
 ): PageContentSEOData {
-	const rawHeaders = navigationResponse?.headers ?? {};
-	const lowerHeaders: Record<string, string> = {};
-	for (const [k, v] of Object.entries(rawHeaders)) {
-		const lower = k.toLowerCase();
-		lowerHeaders[lower] = lower in lowerHeaders ? `${lowerHeaders[lower]}, ${v}` : v;
-	}
+	const lowerHeaders = normalizeNavigationHeaders(navigationResponse?.headers);
 
 	const xRobotsTag = lowerHeaders['x-robots-tag'];
-	const headerCanonical = extractHeaderCanonical(lowerHeaders.link);
-	const robotDirectives = [...dom.metaRobots, ...(xRobotsTag ? [xRobotsTag] : [])];
+	const headerCanonical = extractLinkHeaderCanonical(lowerHeaders.link);
 	const jsonLdSignals = extractJsonLdContentSignals(dom.jsonLdRawBlocks);
 
 	const editorialWordCount = countEditorialWords(dom.editorialText);
@@ -226,7 +192,7 @@ export function buildContentSEODataFromDom(
 	return {
 		url: pageUrl,
 		...(navigationResponse?.status !== undefined ? { statusCode: navigationResponse.status } : {}),
-		isNoindex: hasNoindexToken(robotDirectives),
+		isNoindex: hasMetaRobotsNoindex(dom.metaRobots) || headerHasGoogleNoindex(xRobotsTag),
 		title: dom.title,
 		canonical: dom.canonical ?? headerCanonical,
 		h1Texts: dom.h1Texts,
@@ -253,7 +219,7 @@ export async function extractContentSEOData(
 		const cssPath = (el: Element): string => {
 			const parts: string[] = [];
 			let node: Element | null = el;
-			while (node?.nodeType === 1 && node !== document.documentElement && parts.length < 6) {
+			while (node?.nodeType === 1 && node !== document.documentElement && parts.length < 20) {
 				if (node.id) {
 					parts.unshift(`#${CSS.escape(node.id)}`);
 					break;

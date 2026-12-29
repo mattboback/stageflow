@@ -1,5 +1,13 @@
+import { extractLinkHeaderCanonical, parseHtmlHeadSignals } from '../seo/checks/head-signals';
+import { headerHasGoogleNoindex } from '../seo/checks/indexing';
+import {
+	classifyFetchErrorKind,
+	fetchBoundedResource,
+	lookupSharedLinkCache,
+	type FetchedBoundedResource
+} from '../seo/shared/crawler-http';
 import { followValidatedRedirects } from '../../core/redirect-guard';
-import { BlockedTargetError, type TargetValidationPolicy } from '../../core/target-validation';
+import type { TargetValidationPolicy } from '../../core/target-validation';
 import type { LinkCheckResult } from '../link-checker/types';
 import type { FetchedSitemapResource, ProbedImageLocHealth, ProbedSitemapUrlHealth } from './types';
 
@@ -47,99 +55,23 @@ export async function runWithConcurrencyPool<TInput, TOutput>(
 export async function fetchBoundedSitemapResource(
 	url: string,
 	maxBytes: number,
-	targetValidationPolicy: TargetValidationPolicy
-): Promise<FetchedSitemapResource> {
-	const controller = new AbortController();
-	const timer = setTimeout(() => {
-		controller.abort();
-	}, PROBE_TIMEOUT_MS);
-
-	try {
-		const { response, finalURL } = await followValidatedRedirects<Response>(
-			url,
-			targetValidationPolicy,
-			async (hopUrl) => {
-				const resp = await fetch(hopUrl, {
-					method: 'GET',
-					redirect: 'manual',
-					signal: controller.signal,
-					headers: { 'User-Agent': USER_AGENT }
-				});
-				return {
-					response: resp,
-					status: resp.status,
-					location: resp.headers.get('location')
-				};
-			}
-		);
-
-		const contentType = response.headers.get('content-type') ?? '';
-		const reader = response.body?.getReader();
-		if (!reader) {
-			const fallbackText =
-				typeof response.text === 'function' ? await response.text().catch(() => '') : '';
-			const byteLen = Buffer.byteLength(fallbackText, 'utf8');
-			return {
-				url: finalURL,
-				status: response.status,
-				contentType,
-				body: byteLen > maxBytes ? fallbackText.slice(0, maxBytes) : fallbackText,
-				exceededLimit: byteLen > maxBytes,
-				error: null
-			};
-		}
-
-		const chunks: Uint8Array[] = [];
-		let total = 0;
-		let exceededLimit = false;
-		try {
-			for (;;) {
-				const { done, value } = await reader.read();
-				if (done) {
-					break;
-				}
-				if (total + value.byteLength > maxBytes) {
-					exceededLimit = true;
-					await reader.cancel().catch(() => undefined);
-					break;
-				}
-				chunks.push(value);
-				total += value.byteLength;
-			}
-		} finally {
-			reader.releaseLock();
-		}
-
-		return {
-			url: finalURL,
-			status: response.status,
-			contentType,
-			body: Buffer.concat(chunks).toString('utf8'),
-			exceededLimit,
-			error: null
-		};
-	} catch (err) {
-		if (err instanceof BlockedTargetError) {
-			return {
-				url,
-				status: null,
-				contentType: '',
-				body: '',
-				exceededLimit: false,
-				error: err.message
-			};
-		}
-		return {
-			url,
-			status: null,
-			contentType: '',
-			body: '',
-			exceededLimit: false,
-			error: err instanceof Error ? err.message : String(err)
-		};
-	} finally {
-		clearTimeout(timer);
+	targetValidationPolicy: TargetValidationPolicy,
+	options?: {
+		allowGzipDecompress?: boolean;
+		sharedCache?: Map<string, Promise<FetchedBoundedResource>>;
 	}
+): Promise<FetchedSitemapResource> {
+	return fetchBoundedResource({
+		url,
+		maxBytes,
+		timeoutMs: PROBE_TIMEOUT_MS,
+		userAgent: USER_AGENT,
+		targetValidationPolicy,
+		...(options?.allowGzipDecompress !== undefined
+			? { allowGzipDecompress: options.allowGzipDecompress }
+			: {}),
+		...(options?.sharedCache !== undefined ? { sharedCache: options.sharedCache } : {})
+	});
 }
 
 async function readBoundedSnippet(response: Response, maxBytes: number): Promise<string> {
@@ -172,46 +104,6 @@ async function readBoundedSnippet(response: Response, maxBytes: number): Promise
 	return Buffer.concat(chunks).toString('utf8');
 }
 
-function parseHtmlHeadSignals(html: string): {
-	canonicalHref: string | null;
-	hasNoindexMeta: boolean;
-} {
-	const canonicalMatch =
-		/<link\b[^>]*\brel\s*=\s*["']?canonical["']?[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>/i.exec(
-			html
-		) ??
-		/<link\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*\brel\s*=\s*["']?canonical["']?[^>]*>/i.exec(
-			html
-		);
-
-	const robotsRegex =
-		/<meta\b[^>]*\bname\s*=\s*["']?(?:robots|googlebot)["']?[^>]*\bcontent\s*=\s*["']([^"']+)["'][^>]*>|<meta\b[^>]*\bcontent\s*=\s*["']([^"']+)["'][^>]*\bname\s*=\s*["']?(?:robots|googlebot)["']?[^>]*>/gi;
-	let hasNoindexMeta = false;
-	let m: RegExpExecArray | null;
-	while ((m = robotsRegex.exec(html)) !== null) {
-		const content = (m[1] ?? m[2] ?? '').toLowerCase();
-		if (content.split(/[,\s;]+/).some((tok) => tok === 'noindex' || tok === 'none')) {
-			hasNoindexMeta = true;
-			break;
-		}
-	}
-
-	return {
-		canonicalHref: canonicalMatch?.[1]?.trim() ?? null,
-		hasNoindexMeta
-	};
-}
-
-function headerHasNoindex(xRobotsTag: string | null): boolean {
-	if (!xRobotsTag) {
-		return false;
-	}
-	return xRobotsTag
-		.toLowerCase()
-		.split(/[,\s;]+/)
-		.some((tok) => tok === 'noindex' || tok === 'none');
-}
-
 export async function probeSitemapLocUrls(params: {
 	urls: string[];
 	targetValidationPolicy: TargetValidationPolicy;
@@ -231,7 +123,7 @@ export async function probeSitemapLocUrls(params: {
 		})();
 
 		// Fast-path reuse from sharedLinkCache if already known broken or redirected!
-		const cachedLink = sharedLinkCache?.get(`${normalizedKeyUrl}\n`);
+		const cachedLink = lookupSharedLinkCache(sharedLinkCache, normalizedKeyUrl);
 		if (cachedLink) {
 			const linkRes = await cachedLink;
 			if (
@@ -239,6 +131,13 @@ export async function probeSitemapLocUrls(params: {
 				linkRes.redirects.length > 0 ||
 				(linkRes.status !== null && linkRes.status >= 400)
 			) {
+				const cachedErrorKind = linkRes.error
+					? /Blocked target URL/i.test(linkRes.error)
+						? ('policy' as const)
+						: /\b(?:aborted|timed?\s*out|timeout)\b/i.test(linkRes.error)
+							? ('timeout' as const)
+							: ('network' as const)
+					: undefined;
 				return {
 					url,
 					status: linkRes.status,
@@ -247,7 +146,8 @@ export async function probeSitemapLocUrls(params: {
 					contentType: '',
 					canonicalHref: null,
 					isNoindex: false,
-					error: linkRes.error
+					error: linkRes.error,
+					...(cachedErrorKind !== undefined ? { errorKind: cachedErrorKind } : {})
 				};
 			}
 		}
@@ -273,22 +173,29 @@ export async function probeSitemapLocUrls(params: {
 						status: resp.status,
 						location: resp.headers.get('location')
 					};
+				},
+				{
+					onDiscard: (resp) => {
+						void resp.body?.cancel();
+					}
 				}
 			);
 
 			const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
 			const xRobotsTag = response.headers.get('x-robots-tag');
+			const headerCanonical = extractLinkHeaderCanonical(response.headers.get('link'));
 			let canonicalHref: string | null = null;
-			let isNoindex = headerHasNoindex(xRobotsTag);
+			let isNoindex = headerHasGoogleNoindex(xRobotsTag);
 
 			if (response.status === 200 && redirects.length === 0 && contentType.includes('html')) {
 				const snippet = await readBoundedSnippet(response, HEAD_HTML_SNIPPET_BYTES);
 				const headSignals = parseHtmlHeadSignals(snippet);
-				canonicalHref = headSignals.canonicalHref;
+				canonicalHref = headSignals.canonicalHref ?? headerCanonical;
 				if (headSignals.hasNoindexMeta) {
 					isNoindex = true;
 				}
 			} else {
+				canonicalHref = response.status === 200 && redirects.length === 0 ? headerCanonical : null;
 				void response.body?.cancel();
 			}
 
@@ -311,7 +218,8 @@ export async function probeSitemapLocUrls(params: {
 				contentType: '',
 				canonicalHref: null,
 				isNoindex: false,
-				error: err instanceof Error ? err.message : String(err)
+				error: err instanceof Error ? err.message : String(err),
+				errorKind: classifyFetchErrorKind(err)
 			};
 		} finally {
 			clearTimeout(timer);
@@ -347,6 +255,11 @@ export async function probeSitemapImageLocUrls(params: {
 						status: resp.status,
 						location: resp.headers.get('location')
 					};
+				},
+				{
+					onDiscard: (resp) => {
+						void resp.body?.cancel();
+					}
 				}
 			);
 
@@ -384,6 +297,11 @@ export async function probeSitemapImageLocUrls(params: {
 						status: resp.status,
 						location: resp.headers.get('location')
 					};
+				},
+				{
+					onDiscard: (resp) => {
+						void resp.body?.cancel();
+					}
 				}
 			);
 

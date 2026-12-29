@@ -110,7 +110,7 @@ export class WebServerFormatter {
 					scannerId,
 					issue.id,
 					page.pageId,
-					nodes[0]?.selector ?? nodes[0]?.target?.[0] ?? ''
+					this.computePrimarySelector(nodes)
 				);
 
 				const scannerData = this.extractScannerData(issue.metadata);
@@ -263,6 +263,17 @@ export class WebServerFormatter {
 			artifacts,
 			errors
 		};
+	}
+
+	private computePrimarySelector(nodes: { target?: string[]; selector?: string }[]): string {
+		const firstNode = nodes[0];
+		const firstTarget = firstNode?.target?.filter(
+			(t) => typeof t === 'string' && t.trim().length > 0
+		);
+		if (firstTarget && firstTarget.length > 1) {
+			return firstTarget.join(' ');
+		}
+		return firstNode?.selector ?? firstTarget?.[0] ?? '';
 	}
 
 	private emptySeverityCounts(): SeverityCounts {

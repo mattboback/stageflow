@@ -1,4 +1,5 @@
 import type { PageScanResult } from '../../core/types';
+import type { CrawlerFetchErrorKind } from '../seo/shared/crawler-http';
 
 export interface ScannedPageSitemapRecord {
 	pageId: string;
@@ -8,7 +9,6 @@ export interface ScannedPageSitemapRecord {
 	statusCode?: number;
 	redirectChain: string[];
 	isNoindex: boolean;
-	visibleImageUrls: string[];
 }
 
 export interface SitemapPageContext {
@@ -50,6 +50,7 @@ export interface FetchedSitemapResource {
 	body: string;
 	exceededLimit: boolean;
 	error: string | null;
+	errorKind?: CrawlerFetchErrorKind;
 }
 
 export interface ProbedSitemapUrlHealth {
@@ -61,6 +62,7 @@ export interface ProbedSitemapUrlHealth {
 	canonicalHref: string | null;
 	isNoindex: boolean;
 	error: string | null;
+	errorKind?: CrawlerFetchErrorKind;
 }
 
 export interface ProbedImageLocHealth {

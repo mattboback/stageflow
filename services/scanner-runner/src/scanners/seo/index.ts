@@ -22,9 +22,11 @@ import type {
 } from '../../core/types';
 import type { LinkCheckResult } from '../link-checker/types';
 import { SCANNER_VERSION } from '../version';
+import { isPageNoindex } from './checks/indexing';
 import { SEO_CHECKS } from './checks';
 import { evaluateOriginCrawlerFiles } from './checks/crawler-files';
 import {
+	attachRestrictedLinkEvidence,
 	evaluateCrossPageSEOChecks,
 	evaluatePostPageSEOProbes,
 	type CrossPagePageContext
@@ -32,15 +34,26 @@ import {
 import { extractSEOData } from './extract';
 import { SEO_FIXES } from './fix-guidance';
 import { extractStructuredDataTypes } from './remediation';
+import type { FetchedBoundedResource } from './shared/crawler-http';
 import type { PageSEOData } from './types';
 
 function buildPageSEOSnapshot(seoData: PageSEOData): PageSEOSnapshot {
+	const googlebotNoindex = isPageNoindex(seoData);
+	const bingbotNoindex = isPageNoindex(seoData, 'bingbot');
 	const internalLinks = seoData.links.filter((l) => l.isInternal).length;
 	const externalLinks = seoData.links.length - internalLinks;
 	const structuredDataTypes = extractStructuredDataTypes(seoData.structuredData);
 	const effectiveRobots = seoData.robots ?? seoData.xRobotsTag ?? undefined;
 
 	return {
+		...(seoData.statusCode && seoData.statusCode >= 100 && seoData.statusCode <= 599
+			? { statusCode: seoData.statusCode }
+			: {}),
+		...(seoData.hasNavigationHeaders || googlebotNoindex ? { googlebotNoindex } : {}),
+		...(seoData.hasNavigationHeaders || bingbotNoindex ? { bingbotNoindex } : {}),
+		...(!seoData.hasNavigationHeaders
+			? { coverageNotes: ['Navigation headers were unavailable.'] }
+			: {}),
 		...(seoData.title ? { title: seoData.title } : {}),
 		...(seoData.description ? { description: seoData.description } : {}),
 		...(seoData.canonical ? { canonical: seoData.canonical } : {}),
@@ -70,9 +83,14 @@ export class SEOScanner extends ScannerBase {
 	private readonly pageSEODataById = new Map<string, PageSEOData>();
 	private provenanceMode: ProvenanceMode | undefined;
 	private sharedLinkCache: Map<string, Promise<LinkCheckResult>> | undefined;
+	private sharedCrawlerFileCache: Map<string, Promise<FetchedBoundedResource>> | undefined;
 
 	setSharedLinkCache(cache: Map<string, Promise<LinkCheckResult>>): void {
 		this.sharedLinkCache = cache;
+	}
+
+	setSharedCrawlerFileCache(cache: Map<string, Promise<FetchedBoundedResource>>): void {
+		this.sharedCrawlerFileCache = cache;
 	}
 
 	resetState(): void {
@@ -229,9 +247,13 @@ export class SEOScanner extends ScannerBase {
 					provenance,
 					pages: contexts,
 					scannerName: this.metadata.name,
-					targetValidationPolicy
+					targetValidationPolicy,
+					...(this.sharedCrawlerFileCache
+						? { sharedCrawlerFileCache: this.sharedCrawlerFileCache }
+						: {})
 				})
 			]);
+			attachRestrictedLinkEvidence(contexts, this.metadata.name);
 		}
 
 		const redact = createLiteralRedactor(provenance);

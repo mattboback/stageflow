@@ -116,10 +116,13 @@ describe('SitemapSEOScanner', () => {
 		globalThis.fetch = vi.fn().mockImplementation((rawUrl: string) => {
 			if (rawUrl === `${origin}/robots.txt`) {
 				return Promise.resolve(
-					new Response(`User-agent: *\nDisallow: /private-admin\nSitemap: ${origin}/sitemap.xml`, {
-						status: 200,
-						headers: { 'content-type': 'text/plain' }
-					})
+					new Response(
+						`User-agent: *\nDisallow: /\nUser-agent: Googlebot\nDisallow: /private-admin\nSitemap: ${origin}/sitemap.xml`,
+						{
+							status: 200,
+							headers: { 'content-type': 'text/plain' }
+						}
+					)
 				);
 			}
 			if (rawUrl === `${origin}/sitemap.xml`) {
@@ -213,6 +216,8 @@ describe('SitemapSEOScanner', () => {
 			};
 
 			const finalized = await scanner.finalizePageResults(provenance, [r1, r2]);
+			expect(finalized[0]?.seo?.inSitemap).toBe(true);
+			expect(finalized[1]?.seo).toMatchObject({ inSitemap: false, sitemapGap: true });
 			const anchor = finalized[0]!; // http://localhost:8080/ is lexicographically smallest
 			const byRule = new Map(anchor.issues.map((i) => [i.id, i]));
 
@@ -300,9 +305,204 @@ describe('SitemapSEOScanner', () => {
 				},
 				[livePage]
 			);
+			expect(liveFinal[0]?.seo?.inSitemap).toBeUndefined();
+			expect(liveFinal[0]?.seo?.coverageNotes?.[0]).toContain('incomplete');
 			expect(liveFinal[0]!.issues).toHaveLength(1);
 			expect(liveFinal[0]!.issues[0]?.id).toBe('sitemap-seo-xml-validity');
 			expect(liveFinal[0]!.issues[0]?.severity).toBe('serious');
+		} finally {
+			await ctx.close();
+		}
+	});
+
+	it('classifies timeouts/policy blocks as unverified rather than unhealthy, decompresses .xml.gz sitemaps, and matches redirected finalUrl for inSitemap', async () => {
+		const { gzipSync } = await import('node:zlib');
+		const origin = 'http://localhost:8080';
+		const gzXml = gzipSync(
+			Buffer.from(
+				`<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>${origin}/final-dest</loc></url>
+  <url><loc>${origin}/slow-timeout</loc></url>
+  <url><loc>${origin}/broken-net</loc></url>
+</urlset>`,
+				'utf8'
+			)
+		);
+
+		globalThis.fetch = vi.fn().mockImplementation((rawUrl: string) => {
+			if (rawUrl === `${origin}/robots.txt`) {
+				return Promise.resolve(
+					new Response(`User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml.gz`, {
+						status: 200,
+						headers: { 'content-type': 'text/plain' }
+					})
+				);
+			}
+			if (rawUrl === `${origin}/sitemap.xml.gz`) {
+				return Promise.resolve(
+					new Response(gzXml, {
+						status: 200,
+						headers: { 'content-type': 'application/gzip' }
+					})
+				);
+			}
+			if (rawUrl === `${origin}/slow-timeout`) {
+				const abortErr = new Error('The operation was aborted');
+				abortErr.name = 'AbortError';
+				return Promise.reject(abortErr);
+			}
+			if (rawUrl === `${origin}/broken-net`) {
+				return Promise.reject(new Error('ECONNREFUSED'));
+			}
+			return Promise.resolve(new Response('<html></html>', { status: 200 }));
+		});
+
+		const ctx = await browser.newContext();
+		const page = await ctx.newPage();
+		try {
+			await page.setContent(
+				`<!doctype html><html><head><link rel="canonical" href="${origin}/final-dest"></head><body><h1>Dest</h1></body></html>`
+			);
+			vi.spyOn(page, 'url').mockReturnValue(`${origin}/final-dest`);
+
+			const scanner = new SitemapSEOScanner();
+			const scanCtx = makeContext(page, 'p-redir', `${origin}/entry-alias`);
+			scanCtx.navigationResponse = {
+				status: 200,
+				url: `${origin}/final-dest`,
+				headers: {},
+				redirectChain: [`${origin}/entry-alias`]
+			};
+
+			const pageRes = await scanner.scanPage(scanCtx, { skipSettle: true });
+			const finalized = await scanner.finalizePageResults(
+				{
+					version: '1.0.0',
+					job_id: 'sitemap-hardening',
+					base_url: origin,
+					mode: 'live',
+					pages: [{ id: 'p-redir', url: `${origin}/entry-alias`, path: '/entry-alias' }]
+				},
+				[pageRes]
+			);
+
+			// Matches inSitemap via redirected finalUrl
+			expect(finalized[0]?.seo?.inSitemap).toBe(true);
+
+			// /broken-net is unhealthy, /slow-timeout is NOT mislabeled unhealthy
+			const urlHealth = finalized[0]?.issues.find((i) => i.id === 'sitemap-seo-url-health');
+			expect(urlHealth).toBeDefined();
+			expect(urlHealth?.description).toContain('broken-net');
+			expect(urlHealth?.description).not.toContain('slow-timeout');
+		} finally {
+			await ctx.close();
+		}
+	});
+
+	it('marks url-health incomplete when unscanned <loc> URLs exceed MAX_LOC_PROBES_PER_ORIGIN and flags incomplete coverage on >5 declared sitemaps or nested sitemapindex', async () => {
+		const origin = 'http://localhost:8080';
+		const fortyFiveLocs = Array.from(
+			{ length: 45 },
+			(_, idx) => `  <url><loc>${origin}/item-${idx}</loc></url>`
+		).join('\n');
+		const largeSitemapXml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${fortyFiveLocs}\n</urlset>`;
+
+		const probedLocUrls: string[] = [];
+		globalThis.fetch = vi.fn().mockImplementation((rawUrl: string) => {
+			if (rawUrl === `${origin}/robots.txt`) {
+				return Promise.resolve(
+					new Response(
+						[
+							'User-agent: *',
+							'Allow: /',
+							`Sitemap: ${origin}/s1.xml`,
+							`Sitemap: ${origin}/s2.xml`,
+							`Sitemap: ${origin}/s3.xml`,
+							`Sitemap: ${origin}/s4.xml`,
+							`Sitemap: ${origin}/s5.xml`,
+							`Sitemap: ${origin}/s6.xml`
+						].join('\n'),
+						{ status: 200, headers: { 'content-type': 'text/plain' } }
+					)
+				);
+			}
+			if (rawUrl === `${origin}/s1.xml`) {
+				return Promise.resolve(
+					new Response(largeSitemapXml, {
+						status: 200,
+						headers: { 'content-type': 'application/xml' }
+					})
+				);
+			}
+			if (rawUrl === `${origin}/s2.xml`) {
+				return Promise.resolve(
+					new Response(
+						`<?xml version="1.0" encoding="UTF-8"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>${origin}/nested-child.xml</loc></sitemap></sitemapindex>`,
+						{ status: 200, headers: { 'content-type': 'application/xml' } }
+					)
+				);
+			}
+			if (rawUrl === `${origin}/nested-child.xml`) {
+				return Promise.resolve(
+					new Response(
+						`<?xml version="1.0" encoding="UTF-8"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>${origin}/too-deep.xml</loc></sitemap></sitemapindex>`,
+						{ status: 200, headers: { 'content-type': 'application/xml' } }
+					)
+				);
+			}
+			if (/\/s[3-6]\.xml$/.test(rawUrl)) {
+				return Promise.resolve(
+					new Response(
+						`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${origin}/item-0</loc></url></urlset>`,
+						{ status: 200, headers: { 'content-type': 'application/xml' } }
+					)
+				);
+			}
+			if (rawUrl.startsWith(`${origin}/item-`)) {
+				probedLocUrls.push(rawUrl);
+				return Promise.resolve(
+					new Response('<!doctype html><html><head></head><body>ok</body></html>', {
+						status: 200,
+						headers: { 'content-type': 'text/html' }
+					})
+				);
+			}
+			return Promise.resolve(new Response('Not found', { status: 404 }));
+		});
+
+		const ctx = await browser.newContext();
+		const page = await ctx.newPage();
+		try {
+			await page.setContent(
+				`<!doctype html><html><head><link rel="canonical" href="${origin}/item-0"></head><body><h1>Item 0</h1></body></html>`
+			);
+			vi.spyOn(page, 'url').mockReturnValue(`${origin}/item-0`);
+
+			const scanner = new SitemapSEOScanner();
+			const pageRes = await scanner.scanPage(makeContext(page, 'p-0', `${origin}/item-0`), {
+				skipSettle: true
+			});
+
+			const finalized = await scanner.finalizePageResults(
+				{
+					version: '1.0.0',
+					job_id: 'sitemap-caps',
+					base_url: origin,
+					mode: 'live',
+					pages: [{ id: 'p-0', url: `${origin}/item-0`, path: '/item-0' }]
+				},
+				[pageRes]
+			);
+
+			// Only 40 unscanned <loc> URLs probed (44 unscanned -> 40 probed + 4 unverified)
+			expect(probedLocUrls).toHaveLength(40);
+			// url-health must be 'incomplete' (not false 'pass') because 4 entries exceeded probe cap
+			expect(finalized[0]?.rules?.find((r) => r.ruleId === 'sitemap-seo-url-health')?.outcome).toBe(
+				'incomplete'
+			);
+			// Exceeded MAX_DECLARED_SITEMAPS (6 > 5) and nested sitemapindex -> coverageNotes warns incomplete
+			expect(finalized[0]?.seo?.coverageNotes?.[0]).toContain('incomplete');
 		} finally {
 			await ctx.close();
 		}

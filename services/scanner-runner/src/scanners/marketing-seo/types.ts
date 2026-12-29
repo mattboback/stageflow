@@ -90,6 +90,7 @@ export interface PageMarketingSEOData {
 	mainText: string;
 	introText150Words: string;
 	wordCount: number;
+	viewportHeight?: number;
 	preloadedImages: PreloadedImageData[];
 	images: MarketingImageData[];
 	chromeInternalLinkCount: number;

@@ -1,6 +1,8 @@
 import type { Page } from 'playwright';
 
 import type { NavigationResponseInfo, ProvenanceMode } from '../../core/types';
+import { parseLinkHeaderEntries } from './checks/head-signals';
+import { normalizeNavigationHeaders } from './shared/crawler-http';
 import type {
 	CanonicalTagData,
 	HeadingData,
@@ -12,62 +14,6 @@ import type {
 	SiteIconTagData,
 	StructuredDataBlock
 } from './types';
-
-function parseLinkHeaderEntries(linkHeader: string | null): {
-	canonicals: CanonicalTagData[];
-	hreflangs: HreflangTagData[];
-} {
-	const canonicals: CanonicalTagData[] = [];
-	const hreflangs: HreflangTagData[] = [];
-	if (!linkHeader) {
-		return { canonicals, hreflangs };
-	}
-
-	// Split comma-separated Link header values outside angle brackets
-	const entries = linkHeader.split(/,(?=\s*<)/);
-	for (const rawEntry of entries) {
-		const urlMatch = /<([^>]+)>/.exec(rawEntry);
-		if (!urlMatch?.[1]) {
-			continue;
-		}
-		const href = urlMatch[1].trim();
-		const paramsPart = rawEntry.slice(urlMatch.index + urlMatch[0].length);
-		const relMatch = /;\s*rel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;]+))/i.exec(paramsPart);
-		const relTokens = (relMatch?.[1] ?? relMatch?.[2] ?? relMatch?.[3] ?? '')
-			.toLowerCase()
-			.split(/\s+/)
-			.filter(Boolean);
-
-		if (relTokens.includes('canonical')) {
-			canonicals.push({
-				href,
-				inHead: true,
-				source: 'header'
-			});
-		}
-
-		if (relTokens.includes('alternate')) {
-			const hreflangMatch = /;\s*hreflang\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;]+))/i.exec(
-				paramsPart
-			);
-			const hreflang = (
-				hreflangMatch?.[1] ??
-				hreflangMatch?.[2] ??
-				hreflangMatch?.[3] ??
-				''
-			).trim();
-			if (hreflang) {
-				hreflangs.push({
-					hreflang,
-					href,
-					source: 'header'
-				});
-			}
-		}
-	}
-
-	return { canonicals, hreflangs };
-}
 
 export async function extractSEOData(
 	page: Page,
@@ -81,7 +27,7 @@ export async function extractSEOData(
 		const cssPath = (el: Element): string => {
 			const parts: string[] = [];
 			let node: Element | null = el;
-			while (node?.nodeType === 1 && node !== document.documentElement && parts.length < 6) {
+			while (node?.nodeType === 1 && node !== document.documentElement && parts.length < 20) {
 				if (node.id) {
 					parts.unshift(`#${CSS.escape(node.id)}`);
 					break;
@@ -391,11 +337,7 @@ export async function extractSEOData(
 
 	const rawHeaders = options?.navigationResponse?.headers ?? {};
 	const hasNavigationHeaders = Object.keys(rawHeaders).length > 0;
-	const lowerHeaders: Record<string, string> = {};
-	for (const [k, v] of Object.entries(rawHeaders)) {
-		const lower = k.toLowerCase();
-		lowerHeaders[lower] = lower in lowerHeaders ? `${lowerHeaders[lower]}, ${v}` : v;
-	}
+	const lowerHeaders = normalizeNavigationHeaders(rawHeaders);
 
 	const xRobotsTag = lowerHeaders['x-robots-tag'] ?? null;
 	const rawContentEncoding = lowerHeaders['content-encoding']?.trim().toLowerCase() ?? '';
@@ -403,9 +345,22 @@ export async function extractSEOData(
 	const linkHeader = lowerHeaders.link ?? null;
 	const parsedLinkHeader = parseLinkHeaderEntries(linkHeader);
 
-	const mergedCanonicals = [...domData.canonicalTags, ...parsedLinkHeader.canonicals];
-	const mergedHreflangs = [...domData.hreflangTags, ...parsedLinkHeader.hreflangs];
-	const effectiveCanonical = domData.canonical ?? parsedLinkHeader.canonicals[0]?.href ?? null;
+	const headerCanonicals: CanonicalTagData[] = parsedLinkHeader.canonicals.map((href) => ({
+		href,
+		inHead: true,
+		source: 'header'
+	}));
+	const headerHreflangs: HreflangTagData[] = parsedLinkHeader.hreflangs.map(
+		({ hreflang, href }) => ({
+			hreflang,
+			href,
+			source: 'header'
+		})
+	);
+
+	const mergedCanonicals = [...domData.canonicalTags, ...headerCanonicals];
+	const mergedHreflangs = [...domData.hreflangTags, ...headerHreflangs];
+	const effectiveCanonical = domData.canonical ?? headerCanonicals[0]?.href ?? null;
 
 	const optionalDom = domData as Partial<PageSEOData>;
 	return {

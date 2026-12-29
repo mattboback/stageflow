@@ -1,13 +1,5 @@
+import { decodeXmlText } from '../seo/shared/crawler-http';
 import type { DeepParsedSitemap, SitemapImageEntry, SitemapUrlEntry } from './types';
-
-function decodeXmlEntities(value: string): string {
-	return value
-		.replaceAll('&amp;', '&')
-		.replaceAll('&lt;', '<')
-		.replaceAll('&gt;', '>')
-		.replaceAll('&quot;', '"')
-		.replaceAll('&apos;', "'");
-}
 
 export function isValidSitemapIsoDate(raw: string): boolean {
 	const trimmed = raw.trim();
@@ -40,7 +32,7 @@ function parseImageBlocksInUrlEntry(urlBlock: string, parentPageLoc: string): Si
 	while ((imgMatch = imgBlockRegex.exec(urlBlock)) !== null) {
 		const inner = imgMatch[1] ?? '';
 		const locMatch = /<(?:\w+:)?loc\b[^>]*>([\s\S]*?)<\/(?:\w+:)?loc>/i.exec(inner);
-		const rawLoc = locMatch?.[1] ? decodeXmlEntities(locMatch[1].trim()) : '';
+		const rawLoc = locMatch?.[1] ? decodeXmlText(locMatch[1]) : '';
 
 		let validLoc: string | null = null;
 		let invalidLoc: string | undefined;
@@ -60,14 +52,12 @@ function parseImageBlocksInUrlEntry(urlBlock: string, parentPageLoc: string): Si
 		const selfClosingTitle = /<(?:\w+:)?title\b[^>]*\/\s*>/i.test(inner);
 		const titleMatch = /<(?:\w+:)?title\b[^>]*>([\s\S]*?)<\/(?:\w+:)?title>/i.exec(inner);
 		const hasEmptyTitle =
-			selfClosingTitle ||
-			(titleMatch !== null && decodeXmlEntities(titleMatch[1] ?? '').trim() === '');
+			selfClosingTitle || (titleMatch !== null && decodeXmlText(titleMatch[1] ?? '') === '');
 
 		const selfClosingCaption = /<(?:\w+:)?caption\b[^>]*\/\s*>/i.test(inner);
 		const captionMatch = /<(?:\w+:)?caption\b[^>]*>([\s\S]*?)<\/(?:\w+:)?caption>/i.exec(inner);
 		const hasEmptyCaption =
-			selfClosingCaption ||
-			(captionMatch !== null && decodeXmlEntities(captionMatch[1] ?? '').trim() === '');
+			selfClosingCaption || (captionMatch !== null && decodeXmlText(captionMatch[1] ?? '') === '');
 
 		images.push({
 			loc: validLoc,
@@ -104,7 +94,7 @@ function parseUrlsetBlocks(
 		);
 
 		const locMatch = /<(?:\w+:)?loc\b[^>]*>([\s\S]*?)<\/(?:\w+:)?loc>/i.exec(withoutImageSubblocks);
-		const rawLoc = locMatch?.[1] ? decodeXmlEntities(locMatch[1].trim()) : '';
+		const rawLoc = locMatch?.[1] ? decodeXmlText(locMatch[1]) : '';
 
 		if (!rawLoc) {
 			errors.push('<url> entry is missing <loc>');
@@ -124,7 +114,7 @@ function parseUrlsetBlocks(
 		const lastmodMatch = /<(?:\w+:)?lastmod\b[^>]*>([\s\S]*?)<\/(?:\w+:)?lastmod>/i.exec(
 			withoutImageSubblocks
 		);
-		const rawLastmod = lastmodMatch?.[1] ? decodeXmlEntities(lastmodMatch[1].trim()) : null;
+		const rawLastmod = lastmodMatch?.[1] ? decodeXmlText(lastmodMatch[1]) : null;
 		const lastmod = rawLastmod && rawLastmod.length > 0 ? rawLastmod : null;
 
 		const priorityMatches = withoutImageSubblocks.match(
@@ -164,7 +154,7 @@ function parseSitemapIndexBlocks(withoutComments: string, errors: string[]): str
 	while ((blockMatch = smBlockRegex.exec(withoutComments)) !== null) {
 		const block = blockMatch[1] ?? '';
 		const locMatch = /<(?:\w+:)?loc\b[^>]*>([\s\S]*?)<\/(?:\w+:)?loc>/i.exec(block);
-		const rawLoc = locMatch?.[1] ? decodeXmlEntities(locMatch[1].trim()) : '';
+		const rawLoc = locMatch?.[1] ? decodeXmlText(locMatch[1]) : '';
 		if (!rawLoc || !/^https?:\/\//i.test(rawLoc)) {
 			errors.push(`invalid <sitemap><loc> "${rawLoc.slice(0, 80)}"`);
 			continue;

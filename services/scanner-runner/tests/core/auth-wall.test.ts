@@ -262,4 +262,122 @@ describe('detectAuthWall', () => {
 			await context.close();
 		}
 	});
+
+	it('returns null when requestedUrl is itself a login path or redirects to a non-login route without a login form', async () => {
+		const context = await browser.newContext();
+		const page = await context.newPage();
+		try {
+			await page.setContent(`<!doctype html>
+<html>
+<body>
+  <form id="explicit-login">
+    <input name="email" type="email">
+    <input name="password" type="password">
+    <button type="submit">Sign In</button>
+  </form>
+</body>
+</html>`);
+			vi.spyOn(page, 'url').mockReturnValue('https://app.example.com/users/sign_in');
+
+			// Intentionally scanning the login route itself must not raise auth-wall-detected
+			expect(
+				await detectAuthWall({
+					page,
+					requestedUrl: 'https://app.example.com/users/sign_in',
+					scannerName: 'axe',
+					authConfigured: false,
+					authHydrated: false
+				})
+			).toBeNull();
+
+			// Redirecting to another non-login page with a password-only (no identity) form returns null
+			await page.setContent(`<!doctype html>
+<html>
+<body>
+  <form id="pin-unlock">
+    <input name="pin" type="password">
+    <button type="submit">Unlock</button>
+  </form>
+</body>
+</html>`);
+			vi.spyOn(page, 'url').mockReturnValue('https://app.example.com/workspace/home');
+
+			expect(
+				await detectAuthWall({
+					page,
+					requestedUrl: 'https://app.example.com/old-workspace',
+					scannerName: 'axe',
+					authConfigured: false,
+					authHydrated: false
+				})
+			).toBeNull();
+		} finally {
+			await context.close();
+		}
+	});
+
+	it('computes positional selectors for id-less forms, handles OAuth/SSO redirects, uses info severity when auth is unhydrated, and degrades safely on page errors', async () => {
+		const context = await browser.newContext();
+		const page = await context.newPage();
+		try {
+			await page.setContent(`<!doctype html>
+<html>
+<body>
+  <form><input name="q" type="search"></form>
+  <form>
+    <input name="username" type="text">
+    <input name="password" type="password">
+    <button type="submit">Continue</button>
+  </form>
+</body>
+</html>`);
+			vi.spyOn(page, 'url').mockReturnValue('https://sso.example.com/oauth/authorize?client_id=1');
+
+			const issue = await detectAuthWall({
+				page,
+				requestedUrl: 'https://app.example.com/billing',
+				scannerName: 'seo',
+				authConfigured: true,
+				authHydrated: false,
+				authMode: 'form'
+			});
+
+			expect(issue?.severity).toBe('info');
+			expect(issue?.title).toBe('Authenticated scan landed on a login page');
+			expect(issue?.metadata).toMatchObject({
+				auth_configured: true,
+				auth_mode: 'form',
+				signals: [
+					{
+						type: 'login_redirect',
+						finalUrl: 'https://sso.example.com/oauth/authorize?client_id=1'
+					},
+					{
+						type: 'login_form',
+						selector: 'form:nth-of-type(2)'
+					}
+				]
+			});
+
+			// Graceful fallback when page.url() and page.evaluate() throw
+			const brokenPage = {
+				url: vi.fn(() => {
+					throw new Error('Target closed');
+				}),
+				evaluate: vi.fn().mockRejectedValue(new Error('Execution context destroyed'))
+			} as unknown as import('playwright').Page;
+
+			expect(
+				await detectAuthWall({
+					page: brokenPage,
+					requestedUrl: 'https://app.example.com/billing',
+					scannerName: 'seo',
+					authConfigured: false,
+					authHydrated: false
+				})
+			).toBeNull();
+		} finally {
+			await context.close();
+		}
+	});
 });

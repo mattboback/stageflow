@@ -51,6 +51,11 @@ async function fetchWithValidatedRedirects(
 			}
 
 			return { response: hopResponse, status: hopResponse.status, location };
+		},
+		{
+			onDiscard: (resp) => {
+				void resp.body?.cancel();
+			}
 		}
 	);
 

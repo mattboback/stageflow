@@ -51,6 +51,10 @@ class StubScanner extends ScannerBase {
 		// no-op for stub
 	}
 
+	setSharedCrawlerFileCache(): void {
+		// no-op for stub
+	}
+
 	resetState(): void {
 		// no-op for stub
 	}
@@ -558,5 +562,161 @@ describe('DomSuiteRunner', () => {
 			pages: { pageOverview?: { elements: unknown[] } }[];
 		};
 		expect(marketingDoc.pages[0]?.pageOverview?.elements).toHaveLength(1);
+	});
+
+	it('shares crawlerFileCache between seo and sitemap-seo, surfaces closePage route errors, and writes shared form auth state atomically only to SHARED_AUTH_STATE_PATH', async () => {
+		const { mkdir, readdir } = await import('node:fs/promises');
+		const provenancePath = join(tempDir, 'provenance-hardening.json');
+		const resultsDir = join(tempDir, 'out-hardening');
+		const sharedAuthDir = join(tempDir, 'non-artifact-shared');
+		await mkdir(sharedAuthDir, { recursive: true });
+		const sharedAuthFile = join(sharedAuthDir, 'storage-state.json');
+		const prevSharedEnv = process.env.SHARED_AUTH_STATE_PATH;
+		process.env.SHARED_AUTH_STATE_PATH = sharedAuthFile;
+
+		try {
+			const provenance: Provenance = {
+				version: '1.0.0',
+				job_id: 'job-hardening-1',
+				base_url: 'http://localhost:8080',
+				mode: 'static',
+				pages: [{ id: 'page-1', url: 'http://localhost:8080/', path: '/' }]
+			};
+			await writeJson(provenancePath, provenance);
+
+			const mockPage = {
+				url: vi.fn(() => 'http://localhost:8080/'),
+				setViewportSize: vi.fn().mockResolvedValue(undefined),
+				screenshot: vi.fn().mockResolvedValue(tinyPngBuffer),
+				evaluate: vi.fn().mockResolvedValue({ width: 400, height: 300 })
+			} as unknown as Page;
+
+			const mockContext = {
+				newPage: vi.fn().mockResolvedValue(mockPage),
+				close: vi.fn().mockResolvedValue(undefined),
+				storageState: vi
+					.fn()
+					.mockResolvedValue({ cookies: [{ name: 'sid', value: 'v' }], origins: [] })
+			} as unknown as BrowserContext;
+
+			// Simulate a route-drain failure during closePage on attempt 1 (and maxRetries=1 -> page must fail, not return stale success!)
+			const mockBrowserManager = {
+				createContext: vi.fn().mockResolvedValue(mockContext),
+				navigateToPage: vi.fn().mockResolvedValue(undefined),
+				getNavigationResponse: vi.fn().mockReturnValue({
+					status: 200,
+					url: 'http://localhost:8080/',
+					headers: {},
+					redirectChain: []
+				}),
+				getNavigationStatus: vi.fn().mockReturnValue(200),
+				assertPageHealthy: vi.fn(),
+				closePage: vi.fn().mockRejectedValue(new Error('Route drain protocol failure')),
+				close: vi.fn().mockResolvedValue(undefined)
+			} as unknown as BrowserManager;
+
+			const receivedCrawlerCaches: unknown[] = [];
+			const seoStub = new StubScanner('seo', (ctx) =>
+				Promise.resolve({
+					pageId: ctx.pageEntry.id,
+					url: ctx.pageEntry.url,
+					path: ctx.pageEntry.path,
+					success: true,
+					issues: [],
+					durationMs: 2,
+					startedAt: new Date().toISOString(),
+					finishedAt: new Date().toISOString()
+				})
+			);
+			const sitemapStub = new StubScanner('sitemap-seo', (ctx) =>
+				Promise.resolve({
+					pageId: ctx.pageEntry.id,
+					url: ctx.pageEntry.url,
+					path: ctx.pageEntry.path,
+					success: true,
+					issues: [],
+					durationMs: 2,
+					startedAt: new Date().toISOString(),
+					finishedAt: new Date().toISOString()
+				})
+			);
+			vi.spyOn(seoStub, 'setSharedCrawlerFileCache').mockImplementation((c?: unknown) => {
+				receivedCrawlerCaches.push(c);
+			});
+			vi.spyOn(sitemapStub, 'setSharedCrawlerFileCache').mockImplementation((c?: unknown) => {
+				receivedCrawlerCaches.push(c);
+			});
+
+			const runner = new DomSuiteRunner({
+				logger: createMockLogger(),
+				createBrowserManager: () => mockBrowserManager
+			});
+
+			// Verify exportSharedFormStorageState writes atomically (mode 0600, zero .tmp leftovers) ONLY to SHARED_AUTH_STATE_PATH
+			await (
+				runner as unknown as {
+					exportSharedFormStorageState: (ctx: BrowserContext) => Promise<void>;
+				}
+			).exportSharedFormStorageState(mockContext);
+			expect(JSON.parse(await readFile(sharedAuthFile, 'utf8'))).toEqual({
+				cookies: [{ name: 'sid', value: 'v' }],
+				origins: []
+			});
+			const fileStat = await stat(sharedAuthFile);
+			expect(fileStat.mode & 0o777).toBe(0o600);
+			expect(await readdir(sharedAuthDir)).toEqual(['storage-state.json']);
+			await expect(stat(join(resultsDir, '.shared'))).rejects.toThrow();
+
+			// Verify failed atomic rename cleans up the temporary sibling file
+			const failingSharedDir = join(tempDir, 'failing-shared');
+			const collidingTargetDir = join(failingSharedDir, 'storage-state.json');
+			await mkdir(collidingTargetDir, { recursive: true });
+			process.env.SHARED_AUTH_STATE_PATH = collidingTargetDir;
+			await (
+				runner as unknown as {
+					exportSharedFormStorageState: (ctx: BrowserContext) => Promise<void>;
+				}
+			).exportSharedFormStorageState(mockContext);
+			expect(await readdir(failingSharedDir)).toEqual(['storage-state.json']);
+			process.env.SHARED_AUTH_STATE_PATH = sharedAuthFile;
+
+			// Run suite: closePage error must surface as failed page rather than swallowed success
+			const out = await runner.run({
+				baseConfig: {
+					jobId: 'job-hardening-1',
+					provenancePath,
+					resultsDir,
+					scannerName: 'dom-suite',
+					concurrency: 1,
+					maxRetries: 1,
+					browser: {
+						headless: true,
+						args: [],
+						defaultViewport: { width: 1280, height: 720 },
+						deviceScaleFactor: 1,
+						defaultTimeout: 30_000,
+						pageLoadTimeout: 15_000
+					}
+				},
+				constituents: [
+					{ id: 'seo', scanner: seoStub },
+					{ id: 'sitemap-seo', scanner: sitemapStub }
+				]
+			});
+
+			expect(receivedCrawlerCaches).toHaveLength(2);
+			expect(receivedCrawlerCaches[0]).toBeInstanceOf(Map);
+			expect(receivedCrawlerCaches[0]).toBe(receivedCrawlerCaches[1]);
+
+			expect(out.resultsByScanner.seo?.pages[0]?.success).toBe(false);
+			expect(out.resultsByScanner.seo?.pages[0]?.error).toContain('Route drain protocol failure');
+			expect(out.resultsByScanner['sitemap-seo']?.pages[0]?.success).toBe(false);
+		} finally {
+			if (prevSharedEnv === undefined) {
+				delete process.env.SHARED_AUTH_STATE_PATH;
+			} else {
+				process.env.SHARED_AUTH_STATE_PATH = prevSharedEnv;
+			}
+		}
 	});
 });

@@ -46,6 +46,17 @@ const HEADER_FIXES: Record<string, string> = {
 		'Send Permissions-Policy: camera=(), microphone=(), geolocation=(). Enable only the features and origins your application needs.'
 };
 
+const VALID_REFERRER_POLICIES = new Set([
+	'no-referrer',
+	'no-referrer-when-downgrade',
+	'origin',
+	'origin-when-cross-origin',
+	'same-origin',
+	'strict-origin',
+	'strict-origin-when-cross-origin',
+	'unsafe-url'
+]);
+
 const SECURITY_HEADERS: SecurityHeader[] = [
 	{
 		name: 'content-security-policy',
@@ -66,7 +77,11 @@ const SECURITY_HEADERS: SecurityHeader[] = [
 		title: 'Missing HSTS Header',
 		description:
 			'HSTS ensures browsers only connect via HTTPS, protecting against protocol downgrade attacks and cookie hijacking.',
-		helpUrl: 'https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Strict-Transport-Security'
+		helpUrl: 'https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Strict-Transport-Security',
+		validator: (value) => {
+			const match = /(?:^|;)\s*max-age\s*=\s*(\d+)(?:\s*;|$)/i.exec(value.trim());
+			return match?.[1] !== undefined && Number(match[1]) > 0;
+		}
 	},
 	{
 		name: 'x-frame-options',
@@ -76,7 +91,8 @@ const SECURITY_HEADERS: SecurityHeader[] = [
 		title: 'Missing X-Frame-Options',
 		description:
 			'Prevents clickjacking by controlling whether the page can be embedded in iframes on other sites.',
-		helpUrl: 'https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Frame-Options'
+		helpUrl: 'https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Frame-Options',
+		validator: (value) => /^(?:deny|sameorigin)$/i.test(value.trim())
 	},
 	{
 		name: 'x-content-type-options',
@@ -87,7 +103,7 @@ const SECURITY_HEADERS: SecurityHeader[] = [
 		description:
 			'Prevents MIME type sniffing attacks by ensuring browsers respect the declared Content-Type.',
 		helpUrl: 'https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Content-Type-Options',
-		validator: (value) => value.toLowerCase() === 'nosniff'
+		validator: (value) => value.trim().toLowerCase() === 'nosniff'
 	},
 	{
 		name: 'referrer-policy',
@@ -97,7 +113,15 @@ const SECURITY_HEADERS: SecurityHeader[] = [
 		title: 'Missing Referrer Policy',
 		description:
 			'Controls how much referrer information is sent with requests, helping protect user privacy.',
-		helpUrl: 'https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Referrer-Policy'
+		helpUrl: 'https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Referrer-Policy',
+		validator: (value) => {
+			const tokens = value
+				.split(',')
+				.map((token) => token.trim().toLowerCase())
+				.filter((token) => VALID_REFERRER_POLICIES.has(token));
+			const effective = tokens[tokens.length - 1];
+			return effective !== undefined && effective !== 'unsafe-url';
+		}
 	},
 	{
 		name: 'permissions-policy',
@@ -166,19 +190,30 @@ async function fetchWithValidatedRedirects(
 	url: string,
 	targetValidationPolicy: TargetValidationPolicy
 ): Promise<{ response: APIResponse; finalURL: string; redirects: string[] }> {
-	return followValidatedRedirects<APIResponse>(url, targetValidationPolicy, async (currentURL) => {
-		const response = await page.request.fetch(currentURL, {
-			method: 'GET',
-			timeout: 30_000,
-			maxRedirects: 0
-		});
+	return followValidatedRedirects<APIResponse>(
+		url,
+		targetValidationPolicy,
+		async (currentURL) => {
+			const response = await page.request.fetch(currentURL, {
+				method: 'GET',
+				timeout: 30_000,
+				maxRedirects: 0
+			});
 
-		return {
-			response,
-			status: response.status(),
-			location: response.headers().location ?? null
-		};
-	});
+			return {
+				response,
+				status: response.status(),
+				location: response.headers().location ?? null
+			};
+		},
+		{
+			onDiscard: (resp) => {
+				if (typeof resp.dispose === 'function') {
+					void resp.dispose().catch(() => undefined);
+				}
+			}
+		}
+	);
 }
 
 export class SecurityHeadersScanner extends ScannerBase {
@@ -289,63 +324,34 @@ export class SecurityHeadersScanner extends ScannerBase {
 					targetURL,
 					context.targetValidationPolicy ?? { allowedOrigins: [] }
 				);
-				headers = normalizeHeaders(fetched.response.headers());
-				statusCode = fetched.response.status();
-				finalURL = fetched.finalURL;
-				redirects = fetched.redirects;
+				try {
+					headers = normalizeHeaders(fetched.response.headers());
+					statusCode = fetched.response.status();
+					finalURL = fetched.finalURL;
+					redirects = fetched.redirects;
+				} finally {
+					if (typeof fetched.response.dispose === 'function') {
+						await fetched.response.dispose().catch(() => undefined);
+					}
+				}
 			}
 
-			const headerKeys = new Set(Object.keys(headers));
-			const presentHeaders: Record<string, string> = {};
-			const missingHeaders: string[] = [];
-			const hasCspFrameAncestors = /(?:^|;)\s*frame-ancestors\s+[^;]+/i.test(
-				headers['content-security-policy'] ?? ''
+			const isHttps = (() => {
+				try {
+					return new URL(finalURL).protocol === 'https:';
+				} catch {
+					return false;
+				}
+			})();
+
+			const { presentHeaders, missingHeaders } = this.evaluateSecurityHeaders(
+				headers,
+				isHttps,
+				rules,
+				issues
 			);
 
-			for (const check of SECURITY_HEADERS) {
-				const headerName = check.name.toLowerCase();
-				const hasHeader = headerKeys.has(headerName);
-				const headerValue = headers[headerName];
-
-				if (hasHeader && headerValue !== undefined) {
-					presentHeaders[headerName] = headerValue;
-				}
-
-				if (headerName === 'x-frame-options' && hasCspFrameAncestors) {
-					rules.push(
-						{ ruleId: `${this.metadata.name}-missing-${check.name}`, outcome: 'pass' },
-						{ ruleId: `${this.metadata.name}-invalid-${check.name}`, outcome: 'pass' }
-					);
-					continue;
-				}
-
-				if (!hasHeader) {
-					missingHeaders.push(headerName);
-				}
-
-				rules.push(
-					{
-						ruleId: `${this.metadata.name}-missing-${check.name}`,
-						outcome: hasHeader ? 'pass' : 'fail'
-					},
-					{
-						ruleId: `${this.metadata.name}-invalid-${check.name}`,
-						outcome: !hasHeader
-							? 'inapplicable'
-							: check.validator && !check.validator(headerValue ?? '')
-								? 'fail'
-								: 'pass'
-					}
-				);
-				if (!hasHeader) {
-					issues.push(this.createIssue(check, 'missing'));
-				} else if (check.validator && !check.validator(headerValue ?? '')) {
-					issues.push(this.createIssue(check, 'invalid', headerValue));
-				}
-			}
-
-			const mixedContent =
-				new URL(finalURL).protocol === 'https:' ? await this.checkMixedContent(page) : [];
+			const mixedContent = isHttps ? await this.checkMixedContent(page) : [];
 			if (mixedContent.length > 0) {
 				issues.push({
 					id: `${this.metadata.name}-mixed-content`,
@@ -387,12 +393,7 @@ export class SecurityHeadersScanner extends ScannerBase {
 			rules.push(
 				{
 					ruleId: `${this.metadata.name}-mixed-content`,
-					outcome:
-						new URL(finalURL).protocol !== 'https:'
-							? 'inapplicable'
-							: mixedContent.length
-								? 'fail'
-								: 'pass'
+					outcome: !isHttps ? 'inapplicable' : mixedContent.length ? 'fail' : 'pass'
 				},
 				{
 					ruleId: `${this.metadata.name}-insecure-cookies`,
@@ -440,6 +441,70 @@ export class SecurityHeadersScanner extends ScannerBase {
 		}
 	}
 
+	private evaluateSecurityHeaders(
+		headers: Record<string, string>,
+		isHttps: boolean,
+		rules: NonNullable<PageScanResult['rules']>,
+		issues: Issue[]
+	): { presentHeaders: Record<string, string>; missingHeaders: string[] } {
+		const headerKeys = new Set(Object.keys(headers));
+		const presentHeaders: Record<string, string> = {};
+		const missingHeaders: string[] = [];
+		const hasCspFrameAncestors = /(?:^|;)\s*frame-ancestors\s+[^;]+/i.test(
+			headers['content-security-policy'] ?? ''
+		);
+
+		for (const check of SECURITY_HEADERS) {
+			const headerName = check.name.toLowerCase();
+			const hasHeader = headerKeys.has(headerName);
+			const headerValue = headers[headerName];
+
+			if (hasHeader && headerValue !== undefined) {
+				presentHeaders[headerName] = headerValue;
+			}
+
+			if (headerName === 'strict-transport-security' && !isHttps) {
+				rules.push(
+					{ ruleId: `${this.metadata.name}-missing-${check.name}`, outcome: 'inapplicable' },
+					{ ruleId: `${this.metadata.name}-invalid-${check.name}`, outcome: 'inapplicable' }
+				);
+				continue;
+			}
+
+			if (headerName === 'x-frame-options' && hasCspFrameAncestors) {
+				rules.push(
+					{ ruleId: `${this.metadata.name}-missing-${check.name}`, outcome: 'pass' },
+					{ ruleId: `${this.metadata.name}-invalid-${check.name}`, outcome: 'pass' }
+				);
+				continue;
+			}
+
+			if (!hasHeader) {
+				missingHeaders.push(headerName);
+			}
+
+			const isInvalid =
+				hasHeader && Boolean(check.validator && !check.validator(headerValue ?? ''));
+			rules.push(
+				{
+					ruleId: `${this.metadata.name}-missing-${check.name}`,
+					outcome: hasHeader ? 'pass' : 'fail'
+				},
+				{
+					ruleId: `${this.metadata.name}-invalid-${check.name}`,
+					outcome: !hasHeader ? 'inapplicable' : isInvalid ? 'fail' : 'pass'
+				}
+			);
+			if (!hasHeader) {
+				issues.push(this.createIssue(check, 'missing'));
+			} else if (isInvalid) {
+				issues.push(this.createIssue(check, 'invalid', headerValue));
+			}
+		}
+
+		return { presentHeaders, missingHeaders };
+	}
+
 	private createIssue(check: SecurityHeader, type: 'missing' | 'invalid', value?: string): Issue {
 		const id =
 			type === 'missing'
@@ -473,31 +538,57 @@ export class SecurityHeadersScanner extends ScannerBase {
 
 	private async checkMixedContent(page: Page): Promise<string[]> {
 		return page.evaluate(() => {
-			const insecureResources: string[] = [];
+			const insecureResources = new Set<string>();
+			const recordIfHttp = (rawUrl: string | null | undefined) => {
+				if (!rawUrl) {
+					return;
+				}
+				const trimmed = rawUrl.trim();
+				if (trimmed.toLowerCase().startsWith('http://')) {
+					insecureResources.add(trimmed);
+				}
+			};
+			const recordSrcsetIfHttp = (rawSrcset: string | null | undefined) => {
+				if (!rawSrcset) {
+					return;
+				}
+				for (const candidate of rawSrcset.split(',')) {
+					const firstToken = candidate.trim().split(/\s+/)[0];
+					recordIfHttp(firstToken);
+				}
+			};
 
-			for (const el of document.querySelectorAll('img[src^="http:"]')) {
-				insecureResources.push((el as HTMLImageElement).src);
+			for (const el of document.querySelectorAll('img')) {
+				recordIfHttp(el.getAttribute('src'));
+				recordSrcsetIfHttp(el.getAttribute('srcset'));
 			}
 
-			for (const el of document.querySelectorAll('script[src^="http:"]')) {
-				insecureResources.push((el as HTMLScriptElement).src);
+			for (const el of document.querySelectorAll('script[src]')) {
+				recordIfHttp(el.getAttribute('src'));
 			}
 
-			for (const el of document.querySelectorAll('link[rel="stylesheet"][href^="http:"]')) {
-				insecureResources.push((el as HTMLLinkElement).href);
-			}
-
-			for (const el of document.querySelectorAll('iframe[src^="http:"]')) {
-				insecureResources.push((el as HTMLIFrameElement).src);
+			for (const el of document.querySelectorAll('link[rel][href]')) {
+				const relTokens = (el.getAttribute('rel') ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+				if (relTokens.includes('stylesheet')) {
+					recordIfHttp(el.getAttribute('href'));
+				}
 			}
 
 			for (const el of document.querySelectorAll(
-				'video source[src^="http:"], audio source[src^="http:"]'
+				'iframe[src], video[src], audio[src], source[src], embed[src]'
 			)) {
-				insecureResources.push((el as HTMLSourceElement).src);
+				recordIfHttp(el.getAttribute('src'));
 			}
 
-			return insecureResources;
+			for (const el of document.querySelectorAll('source[srcset]')) {
+				recordSrcsetIfHttp(el.getAttribute('srcset'));
+			}
+
+			for (const el of document.querySelectorAll('object[data]')) {
+				recordIfHttp(el.getAttribute('data'));
+			}
+
+			return Array.from(insecureResources);
 		});
 	}
 
@@ -522,8 +613,16 @@ export class SecurityHeadersScanner extends ScannerBase {
 			if (!parts.some((p) => p === 'secure')) {
 				issues.push('Missing Secure flag');
 			}
-			if (!parts.some((p) => p.startsWith('samesite'))) {
+			const sameSiteParts = parts.filter((p) => p.startsWith('samesite='));
+			const hasBareSameSite = parts.some((p) => p === 'samesite');
+			if (sameSiteParts.length === 0 && !hasBareSameSite) {
 				issues.push('Missing SameSite attribute');
+			} else {
+				const lastSameSite = sameSiteParts[sameSiteParts.length - 1];
+				const sameSiteValue = lastSameSite?.slice('samesite='.length).trim() ?? '';
+				if (sameSiteValue !== 'strict' && sameSiteValue !== 'lax' && sameSiteValue !== 'none') {
+					issues.push(`Invalid SameSite attribute (${sameSiteValue || 'empty'})`);
+				}
 			}
 
 			if (issues.length > 0) {

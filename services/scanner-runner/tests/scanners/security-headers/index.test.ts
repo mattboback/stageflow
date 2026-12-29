@@ -601,5 +601,76 @@ describe('SecurityHeadersScanner', () => {
 				expect(value.toLowerCase()).not.toBe('nosniff');
 			}
 		});
+
+		it('marks HSTS inapplicable on HTTP pages, validates HSTS/X-Frame-Options/Referrer-Policy/SameSite values, and disposes redirect responses', async () => {
+			// 1. HTTP page skips HSTS as inapplicable
+			const { page: httpPage } = createMockPage({
+				currentUrl: 'http://example.com/insecure',
+				responseHeaders: {}
+			});
+			const httpRes = await new SecurityHeadersScanner().scanPage(
+				createMockContext({
+					page: httpPage,
+					targetValidationPolicy: { allowedOrigins: ['http://example.com'] }
+				})
+			);
+			expect(
+				httpRes.issues.some((i) => i.id === 'security-headers-missing-strict-transport-security')
+			).toBe(false);
+			expect(
+				httpRes.rules?.find(
+					(r) => r.ruleId === 'security-headers-missing-strict-transport-security'
+				)?.outcome
+			).toBe('inapplicable');
+
+			// 2. Weak/invalid HSTS max-age=0, X-Frame-Options ALLOWALL, Referrer-Policy unsafe-url, SameSite=Bogus
+			const disposeRedirect = vi.fn().mockResolvedValue(undefined);
+			const disposeFinal = vi.fn().mockResolvedValue(undefined);
+			const fetchMock = vi
+				.fn()
+				.mockResolvedValueOnce({
+					headers: () => ({ location: 'https://example.com/final' }),
+					status: () => 302,
+					dispose: disposeRedirect
+				})
+				.mockResolvedValueOnce({
+					headers: () => ({
+						'content-security-policy': "default-src 'self'",
+						'strict-transport-security': 'max-age=0',
+						'x-frame-options': 'ALLOWALL',
+						'x-content-type-options': 'nosniff',
+						'referrer-policy': 'unsafe-url',
+						'permissions-policy': 'camera=()',
+						'set-cookie': 'sid=1; Secure; SameSite=Bogus'
+					}),
+					status: () => 200,
+					dispose: disposeFinal
+				});
+
+			const redirectPage = {
+				url: vi.fn().mockReturnValue('https://example.com/start'),
+				request: { fetch: fetchMock },
+				evaluate: vi.fn().mockResolvedValue([])
+			} as unknown as Page;
+
+			const res = await new SecurityHeadersScanner().scanPage(
+				createMockContext({ page: redirectPage })
+			);
+
+			expect(disposeRedirect).toHaveBeenCalledTimes(1);
+			expect(disposeFinal).toHaveBeenCalledTimes(1);
+			expect(res.issues.map((i) => i.id)).toEqual(
+				expect.arrayContaining([
+					'security-headers-invalid-strict-transport-security',
+					'security-headers-invalid-x-frame-options',
+					'security-headers-invalid-referrer-policy',
+					'security-headers-insecure-cookies'
+				])
+			);
+			const cookieIssue = res.issues.find((i) => i.id === 'security-headers-insecure-cookies');
+			expect(cookieIssue?.metadata?.cookies).toEqual([
+				{ name: 'sid', issues: ['Invalid SameSite attribute (bogus)'] }
+			]);
+		});
 	});
 });

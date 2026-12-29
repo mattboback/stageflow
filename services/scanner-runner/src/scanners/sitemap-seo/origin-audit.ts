@@ -8,6 +8,7 @@ import {
 	type ParsedRobotsResult
 } from '../seo/checks/crawler-files';
 import { htmlRemediation, normalizeUrlForComparison } from '../seo/remediation';
+import type { FetchedBoundedResource } from '../seo/shared/crawler-http';
 import {
 	fetchBoundedSitemapResource,
 	looksLikeHtmlFallback,
@@ -66,10 +67,7 @@ function isUrlDisallowedByRobots(
 			return false;
 		}
 		const pathAndQuery = `${parsed.pathname}${parsed.search}`;
-		return (
-			!isPathAllowedByRobots(pathAndQuery, 'googlebot', parsedRobots.groups) ||
-			!isPathAllowedByRobots(pathAndQuery, '*', parsedRobots.groups)
-		);
+		return !isPathAllowedByRobots(pathAndQuery, 'googlebot', parsedRobots.groups);
 	} catch {
 		return false;
 	}
@@ -103,7 +101,8 @@ function validateFetchedXmlResource(file: FetchedSitemapResource): string | null
 
 async function collectOriginSitemaps(
 	sitemapFiles: FetchedSitemapResource[],
-	targetValidationPolicy: TargetValidationPolicy
+	targetValidationPolicy: TargetValidationPolicy,
+	sharedCrawlerFileCache?: Map<string, Promise<FetchedBoundedResource>>
 ): Promise<AggregatedOriginSitemaps> {
 	const sitemapUrlsChecked: string[] = [];
 	const xmlErrors: string[] = [];
@@ -148,7 +147,10 @@ async function collectOriginSitemaps(
 			const childSlice = parsed.childSitemaps.slice(0, MAX_CHILD_SITEMAPS);
 			const childFiles = await Promise.all(
 				childSlice.map((childUrl) =>
-					fetchBoundedSitemapResource(childUrl, MAX_SITEMAP_XML_BYTES, targetValidationPolicy)
+					fetchBoundedSitemapResource(childUrl, MAX_SITEMAP_XML_BYTES, targetValidationPolicy, {
+						allowGzipDecompress: true,
+						...(sharedCrawlerFileCache ? { sharedCache: sharedCrawlerFileCache } : {})
+					})
 				)
 			);
 			for (const childFile of childFiles) {
@@ -177,6 +179,9 @@ async function collectOriginSitemaps(
 					) {
 						missingImageNamespaceOnImageFile = true;
 					}
+				} else {
+					// Nested <sitemapindex> children are not expanded further; coverage is partial.
+					hasCompleteUrlset = false;
 				}
 			}
 		}
@@ -367,6 +372,32 @@ function evaluateLastmodQualityRule(params: {
 	});
 }
 
+function diagnoseScannedSitemapEntry(
+	scanned: SitemapPageContext,
+	normLoc: string | null
+): string | null {
+	const status = scanned.record.statusCode ?? 200;
+	if (status >= 400) {
+		return `returned HTTP ${status}`;
+	}
+	if (
+		scanned.record.redirectChain.length > 0 &&
+		normalizeUrlForComparison(scanned.record.finalUrl) !== normLoc
+	) {
+		return `redirects (3xx) to ${scanned.record.finalUrl}`;
+	}
+	if (scanned.record.isNoindex) {
+		return 'marked noindex';
+	}
+	if (scanned.record.canonicalUrl) {
+		const normCan = normalizeUrlForComparison(scanned.record.canonicalUrl, scanned.record.url);
+		if (normCan && normLoc && normCan !== normLoc) {
+			return `canonicalized to different URL (${scanned.record.canonicalUrl})`;
+		}
+	}
+	return null;
+}
+
 async function evaluateUrlHealthRule(params: {
 	origin: string;
 	agg: AggregatedOriginSitemaps;
@@ -407,6 +438,7 @@ async function evaluateUrlHealthRule(params: {
 
 	const unhealthy: { url: string; reason: string }[] = [];
 	const unscannedCandidatesToProbe: string[] = [];
+	let unverified = 0;
 	const seenLocs = new Set<string>();
 
 	for (const entry of agg.urlEntries) {
@@ -426,36 +458,14 @@ async function evaluateUrlHealthRule(params: {
 
 		const scanned = normLoc ? scannedByNorm.get(normLoc) : undefined;
 		if (scanned) {
-			const status = scanned.record.statusCode ?? 200;
-			if (status >= 400) {
-				unhealthy.push({ url: entry.loc, reason: `returned HTTP ${status}` });
-				continue;
-			}
-			if (
-				scanned.record.redirectChain.length > 0 &&
-				normalizeUrlForComparison(scanned.record.finalUrl) !== normLoc
-			) {
-				unhealthy.push({
-					url: entry.loc,
-					reason: `redirects (3xx) to ${scanned.record.finalUrl}`
-				});
-				continue;
-			}
-			if (scanned.record.isNoindex) {
-				unhealthy.push({ url: entry.loc, reason: 'marked noindex' });
-				continue;
-			}
-			if (scanned.record.canonicalUrl) {
-				const normCan = normalizeUrlForComparison(scanned.record.canonicalUrl, scanned.record.url);
-				if (normCan && normLoc && normCan !== normLoc) {
-					unhealthy.push({
-						url: entry.loc,
-						reason: `canonicalized to different URL (${scanned.record.canonicalUrl})`
-					});
-				}
+			const issueReason = diagnoseScannedSitemapEntry(scanned, normLoc);
+			if (issueReason) {
+				unhealthy.push({ url: entry.loc, reason: issueReason });
 			}
 		} else if (unscannedCandidatesToProbe.length < MAX_LOC_PROBES_PER_ORIGIN) {
 			unscannedCandidatesToProbe.push(entry.loc);
+		} else {
+			unverified++;
 		}
 	}
 
@@ -471,7 +481,11 @@ async function evaluateUrlHealthRule(params: {
 	for (const probed of probedResults) {
 		const normLoc = normalizeUrlForComparison(probed.url);
 		if (probed.error) {
-			unhealthy.push({ url: probed.url, reason: `request failed (${probed.error})` });
+			if (probed.errorKind === 'policy' || probed.errorKind === 'timeout') {
+				unverified++;
+			} else {
+				unhealthy.push({ url: probed.url, reason: `request failed (${probed.error})` });
+			}
 		} else if (probed.redirects.length > 0) {
 			unhealthy.push({
 				url: probed.url,
@@ -492,8 +506,18 @@ async function evaluateUrlHealthRule(params: {
 		}
 	}
 
+	if (unverified) {
+		const snapshot = (anchor.pageResult.seo ??= {});
+		(snapshot.coverageNotes ??= []).push(
+			`${unverified} sitemap URL(s) could not be verified due to request failures or the probe limit.`
+		);
+	}
 	if (unhealthy.length === 0) {
-		upsertRuleOutcome(anchorRules, ruleId, 'pass');
+		upsertRuleOutcome(
+			anchorRules,
+			ruleId,
+			unverified || !agg.hasCompleteUrlset ? 'incomplete' : 'pass'
+		);
 		return sitemapNormSet;
 	}
 
@@ -592,6 +616,7 @@ function evaluateCoverageGapsRule(params: {
 		totalIndexableCanonical += 1;
 		if (!sitemapNormSet.has(normPage)) {
 			missingPages.push(ctx.pageResult.url);
+			(ctx.pageResult.seo ??= {}).sitemapGap = true;
 		}
 	}
 
@@ -793,8 +818,16 @@ export async function evaluateSitemapSEOForOrigins(params: {
 	scannerName: string;
 	targetValidationPolicy: TargetValidationPolicy;
 	sharedLinkCache?: Map<string, Promise<LinkCheckResult>>;
+	sharedCrawlerFileCache?: Map<string, Promise<FetchedBoundedResource>>;
 }): Promise<void> {
-	const { provenance, pages, scannerName, targetValidationPolicy, sharedLinkCache } = params;
+	const {
+		provenance,
+		pages,
+		scannerName,
+		targetValidationPolicy,
+		sharedLinkCache,
+		sharedCrawlerFileCache
+	} = params;
 	const successfulPages = pages.filter((p) => p.pageResult.success);
 	if (successfulPages.length === 0) {
 		return;
@@ -827,11 +860,22 @@ export async function evaluateSitemapSEOForOrigins(params: {
 		const anchorRules = (anchor.pageResult.rules ??= []);
 
 		const [robotsFile, defaultSitemapFile] = await Promise.all([
-			fetchBoundedSitemapResource(`${origin}/robots.txt`, MAX_ROBOTS_BYTES, targetValidationPolicy),
+			fetchBoundedSitemapResource(
+				`${origin}/robots.txt`,
+				MAX_ROBOTS_BYTES,
+				targetValidationPolicy,
+				{
+					...(sharedCrawlerFileCache ? { sharedCache: sharedCrawlerFileCache } : {})
+				}
+			),
 			fetchBoundedSitemapResource(
 				`${origin}/sitemap.xml`,
 				MAX_SITEMAP_XML_BYTES,
-				targetValidationPolicy
+				targetValidationPolicy,
+				{
+					allowGzipDecompress: true,
+					...(sharedCrawlerFileCache ? { sharedCache: sharedCrawlerFileCache } : {})
+				}
 			)
 		]);
 
@@ -850,7 +894,15 @@ export async function evaluateSitemapSEOForOrigins(params: {
 						declaredSitemaps.map((smUrl) =>
 							smUrl === `${origin}/sitemap.xml`
 								? Promise.resolve(defaultSitemapFile)
-								: fetchBoundedSitemapResource(smUrl, MAX_SITEMAP_XML_BYTES, targetValidationPolicy)
+								: fetchBoundedSitemapResource(
+										smUrl,
+										MAX_SITEMAP_XML_BYTES,
+										targetValidationPolicy,
+										{
+											allowGzipDecompress: true,
+											...(sharedCrawlerFileCache ? { sharedCache: sharedCrawlerFileCache } : {})
+										}
+									)
 						)
 					)
 				: [defaultSitemapFile];
@@ -863,7 +915,35 @@ export async function evaluateSitemapSEOForOrigins(params: {
 			continue;
 		}
 
-		const agg = await collectOriginSitemaps(sitemapFiles, targetValidationPolicy);
+		const agg = await collectOriginSitemaps(
+			sitemapFiles,
+			targetValidationPolicy,
+			sharedCrawlerFileCache
+		);
+		if ((parsedRobots?.sitemaps.length ?? 0) > MAX_DECLARED_SITEMAPS) {
+			agg.hasCompleteUrlset = false;
+		}
+		const listed = new Set(
+			agg.urlEntries.map((entry) => normalizeUrlForComparison(entry.loc)).filter(Boolean)
+		);
+		for (const page of originPages) {
+			const reqKey = normalizeUrlForComparison(page.record.url);
+			const finalKey =
+				page.record.finalUrl.length > 0 ? normalizeUrlForComparison(page.record.finalUrl) : null;
+			const hasKey = Boolean(reqKey ?? finalKey);
+			const found =
+				(reqKey !== null && listed.has(reqKey)) || (finalKey !== null && listed.has(finalKey));
+			page.pageResult.seo = {
+				...(found || (hasKey && agg.hasCompleteUrlset) ? { inSitemap: found } : {}),
+				...(!agg.hasCompleteUrlset
+					? {
+							coverageNotes: [
+								'Sitemap coverage is incomplete. Some entries were invalid, unavailable or beyond the scan limit.'
+							]
+						}
+					: {})
+			};
+		}
 		const xmlValidityRule = `${scannerName}-xml-validity`;
 
 		if (agg.xmlErrors.length > 0) {

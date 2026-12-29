@@ -48,6 +48,15 @@ export interface FollowedRedirects<TResponse> {
 	redirects: string[];
 }
 
+export interface FollowValidatedRedirectsOptions<TResponse> {
+	/**
+	 * Called for each intermediate 3xx response (and any overflowing redirect
+	 * response) before moving to the next hop, so callers can cancel fetch
+	 * bodies or dispose Playwright APIResponses and avoid leaking sockets.
+	 */
+	onDiscard?: (response: TResponse) => void | Promise<void>;
+}
+
 /**
  * Requests `startURL`, following redirects while validating every hop.
  *
@@ -60,7 +69,8 @@ export interface FollowedRedirects<TResponse> {
 export async function followValidatedRedirects<TResponse>(
 	startURL: string,
 	policy: TargetValidationPolicy,
-	request: (url: string, hop: number) => Promise<RedirectHop<TResponse>>
+	request: (url: string, hop: number) => Promise<RedirectHop<TResponse>>,
+	options?: FollowValidatedRedirectsOptions<TResponse>
 ): Promise<FollowedRedirects<TResponse>> {
 	let currentURL = startURL;
 	const redirects: string[] = [];
@@ -81,6 +91,12 @@ export async function followValidatedRedirects<TResponse>(
 		} catch {
 			// A malformed Location is not followable; return what the server sent.
 			return { response, finalURL: currentURL, redirects };
+		}
+
+		await Promise.resolve(options?.onDiscard?.(response)).catch(() => undefined);
+
+		if (hop === MAX_VALIDATED_REDIRECTS) {
+			break;
 		}
 
 		redirects.push(nextURL);

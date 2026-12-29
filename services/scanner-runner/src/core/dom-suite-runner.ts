@@ -11,8 +11,10 @@
  */
 
 import type { BrowserContext, Page } from 'playwright';
-import { chmod, mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { constants as fsConstants } from 'node:fs';
+import { access, chmod, rename, unlink, writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import sharp from 'sharp';
 
 import type { AxeScanner } from '../scanners/axe';
@@ -23,6 +25,7 @@ import type { MarketingSEOScanner } from '../scanners/marketing-seo';
 import type { SchemaSEOScanner } from '../scanners/schema-seo';
 import type { SecurityHeadersScanner } from '../scanners/security-headers';
 import type { SEOScanner } from '../scanners/seo';
+import type { FetchedBoundedResource } from '../scanners/seo/shared/crawler-http';
 import type { SitemapSEOScanner } from '../scanners/sitemap-seo';
 import { loadAxeScreenshotConfig } from '../screenshots/axe/config';
 import { saveScreenshot } from '../screenshots/axe/image';
@@ -239,6 +242,7 @@ export class DomSuiteRunner {
 		};
 
 		const sharedLinkCache = new Map<string, Promise<LinkCheckResult>>();
+		const sharedCrawlerFileCache = new Map<string, Promise<FetchedBoundedResource>>();
 		const states = new Map<DomSuiteScannerId, ActiveScannerState>();
 
 		for (const item of constituents) {
@@ -267,6 +271,9 @@ export class DomSuiteRunner {
 				const seoScanner = item.scanner as SEOScanner;
 				seoScanner.resetState();
 				seoScanner.setSharedLinkCache(sharedLinkCache);
+				if (typeof seoScanner.setSharedCrawlerFileCache === 'function') {
+					seoScanner.setSharedCrawlerFileCache(sharedCrawlerFileCache);
+				}
 			} else if (item.id === 'schema-seo') {
 				(item.scanner as SchemaSEOScanner).resetState();
 			} else if (item.id === 'marketing-seo') {
@@ -275,6 +282,9 @@ export class DomSuiteRunner {
 				const sitemapScanner = item.scanner as SitemapSEOScanner;
 				sitemapScanner.resetState();
 				sitemapScanner.setSharedLinkCache(sharedLinkCache);
+				if (typeof sitemapScanner.setSharedCrawlerFileCache === 'function') {
+					sitemapScanner.setSharedCrawlerFileCache(sharedCrawlerFileCache);
+				}
 			}
 
 			states.set(item.id, {
@@ -489,7 +499,7 @@ export class DomSuiteRunner {
 						logger: this.logger
 					});
 					authHydrated = true;
-					await this.exportSharedFormStorageState(context, suiteConfig.resultsDir);
+					await this.exportSharedFormStorageState(context);
 				} catch (err) {
 					await this.recordAuthFailureAcrossSuite(pages, err, provenance.auth, states, redact);
 					return;
@@ -556,26 +566,31 @@ export class DomSuiteRunner {
 		}
 	}
 
-	private async exportSharedFormStorageState(
-		context: BrowserContext,
-		resultsDir: string
-	): Promise<void> {
+	private async exportSharedFormStorageState(context: BrowserContext): Promise<void> {
 		if (typeof context.storageState !== 'function') {
 			return;
 		}
 		try {
+			const envDest = process.env.SHARED_AUTH_STATE_PATH?.trim();
+			const dest =
+				envDest && envDest.length > 0 ? envDest : '/run/stageflow/shared/storage-state.json';
+			const parentDir = dirname(dest);
+			try {
+				await access(parentDir, fsConstants.W_OK);
+			} catch {
+				// Only export when the dedicated non-artifact shared auth directory is mounted.
+				return;
+			}
 			const state = await context.storageState();
 			const serialized = JSON.stringify(state);
-			const candidateDirs = new Set<string>([join(resultsDir, '.shared'), '/out/.shared']);
-			for (const sharedDir of candidateDirs) {
-				try {
-					await mkdir(sharedDir, { recursive: true, mode: 0o700 });
-					const dest = join(sharedDir, 'storage-state.json');
-					await writeFile(dest, serialized, { mode: 0o600 });
-					await chmod(dest, 0o600);
-				} catch {
-					// Best-effort only when shared directory is not mounted/writable
-				}
+			const tmpPath = join(parentDir, `.${basename(dest)}.${randomBytes(6).toString('hex')}.tmp`);
+			try {
+				await writeFile(tmpPath, serialized, { mode: 0o600 });
+				await chmod(tmpPath, 0o600);
+				await rename(tmpPath, dest);
+			} catch (writeErr) {
+				await unlink(tmpPath).catch(() => undefined);
+				throw writeErr;
 			}
 		} catch {
 			// Ignore storageState export errors
@@ -808,7 +823,11 @@ export class DomSuiteRunner {
 					});
 				}
 
-				browserManager.assertPageHealthy(page);
+				browserManager.assertPageHealthy(activePage);
+
+				const closingPage = activePage;
+				page = null;
+				await browserManager.closePage(closingPage);
 
 				const finalMap = new Map<DomSuiteScannerId, PageScanResult>();
 				for (const [scannerId, res] of scannerResults) {

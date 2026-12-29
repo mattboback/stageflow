@@ -110,7 +110,9 @@ describe('LinkCheckerScanner link-checker-broken-fragment', () => {
 			await pUnscannedRef.setContent(`<!doctype html>
 <html>
 <body>
-  <a id="ext-frag" href="https://example.com/docs#install">Install Docs</a>
+  <a href="#for=service">Service form</a>
+ <a href="https://example.com/pricing#for=partner&amp;brand=test">Partner form</a>
+ <a id="ext-frag" href="https://example.com/docs#install">Install Docs</a>
 </body>
 </html>`);
 			vi.spyOn(pUnscannedRef, 'url').mockReturnValue('https://example.com/overview');
@@ -208,7 +210,7 @@ describe('LinkCheckerScanner link-checker-broken-fragment', () => {
 				finalPricing.rules?.find((r) => r.ruleId === 'link-checker-broken-fragment')?.outcome
 			).toBe('pass');
 
-			// Overview had only a cross-page fragment to unscanned /docs#install -> incomplete
+			// Overview has parameter fragments and an unscanned /docs#install -> incomplete
 			expect(finalOverview.issues.some((i) => i.id === 'link-checker-broken-fragment')).toBe(false);
 			expect(
 				finalOverview.rules?.find((r) => r.ruleId === 'link-checker-broken-fragment')?.outcome
@@ -219,6 +221,58 @@ describe('LinkCheckerScanner link-checker-broken-fragment', () => {
 			expect(
 				finalAbout.rules?.find((r) => r.ruleId === 'link-checker-broken-fragment')?.outcome
 			).toBe('inapplicable');
+		} finally {
+			await ctx.close();
+		}
+	});
+
+	it('treats Text Fragments (#:~:text=...) as valid and SPA hash routes (#/route, #!/route) as unverifiable rather than broken', async () => {
+		globalThis.fetch = vi.fn().mockResolvedValue({
+			status: 200,
+			headers: new Headers()
+		});
+
+		const ctx = await browser.newContext();
+		const pText = await ctx.newPage();
+		const pSpa = await ctx.newPage();
+
+		try {
+			await pText.setContent(`<!doctype html>
+<html>
+<body>
+  <a id="text-frag" href="#:~:text=highlighted%20phrase">Jump to highlight</a>
+</body>
+</html>`);
+			vi.spyOn(pText, 'url').mockReturnValue('https://example.com/article');
+
+			await pSpa.setContent(`<!doctype html>
+<html>
+<body>
+  <a id="spa-route" href="#/settings/profile">Profile Settings</a>
+  <a id="hashbang-route" href="#!/dashboard">Dashboard</a>
+</body>
+</html>`);
+			vi.spyOn(pSpa, 'url').mockReturnValue('https://example.com/app');
+
+			const scanner = new LinkCheckerScanner();
+			const rText = await scanner.scanPage(
+				makeContext(pText, 'p-text', 'https://example.com/article'),
+				{ skipSettle: true, skipScreenshots: true }
+			);
+			const rSpa = await scanner.scanPage(makeContext(pSpa, 'p-spa', 'https://example.com/app'), {
+				skipSettle: true,
+				skipScreenshots: true
+			});
+
+			expect(rText.issues.some((i) => i.id === 'link-checker-broken-fragment')).toBe(false);
+			expect(rText.rules?.find((r) => r.ruleId === 'link-checker-broken-fragment')?.outcome).toBe(
+				'pass'
+			);
+
+			expect(rSpa.issues.some((i) => i.id === 'link-checker-broken-fragment')).toBe(false);
+			expect(rSpa.rules?.find((r) => r.ruleId === 'link-checker-broken-fragment')?.outcome).toBe(
+				'incomplete'
+			);
 		} finally {
 			await ctx.close();
 		}

@@ -260,7 +260,7 @@ export async function extractPageSchemaData(page: Page, pageUrl: string): Promis
 		const cssPath = (el: Element): string => {
 			const parts: string[] = [];
 			let node: Element | null = el;
-			while (node?.nodeType === 1 && node !== document.documentElement && parts.length < 6) {
+			while (node?.nodeType === 1 && node !== document.documentElement && parts.length < 20) {
 				if (node.id) {
 					parts.unshift(`#${CSS.escape(node.id)}`);
 					break;

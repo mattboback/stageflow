@@ -8,6 +8,9 @@ import {
 	isPhoneBearingType,
 	isServiceType
 } from '../schema-seo/helpers';
+import { extractLinkHeaderCanonical } from '../seo/checks/head-signals';
+import { hasMetaRobotsNoindex, headerHasGoogleNoindex } from '../seo/checks/indexing';
+import { normalizeNavigationHeaders } from '../seo/shared/crawler-http';
 import type {
 	ContextualInternalLinkData,
 	MarketingImageData,
@@ -66,6 +69,7 @@ interface RawMarketingDom {
 	mainText: string;
 	introText150Words: string;
 	wordCount: number;
+	viewportHeight?: number;
 	preloadedImages: PreloadedImageData[];
 	images: MarketingImageData[];
 	chromeInternalLinkCount: number;
@@ -215,40 +219,26 @@ function extractJsonLdMarketingSignals(rawBlocks: string[]): {
 	};
 }
 
-function hasNoindexToken(directives: string[]): boolean {
-	return directives.some((raw) =>
-		raw
-			.toLowerCase()
-			.split(/[,\s;]+/)
-			.some((tok) => tok === 'noindex' || tok === 'none')
-	);
-}
-
 export function buildMarketingDataFromDom(
 	dom: RawMarketingDom,
 	pageUrl: string,
 	navigationResponse?: NavigationResponseInfo
 ): PageMarketingSEOData {
-	const rawHeaders = navigationResponse?.headers ?? {};
-	const lowerHeaders: Record<string, string> = {};
-	for (const [k, v] of Object.entries(rawHeaders)) {
-		const lower = k.toLowerCase();
-		lowerHeaders[lower] = lower in lowerHeaders ? `${lowerHeaders[lower]}, ${v}` : v;
-	}
+	const lowerHeaders = normalizeNavigationHeaders(navigationResponse?.headers);
 
 	const xRobotsTag = lowerHeaders['x-robots-tag'];
-	const robotDirectives = [...dom.metaRobots, ...(xRobotsTag ? [xRobotsTag] : [])];
+	const headerCanonical = extractLinkHeaderCanonical(lowerHeaders.link);
 	const jsonLdSignals = extractJsonLdMarketingSignals(dom.jsonLdRawBlocks);
 
 	return {
 		url: pageUrl,
 		...(navigationResponse?.status !== undefined ? { statusCode: navigationResponse.status } : {}),
-		isNoindex: hasNoindexToken(robotDirectives),
+		isNoindex: hasMetaRobotsNoindex(dom.metaRobots) || headerHasGoogleNoindex(xRobotsTag),
 		title: dom.title,
 		titlePixelWidth: dom.titlePixelWidth,
 		description: dom.description,
 		descriptionPixelWidth: dom.descriptionPixelWidth,
-		canonical: dom.canonical,
+		canonical: dom.canonical ?? headerCanonical,
 		ogImage: dom.ogImage,
 		...(dom.ogImageSelector !== undefined ? { ogImageSelector: dom.ogImageSelector } : {}),
 		...(dom.ogImageHtml !== undefined ? { ogImageHtml: dom.ogImageHtml } : {}),
@@ -263,6 +253,7 @@ export function buildMarketingDataFromDom(
 		mainText: dom.mainText,
 		introText150Words: dom.introText150Words,
 		wordCount: dom.wordCount,
+		...(dom.viewportHeight !== undefined ? { viewportHeight: dom.viewportHeight } : {}),
 		preloadedImages: dom.preloadedImages,
 		images: dom.images,
 		chromeInternalLinkCount: dom.chromeInternalLinkCount,
@@ -279,7 +270,7 @@ export async function extractMarketingSEOData(
 		const cssPath = (el: Element): string => {
 			const parts: string[] = [];
 			let node: Element | null = el;
-			while (node?.nodeType === 1 && node !== document.documentElement && parts.length < 6) {
+			while (node?.nodeType === 1 && node !== document.documentElement && parts.length < 20) {
 				if (node.id) {
 					parts.unshift(`#${CSS.escape(node.id)}`);
 					break;
@@ -798,7 +789,11 @@ export async function extractMarketingSEOData(
 				});
 			}
 
-			return { preloadedImages, images };
+			return {
+				preloadedImages,
+				images,
+				viewportHeight: window.innerHeight || document.documentElement.clientHeight || 720
+			};
 		};
 
 		return {

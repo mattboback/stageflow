@@ -171,6 +171,71 @@ describe('SEO cross-page, canonical probes, and crawler-file checks', () => {
 		}
 	});
 
+	it('combines path rules, incoming links, crawler directives and canonical chains without more requests', async () => {
+		const origin = 'http://localhost:8080';
+		globalThis.fetch = vi
+			.fn()
+			.mockImplementation((url: string) =>
+				Promise.resolve(
+					url.endsWith('/robots.txt')
+						? new Response(
+								'User-agent: *\nDisallow: /\nUser-agent: Googlebot\nDisallow: /private\nAllow: /private/public'
+							)
+						: new Response('Not found', { status: 404 })
+				)
+			);
+		const scanner = new SEOScanner();
+		const pages = ['/a', '/b', '/c', '/private', '/private/public', '/login'].map((path, i) => ({
+			id: `page-${i}`,
+			path,
+			url: origin + path
+		}));
+		const results = await Promise.all(
+			pages.map((p, i) => {
+				const canonical =
+					[origin + '/b', origin + '/c', origin + '/a', origin + '/login'][i] ?? p.url;
+				const data = makeExtractedDom(
+					{
+						canonical,
+						canonicalTags: [{ href: canonical, inHead: true }],
+						links:
+							i === 0
+								? [{ href: '/private', isInternal: true, hasNofollow: false, text: 'Restricted' }]
+								: []
+					},
+					p.url
+				);
+				const context = makeScanContext(p.url, p.id, data);
+				context.navigationResponse!.headers = {
+					'x-robots-tag':
+						i === 5 ? 'bingbot: index, googlebot: noindex' : 'bingbot: noindex, googlebot: index'
+				};
+				return scanner.scanPage(context, { skipSettle: true });
+			})
+		);
+		const report = await scanner.finalizePageResults(
+			{ version: '1.0.0', job_id: 'graph', base_url: origin, mode: 'live', pages },
+			results
+		);
+		expect(report[0]?.seo).toMatchObject({
+			statusCode: 200,
+			googlebotAllowed: true,
+			googlebotNoindex: false,
+			bingbotNoindex: true
+		});
+		expect(
+			report[0]?.issues.find((i) => i.id === 'seo-canonical-target-unhealthy')?.description
+		).toContain('/c -> http://localhost:8080/a');
+		expect(
+			report[3]?.issues.find((i) => i.id === 'seo-robots-path-blocked')?.metadata?.linkedFrom
+		).toEqual([origin + '/a']);
+		expect(
+			report[3]?.issues.find((i) => i.id === 'seo-canonical-target-unhealthy')?.description
+		).toContain('noindex');
+		expect(report[4]?.seo?.googlebotAllowed).toBe(true);
+		expect(report[5]?.seo?.googlebotNoindex).toBe(true);
+		expect(report[0]?.issues.some((i) => i.id === 'seo-conflicting-robots')).toBe(false);
+	});
 	it('parses robots.txt, XML sitemaps, and llms.txt accurately', () => {
 		const robots = parseRobotsTxt(
 			`User-agent: *\nAllow: /\n\nUser-agent: GPTBot\nDisallow: /\n\nSitemap: https://example.com/sitemap.xml`
@@ -769,5 +834,314 @@ describe('SEO cross-page, canonical probes, and crawler-file checks', () => {
 		} finally {
 			await ctx.close();
 		}
+	});
+
+	it('hardens robots.txt wildcard matching (linear time + comment/blank-line User-agent grouping) and sitemap XML CDATA/entities/gzip/nested-index', async () => {
+		const { gzipSync } = await import('node:zlib');
+
+		// 1. Adversarial wildcard pattern finishes in linear time (no ReDoS)
+		const adversarialPattern = '/*'.repeat(20) + 'end';
+		const adversarialPath = '/' + 'a'.repeat(40) + 'b';
+		const parsedAdv = parseRobotsTxt(`User-agent: *\nDisallow: ${adversarialPattern}`);
+		const start = performance.now();
+		expect(isPathAllowedByRobots(adversarialPath, 'googlebot', parsedAdv.groups)).toBe(true);
+		expect(performance.now() - start).toBeLessThan(100);
+
+		// 2. Comments and blank lines between consecutive User-agent lines stay in one group
+		const grouped = parseRobotsTxt(
+			[
+				'User-agent: Googlebot',
+				'# comment between user-agent headers',
+				'',
+				'User-agent: Bingbot',
+				'Disallow: /secret'
+			].join('\n')
+		);
+		expect(isPathAllowedByRobots('/secret', 'googlebot', grouped.groups)).toBe(false);
+		expect(isPathAllowedByRobots('/secret', 'bingbot', grouped.groups)).toBe(false);
+
+		// 3. CDATA and numeric XML entities in <loc>
+		const cdataXml = validateAndParseSitemapXml(
+			`<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc><![CDATA[https://example.com/search?a=1&b=2]]></loc></url>
+  <url><loc>https://example.com/items?x=1&#38;y=2&#x26;z=3</loc></url>
+</urlset>`
+		);
+		expect(cdataXml.valid).toBe(true);
+		expect(cdataXml.urls).toEqual([
+			'https://example.com/search?a=1&b=2',
+			'https://example.com/items?x=1&y=2&z=3'
+		]);
+
+		// 4. Gzipped .xml.gz sitemap, Link canonical header on probed target, nested sitemapindex incomplete coverage,
+		//    and attachRestrictedLinkEvidence attaching to BOTH noindex + robots-path-blocked with trailing-slash normalization
+		const origin = 'http://localhost:8080';
+		const gzSitemap = gzipSync(
+			Buffer.from(
+				`<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>${origin}/</loc></url>
+</urlset>`,
+				'utf8'
+			)
+		);
+
+		globalThis.fetch = vi.fn().mockImplementation((rawUrl: string) => {
+			if (rawUrl === `${origin}/robots.txt`) {
+				return Promise.resolve(
+					new Response(
+						`User-agent: *\nDisallow: /restricted\nSitemap: ${origin}/sitemap-index.xml`,
+						{ status: 200, headers: { 'content-type': 'text/plain' } }
+					)
+				);
+			}
+			if (rawUrl === `${origin}/sitemap-index.xml`) {
+				return Promise.resolve(
+					new Response(
+						`<?xml version="1.0" encoding="UTF-8"?>
+<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <sitemap><loc>${origin}/child.xml.gz</loc></sitemap>
+  <sitemap><loc>${origin}/nested-index.xml</loc></sitemap>
+</sitemapindex>`,
+						{ status: 200, headers: { 'content-type': 'application/xml' } }
+					)
+				);
+			}
+			if (rawUrl === `${origin}/child.xml.gz`) {
+				return Promise.resolve(
+					new Response(gzSitemap, {
+						status: 200,
+						headers: { 'content-type': 'application/gzip' }
+					})
+				);
+			}
+			if (rawUrl === `${origin}/nested-index.xml`) {
+				return Promise.resolve(
+					new Response(
+						`<?xml version="1.0" encoding="UTF-8"?>
+<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <sitemap><loc>${origin}/deep.xml</loc></sitemap>
+</sitemapindex>`,
+						{ status: 200, headers: { 'content-type': 'application/xml' } }
+					)
+				);
+			}
+			if (rawUrl === `${origin}/header-canonical-target`) {
+				return Promise.resolve(
+					new Response('<!doctype html><html><head></head><body></body></html>', {
+						status: 200,
+						headers: {
+							'content-type': 'text/html',
+							link: `<${origin}/>; rel="canonical"`
+						}
+					})
+				);
+			}
+			return Promise.resolve(new Response('Not found', { status: 404 }));
+		});
+
+		const scanner = new SEOScanner();
+		const homeData = makeExtractedDom(
+			{
+				canonical: `${origin}/header-canonical-target`,
+				canonicalTags: [{ href: `${origin}/header-canonical-target`, inHead: true }],
+				links: [
+					{
+						href: '/restricted/',
+						resolvedUrl: `${origin}/restricted/`,
+						text: 'Restricted Area',
+						isInternal: true,
+						hasNofollow: false
+					}
+				]
+			},
+			`${origin}/`
+		);
+		const restrictedData = makeExtractedDom(
+			{
+				robots: 'noindex',
+				metaRobotsTags: [{ name: 'robots', content: 'noindex', selector: 'head > meta' }],
+				canonical: `${origin}/restricted`,
+				canonicalTags: [{ href: `${origin}/restricted`, inHead: true }]
+			},
+			`${origin}/restricted`
+		);
+
+		const pHome = await scanner.scanPage(makeScanContext(`${origin}/`, 'p-home', homeData), {
+			skipSettle: true
+		});
+		const pRestricted = await scanner.scanPage(
+			makeScanContext(`${origin}/restricted`, 'p-restricted', restrictedData),
+			{ skipSettle: true }
+		);
+
+		const finalized = await scanner.finalizePageResults(
+			{
+				version: '1.0.0',
+				job_id: 'hardening-suite',
+				base_url: origin,
+				mode: 'live',
+				pages: [
+					{ id: 'p-home', url: `${origin}/`, path: '/' },
+					{ id: 'p-restricted', url: `${origin}/restricted`, path: '/restricted' }
+				]
+			},
+			[pHome, pRestricted]
+		);
+
+		// Probed canonical target returned HTTP Link canonical pointing back to / -> canonical loop detected!
+		expect(
+			finalized[0]?.issues.find((i) => i.id === 'seo-canonical-target-unhealthy')?.description
+		).toContain('canonical loop');
+
+		// Nested sitemapindex marks coverage incomplete -> pHome is in child.xml.gz (true), no false missing-from-sitemap dirty URLs
+		expect(finalized[0]?.seo?.inSitemap).toBe(true);
+
+		// Both seo-noindex-detected AND seo-robots-path-blocked receive linkedFrom evidence despite trailing-slash difference!
+		const noindexIssue = finalized[1]?.issues.find((i) => i.id === 'seo-noindex-detected');
+		const robotsBlockedIssue = finalized[1]?.issues.find((i) => i.id === 'seo-robots-path-blocked');
+		expect(noindexIssue?.metadata?.linkedFrom).toEqual([`${origin}/`]);
+		expect(robotsBlockedIssue?.metadata?.linkedFrom).toEqual([`${origin}/`]);
+	});
+
+	it('covers recordCrawlAccess edge branches (5xx, unreachable, static 404, empty finalUrl, root Disallow) and sharedCrawlerFileCache deduplication with SitemapSEOScanner', async () => {
+		const { SitemapSEOScanner } = await import('../../../src/scanners/sitemap-seo');
+		const origin = 'http://localhost:8080';
+
+		// 1. HTTP 500 robots.txt -> seo-robots-path-blocked is incomplete + coverage note, googlebotAllowed undefined
+		globalThis.fetch = vi.fn().mockImplementation((rawUrl: string) => {
+			if (rawUrl === `${origin}/robots.txt`) {
+				return Promise.resolve(new Response('Server error', { status: 503 }));
+			}
+			return Promise.resolve(new Response('Not found', { status: 404 }));
+		});
+
+		const scanner503 = new SEOScanner();
+		const home503 = await scanner503.scanPage(
+			makeScanContext(`${origin}/`, 'p-503', makeExtractedDom({}, `${origin}/`)),
+			{ skipSettle: true }
+		);
+		const fin503 = await scanner503.finalizePageResults(
+			{
+				version: '1.0.0',
+				job_id: 'crawl-503',
+				base_url: origin,
+				mode: 'live',
+				pages: [{ id: 'p-503', url: `${origin}/`, path: '/' }]
+			},
+			[home503]
+		);
+		expect(fin503[0]?.rules?.find((r) => r.ruleId === 'seo-robots-path-blocked')?.outcome).toBe(
+			'incomplete'
+		);
+		expect(fin503[0]?.seo?.googlebotAllowed).toBeUndefined();
+		expect(fin503[0]?.seo?.coverageNotes).toContain(
+			'Could not verify crawl access from robots.txt.'
+		);
+
+		// 2. Static mode + 404 robots.txt -> seo-robots-path-blocked is inapplicable
+		globalThis.fetch = vi.fn().mockResolvedValue(new Response('Not found', { status: 404 }));
+		const scannerStatic = new SEOScanner();
+		const homeStatic = await scannerStatic.scanPage(
+			makeScanContext(`${origin}/`, 'p-static', makeExtractedDom({}, `${origin}/`)),
+			{ skipSettle: true }
+		);
+		const finStatic = await scannerStatic.finalizePageResults(
+			{
+				version: '1.0.0',
+				job_id: 'crawl-static',
+				base_url: origin,
+				mode: 'static',
+				pages: [{ id: 'p-static', url: `${origin}/`, path: '/' }]
+			},
+			[homeStatic]
+		);
+		expect(finStatic[0]?.rules?.find((r) => r.ruleId === 'seo-robots-path-blocked')?.outcome).toBe(
+			'inapplicable'
+		);
+
+		// 3. Root Disallow: / with empty finalUrl -> falls back to page.url, marks seo-robots-path-blocked inapplicable (covered by homepage rule)
+		const fetchCounter = vi.fn().mockImplementation((rawUrl: string) => {
+			if (rawUrl === `${origin}/robots.txt`) {
+				return Promise.resolve(
+					new Response(`User-agent: *\nDisallow: /\nSitemap: ${origin}/sitemap.xml`, {
+						status: 200,
+						headers: { 'content-type': 'text/plain' }
+					})
+				);
+			}
+			if (rawUrl === `${origin}/sitemap.xml`) {
+				return Promise.resolve(
+					new Response(
+						`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${origin}/</loc></url></urlset>`,
+						{ status: 200, headers: { 'content-type': 'application/xml' } }
+					)
+				);
+			}
+			return Promise.resolve(new Response('Not found', { status: 404 }));
+		});
+		globalThis.fetch = fetchCounter;
+
+		const sharedCache = new Map();
+		const seoShared = new SEOScanner();
+		const sitemapShared = new SitemapSEOScanner();
+		seoShared.setSharedCrawlerFileCache(sharedCache);
+		sitemapShared.setSharedCrawlerFileCache(sharedCache);
+
+		const pageWithEmptyFinal = await seoShared.scanPage(
+			makeScanContext(
+				`${origin}/blocked-by-root`,
+				'p-root',
+				makeExtractedDom({}, `${origin}/blocked-by-root`)
+			),
+			{ skipSettle: true }
+		);
+		pageWithEmptyFinal.finalUrl = '';
+
+		const provRoot: Provenance = {
+			version: '1.0.0',
+			job_id: 'shared-crawler-cache',
+			base_url: origin,
+			mode: 'live',
+			pages: [{ id: 'p-root', url: `${origin}/blocked-by-root`, path: '/blocked-by-root' }]
+		};
+		const finRoot = await seoShared.finalizePageResults(provRoot, [pageWithEmptyFinal]);
+		expect(finRoot[0]?.seo?.googlebotAllowed).toBe(false);
+		expect(finRoot[0]?.rules?.find((r) => r.ruleId === 'seo-robots-path-blocked')?.outcome).toBe(
+			'inapplicable'
+		);
+
+		const ctx = await browser.newContext();
+		const p = await ctx.newPage();
+		try {
+			await p.setContent('<!doctype html><html><head></head><body><h1>Root</h1></body></html>');
+			const smPage = await sitemapShared.scanPage(
+				{
+					page: p,
+					context: p.context(),
+					pageEntry: { id: 'p-root', url: `${origin}/blocked-by-root`, path: '/blocked-by-root' },
+					resultsDir: '/tmp/results',
+					config: baseConfig,
+					logger: createMockLogger(),
+					targetValidationPolicy: { allowedOrigins: [origin] },
+					navigationResponse: {
+						status: 200,
+						url: `${origin}/blocked-by-root`,
+						headers: {},
+						redirectChain: []
+					}
+				},
+				{ skipSettle: true }
+			);
+			await sitemapShared.finalizePageResults(provRoot, [smPage]);
+		} finally {
+			await ctx.close();
+		}
+
+		// Both scanners shared the exact same robots.txt and sitemap.xml cached fetches (1 fetch each!)
+		const fetchedUrls = fetchCounter.mock.calls.map((c) => c[0]);
+		expect(fetchedUrls.filter((u) => u === `${origin}/robots.txt`)).toHaveLength(1);
+		expect(fetchedUrls.filter((u) => u === `${origin}/sitemap.xml`)).toHaveLength(1);
 	});
 });

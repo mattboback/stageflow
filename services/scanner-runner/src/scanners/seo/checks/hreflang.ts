@@ -579,7 +579,11 @@ export function validateHreflangCode(rawCode: string): string | null {
 		if (mistake) {
 			return `invalid region code "${regionRaw}" in "${trimmed}" (${mistake})`;
 		}
-		if (!/^[A-Z]{2}$/.test(upperRegion) || !VALID_ISO_3166_ALPHA2.has(upperRegion)) {
+		const isValidNumericRegion = /^\d{3}$/.test(regionRaw);
+		if (
+			!isValidNumericRegion &&
+			(!/^[A-Z]{2}$/.test(upperRegion) || !VALID_ISO_3166_ALPHA2.has(upperRegion))
+		) {
 			return `invalid ISO 3166-1 alpha-2 region code "${regionRaw}" in "${trimmed}"`;
 		}
 		idx += 1;

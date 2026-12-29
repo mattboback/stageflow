@@ -1,6 +1,7 @@
 import { lighthouseRuleEvaluations } from './rule-evaluations';
-import { mkdir, readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
 	chromium,
 	type Browser,
@@ -33,6 +34,7 @@ import {
 	redactPageScanResult
 } from '../../core/page-iterator-redaction';
 import {
+	BlockedTargetError,
 	buildTargetValidationPolicy,
 	redactURLUserInfo,
 	validateTargetURLForPolicy,
@@ -60,6 +62,7 @@ import {
 	runLighthouseInvocation
 } from './lighthouse-invoker';
 import { extractPageCoreWebVitals } from './result-parser';
+import { startLighthouseSsrfProxy, type LighthouseSsrfProxy } from './ssrf-proxy';
 import {
 	DEFAULT_LIGHTHOUSE_CATEGORIES,
 	type LaunchedChrome,
@@ -107,6 +110,8 @@ export class LighthouseScanner extends ScannerBase {
 
 	private chrome: LaunchedChrome | null = null;
 	private chromePromise: Promise<LaunchedChrome> | null = null;
+	private ssrfProxy: LighthouseSsrfProxy | null = null;
+	private activeTargetValidationPolicy: TargetValidationPolicy | null = null;
 	private chromeHydrated = false;
 	private chromeHasAuthState = false;
 	private preparedStorageState: BrowserStorageState | null = null;
@@ -147,6 +152,7 @@ export class LighthouseScanner extends ScannerBase {
 		this.preparedStorageState = null;
 		this.chromeHydrated = false;
 		this.chromeHasAuthState = false;
+		this.activeTargetValidationPolicy = targetValidationPolicy;
 
 		let fallbackStorageStatePath: string | undefined;
 		if (provenance.auth) {
@@ -178,21 +184,29 @@ export class LighthouseScanner extends ScannerBase {
 			!scanHasAxe && loadAxeScreenshotConfig().screenshotsEnabled && Boolean(this.browserManager);
 
 		let fallbackContext: PlaywrightBrowserContext | null = null;
+		let tempFallbackAuthDir: string | null = null;
 		if (needFallbackScreenshots && this.browserManager) {
-			fallbackContext = await this.browserManager.createContext(provenance.default_viewport, {
-				targetValidationPolicy,
-				redact,
-				...(fallbackStorageStatePath !== undefined
-					? { storageStatePath: fallbackStorageStatePath }
-					: {})
-			});
+			let contextStorageStatePath = fallbackStorageStatePath;
 			if (
-				fallbackStorageStatePath === undefined &&
+				contextStorageStatePath === undefined &&
 				this.preparedStorageState &&
 				hasStorageStateEntries(this.preparedStorageState)
 			) {
-				await fallbackContext.addCookies(this.preparedStorageState.cookies);
+				tempFallbackAuthDir = await mkdtemp(join(tmpdir(), 'stageflow-lh-auth-'));
+				const tempStatePath = join(tempFallbackAuthDir, 'storage-state.json');
+				await writeFile(tempStatePath, JSON.stringify(this.preparedStorageState), {
+					mode: 0o600
+				});
+				await chmod(tempStatePath, 0o600);
+				contextStorageStatePath = tempStatePath;
 			}
+			fallbackContext = await this.browserManager.createContext(provenance.default_viewport, {
+				targetValidationPolicy,
+				redact,
+				...(contextStorageStatePath !== undefined
+					? { storageStatePath: contextStorageStatePath }
+					: {})
+			});
 		}
 
 		const results: PageScanResult[] = [];
@@ -220,6 +234,9 @@ export class LighthouseScanner extends ScannerBase {
 		} finally {
 			if (fallbackContext) {
 				await fallbackContext.close().catch(() => undefined);
+			}
+			if (tempFallbackAuthDir) {
+				await rm(tempFallbackAuthDir, { recursive: true, force: true }).catch(() => undefined);
 			}
 		}
 
@@ -258,10 +275,10 @@ export class LighthouseScanner extends ScannerBase {
 
 		// Form auth: check shared storage-state written by sibling dom-suite first.
 		const sharedCandidates = [
-			'/job/.shared/storage-state.json',
-			'/out/.shared/storage-state.json',
-			join(dirname(this.config.resultsDir), '.shared', 'storage-state.json')
-		];
+			process.env.SHARED_AUTH_STATE_PATH?.trim(),
+			'/run/stageflow/shared/storage-state.json',
+			'/job/.shared/storage-state.json'
+		].filter((candidate): candidate is string => Boolean(candidate));
 		for (const candidate of sharedCandidates) {
 			if (await pathExists(candidate)) {
 				try {
@@ -396,6 +413,7 @@ export class LighthouseScanner extends ScannerBase {
 
 		for (let attempt = 1; attempt <= maxAttempts; attempt++) {
 			let fallbackPage: Page | null = null;
+			this.ssrfProxy?.clearBlockedError();
 			try {
 				await validateTargetURLForPolicy(pageEntry.url, targetValidationPolicy);
 				const lhResult = await this.runLighthouse(undefined, pageEntry.url, logger);
@@ -478,12 +496,23 @@ export class LighthouseScanner extends ScannerBase {
 					redact
 				);
 			} catch (err) {
-				lastError = new Error(redact(err instanceof Error ? err.message : String(err)));
+				const blockedErr =
+					err instanceof BlockedTargetError ? err : (this.ssrfProxy?.getLastBlockedError() ?? null);
+				const effectiveErr = blockedErr ?? err;
+				lastError = new Error(
+					redact(effectiveErr instanceof Error ? effectiveErr.message : String(effectiveErr))
+				);
 				logger.warn(`Page scan failed (attempt ${attempt}/${maxAttempts})`, {
 					pageId: pageEntry.id,
 					error: lastError.message
 				});
 				await this.hooks.onError?.(lastError, { pageEntry: safePageEntry });
+				if (blockedErr) {
+					break;
+				}
+				if (attempt < maxAttempts) {
+					await this.resetChromeProcess();
+				}
 			} finally {
 				if (fallbackPage && this.browserManager) {
 					await this.browserManager.closePage(fallbackPage).catch(() => undefined);
@@ -516,9 +545,16 @@ export class LighthouseScanner extends ScannerBase {
 		const startedAt = new Date().toISOString();
 		const hrStart = process.hrtime.bigint();
 		const scanHasAxe = process.env.SCAN_HAS_AXE === 'true';
+		const targetValidationPolicy = context.targetValidationPolicy ?? { allowedOrigins: [] };
+		this.activeTargetValidationPolicy = targetValidationPolicy;
+		this.ssrfProxy?.clearBlockedError();
 
 		try {
+			await validateTargetURLForPolicy(pageEntry.url, targetValidationPolicy);
 			const lhResult = await this.runLighthouse(page, pageEntry.url, logger);
+			if (lhResult.finalUrl && lhResult.finalUrl !== pageEntry.url) {
+				await validateTargetURLForPolicy(lhResult.finalUrl, targetValidationPolicy);
+			}
 			const issues = this.extractIssues(lhResult, logger);
 
 			const issuesToEnrich = scanHasAxe
@@ -576,6 +612,11 @@ export class LighthouseScanner extends ScannerBase {
 				}
 			};
 		} catch (error) {
+			const blockedErr =
+				error instanceof BlockedTargetError
+					? error
+					: (this.ssrfProxy?.getLastBlockedError() ?? null);
+			const effectiveError = blockedErr ?? error;
 			const finishedAt = new Date().toISOString();
 			const durationMs = Number(process.hrtime.bigint() - hrStart) / 1e6;
 
@@ -588,7 +629,9 @@ export class LighthouseScanner extends ScannerBase {
 				durationMs: Math.round(durationMs * 100) / 100,
 				startedAt,
 				finishedAt,
-				error: error instanceof Error ? error.message : String(error)
+				error: redact(
+					effectiveError instanceof Error ? effectiveError.message : String(effectiveError)
+				)
 			};
 		}
 	}
@@ -600,11 +643,12 @@ export class LighthouseScanner extends ScannerBase {
 		issues: Issue[],
 		logger: ScannerLogger = this.logger
 	): Promise<void> {
+		let timer: ReturnType<typeof setTimeout> | undefined;
 		try {
 			await Promise.race([
 				enrichIssuesWithContextFn(page, issues),
 				new Promise<never>((_, reject) => {
-					setTimeout(() => {
+					timer = setTimeout(() => {
 						reject(new Error('Context enrichment timed out'));
 					}, 15_000);
 				})
@@ -613,6 +657,8 @@ export class LighthouseScanner extends ScannerBase {
 			logger.warn('Context enrichment failed or timed out, continuing without enrichment', {
 				error: enrichError instanceof Error ? enrichError.message : String(enrichError)
 			});
+		} finally {
+			clearTimeout(timer);
 		}
 	}
 
@@ -634,13 +680,14 @@ export class LighthouseScanner extends ScannerBase {
 			};
 		});
 
+		let timer: ReturnType<typeof setTimeout> | undefined;
 		try {
 			return await Promise.race([
 				this.screenshotService.capturePageOverview(page, violations, screenshotsDir, pageId, {
 					scannerId: this.metadata.name
 				}),
 				new Promise<never>((_, reject) => {
-					setTimeout(() => {
+					timer = setTimeout(() => {
 						reject(new Error('Screenshot capture timed out'));
 					}, 30_000);
 				})
@@ -650,6 +697,8 @@ export class LighthouseScanner extends ScannerBase {
 				error: screenshotError instanceof Error ? screenshotError.message : String(screenshotError)
 			});
 			return null;
+		} finally {
+			clearTimeout(timer);
 		}
 	}
 
@@ -669,23 +718,28 @@ export class LighthouseScanner extends ScannerBase {
 
 			if (!this.chromeHydrated) {
 				const storageState = await this.resolveStorageStateForChrome(page);
-				this.chromeHydrated = true;
 				if (storageState && hasStorageStateEntries(storageState)) {
 					await this.hydrateChromeStorageStateOnce(storageState, chrome.port, logger);
 					this.chromeHasAuthState = true;
 				} else {
 					this.chromeHasAuthState = false;
 				}
+				this.chromeHydrated = true;
 			}
 
-			return runLighthouseInvocation({
-				url,
-				port: chrome.port,
-				categories,
-				disableStorageReset: this.chromeHasAuthState,
-				lighthouse,
-				logger
-			});
+			try {
+				return await runLighthouseInvocation({
+					url,
+					port: chrome.port,
+					categories,
+					disableStorageReset: this.chromeHasAuthState,
+					lighthouse,
+					logger
+				});
+			} catch (err) {
+				await this.resetChromeProcess();
+				throw err;
+			}
 		});
 	}
 
@@ -794,9 +848,15 @@ export class LighthouseScanner extends ScannerBase {
 
 	private async launchChrome(): Promise<LaunchedChrome> {
 		const chromePath = this.resolveChromePath();
+		const policy = this.activeTargetValidationPolicy ?? { allowedOrigins: [] };
+		this.ssrfProxy ??= await startLighthouseSsrfProxy({
+			policy,
+			logger: this.logger
+		});
 		return launchChromeForLighthouse({
 			chromePath,
-			logger: this.logger
+			logger: this.logger,
+			proxyServerUrl: this.ssrfProxy.url
 		});
 	}
 
@@ -806,12 +866,12 @@ export class LighthouseScanner extends ScannerBase {
 		return this.lighthouseModulePromise;
 	}
 
-	private async closeChrome(): Promise<void> {
+	private async resetChromeProcess(): Promise<void> {
 		this.chromeHydrated = false;
 		this.chromeHasAuthState = false;
-		this.preparedStorageState = null;
 
 		if (!this.chrome) {
+			this.chromePromise = null;
 			return;
 		}
 
@@ -823,6 +883,19 @@ export class LighthouseScanner extends ScannerBase {
 			chrome,
 			logger: this.logger
 		});
+	}
+
+	private async closeChrome(): Promise<void> {
+		this.preparedStorageState = null;
+		this.activeTargetValidationPolicy = null;
+
+		await this.resetChromeProcess();
+
+		if (this.ssrfProxy) {
+			const proxy = this.ssrfProxy;
+			this.ssrfProxy = null;
+			await proxy.close().catch(() => undefined);
+		}
 	}
 
 	private extractIssues(lhResult: LighthouseResult, logger: ScannerLogger = this.logger): Issue[] {

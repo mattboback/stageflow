@@ -64,11 +64,12 @@ export async function capturePageOverviewFromIssues(params: {
 	const timeoutMs = params.timeoutMs ?? 30_000;
 	const violations = issuesToPageOverviewViolations(issues);
 
+	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
 		return await Promise.race([
 			service.capturePageOverview(page, violations, screenshotsDir, pageId, { scannerId }),
 			new Promise<never>((_, reject) => {
-				setTimeout(() => {
+				timer = setTimeout(() => {
 					reject(new Error('Page overview capture timed out'));
 				}, timeoutMs);
 			})
@@ -80,5 +81,7 @@ export async function capturePageOverviewFromIssues(params: {
 			error: error instanceof Error ? error.message : String(error)
 		});
 		return null;
+	} finally {
+		clearTimeout(timer);
 	}
 }

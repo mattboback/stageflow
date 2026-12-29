@@ -14,9 +14,12 @@ import {
 	normalizeUrlForComparison
 } from '../remediation';
 import type { LinkData, PageSEOData } from '../types';
-import { isPageNoindex } from './indexing';
+import { lookupSharedLinkCache } from '../shared/crawler-http';
+import { extractLinkHeaderCanonical, parseHtmlHeadSignals } from './head-signals';
+import { isPageNoindex, headerHasGoogleNoindex } from './indexing';
 
 const PROBE_TIMEOUT_MS = 5_000;
+const PROBE_CONCURRENCY = 6;
 const HEAD_SNIPPET_MAX_BYTES = 128 * 1024;
 const USER_AGENT = 'Stageflow-SEO/1.0';
 
@@ -673,7 +676,7 @@ interface ProbedResource {
 	finalUrl: string;
 	canonicalHref: string | null;
 	xRobotsTag: string | null;
-	metaRobots: string | null;
+	hasNoindexMeta: boolean;
 	error: string | null;
 }
 
@@ -705,30 +708,6 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
 	return Buffer.concat(chunks).toString('utf8');
 }
 
-function extractHeadSignalsFromHtml(html: string): {
-	canonicalHref: string | null;
-	metaRobots: string | null;
-} {
-	const canonicalMatch =
-		/<link\b[^>]*\brel\s*=\s*["']?canonical["']?[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>/i.exec(
-			html
-		) ??
-		/<link\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*\brel\s*=\s*["']?canonical["']?[^>]*>/i.exec(
-			html
-		);
-	const robotsMatch =
-		/<meta\b[^>]*\bname\s*=\s*["']?(?:robots|googlebot)["']?[^>]*\bcontent\s*=\s*["']([^"']+)["'][^>]*>/i.exec(
-			html
-		) ??
-		/<meta\b[^>]*\bcontent\s*=\s*["']([^"']+)["'][^>]*\bname\s*=\s*["']?(?:robots|googlebot)["']?[^>]*>/i.exec(
-			html
-		);
-	return {
-		canonicalHref: canonicalMatch?.[1]?.trim() ?? null,
-		metaRobots: robotsMatch?.[1]?.trim() ?? null
-	};
-}
-
 async function probeUrlResource(params: {
 	url: string;
 	needHtmlSignals: boolean;
@@ -745,7 +724,7 @@ async function probeUrlResource(params: {
 
 	const promise = (async (): Promise<ProbedResource> => {
 		// Reuse shared link-checker probe when we already know a link failed or redirected.
-		const sharedEntry = sharedLinkCache?.get(`${url}\n`);
+		const sharedEntry = lookupSharedLinkCache(sharedLinkCache, url);
 		if (sharedEntry && !needHtmlSignals) {
 			const linkRes = await sharedEntry;
 			if (linkRes.error || (linkRes.status !== null && linkRes.status >= 400)) {
@@ -756,7 +735,7 @@ async function probeUrlResource(params: {
 					finalUrl: linkRes.redirects[linkRes.redirects.length - 1] ?? url,
 					canonicalHref: null,
 					xRobotsTag: null,
-					metaRobots: null,
+					hasNoindexMeta: false,
 					error: linkRes.error
 				};
 			}
@@ -784,6 +763,11 @@ async function probeUrlResource(params: {
 						status: hopResp.status,
 						location: hopResp.headers.get('location')
 					};
+				},
+				{
+					onDiscard: (resp) => {
+						void resp.body?.cancel();
+					}
 				}
 			);
 
@@ -808,6 +792,11 @@ async function probeUrlResource(params: {
 							status: hopResp.status,
 							location: hopResp.headers.get('location')
 						};
+					},
+					{
+						onDiscard: (resp) => {
+							void resp.body?.cancel();
+						}
 					}
 				);
 				const contentType = (getFollowed.response.headers.get('content-type') ?? '').toLowerCase();
@@ -819,20 +808,22 @@ async function probeUrlResource(params: {
 					finalUrl: getFollowed.finalURL,
 					canonicalHref: null,
 					xRobotsTag: getFollowed.response.headers.get('x-robots-tag'),
-					metaRobots: null,
+					hasNoindexMeta: false,
 					error: null
 				};
 			}
 
 			const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+			const headerCanonical = extractLinkHeaderCanonical(response.headers.get('link'));
 			let canonicalHref: string | null = null;
-			let metaRobots: string | null = null;
+			let hasNoindexMeta = false;
 			if (needHtmlSignals && response.status < 400 && contentType.includes('html')) {
 				const snippet = await readBoundedText(response, HEAD_SNIPPET_MAX_BYTES);
-				const parsed = extractHeadSignalsFromHtml(snippet);
-				canonicalHref = parsed.canonicalHref;
-				metaRobots = parsed.metaRobots;
+				const parsed = parseHtmlHeadSignals(snippet);
+				canonicalHref = parsed.canonicalHref ?? headerCanonical;
+				hasNoindexMeta = parsed.hasNoindexMeta;
 			} else {
+				canonicalHref = needHtmlSignals && response.status < 400 ? headerCanonical : null;
 				void response.body?.cancel();
 			}
 
@@ -843,7 +834,7 @@ async function probeUrlResource(params: {
 				finalUrl: finalURL,
 				canonicalHref,
 				xRobotsTag: response.headers.get('x-robots-tag'),
-				metaRobots,
+				hasNoindexMeta,
 				error: null
 			};
 		} catch (err) {
@@ -855,7 +846,7 @@ async function probeUrlResource(params: {
 					finalUrl: url,
 					canonicalHref: null,
 					xRobotsTag: null,
-					metaRobots: null,
+					hasNoindexMeta: false,
 					error: err.message
 				};
 			}
@@ -866,7 +857,7 @@ async function probeUrlResource(params: {
 				finalUrl: url,
 				canonicalHref: null,
 				xRobotsTag: null,
-				metaRobots: null,
+				hasNoindexMeta: false,
 				error: err instanceof Error ? err.message : String(err)
 			};
 		} finally {
@@ -880,38 +871,47 @@ async function probeUrlResource(params: {
 
 function collectScannedCanonicalProblems(
 	ctx: CrossPagePageContext,
-	resolvedCanonical: string,
-	selfNorm: string | null,
-	targetNorm: string | null,
-	scannedTarget: CrossPagePageContext
+	targetUrl: string,
+	scanned: Map<string, CrossPagePageContext>
 ): string[] {
-	const targetStatus = scannedTarget.seoData.statusCode ?? 200;
-	if (targetStatus >= 400) {
-		return [`canonical target ${resolvedCanonical} returned HTTP ${targetStatus}`];
+	const path = [ctx.seoData.url];
+	const seen = new Set([stripUrlHash(ctx.seoData.url)]);
+	let next: string | null = targetUrl;
+	while (next) {
+		path.push(next);
+		if (seen.has(next)) {
+			return [`canonical loop detected (${path.join(' -> ')})`];
+		}
+		seen.add(next);
+		const target = scanned.get(next);
+		if (!target) {
+			break;
+		}
+		const { seoData, pageResult } = target;
+		if (seoData.statusCode && seoData.statusCode >= 400) {
+			return [`canonical target ${next} returned HTTP ${seoData.statusCode}`];
+		}
+		if (
+			seoData.redirectChain?.length &&
+			pageResult.finalUrl &&
+			stripUrlHash(pageResult.finalUrl) !== next
+		) {
+			return [`canonical target ${next} redirects (${pageResult.finalUrl})`];
+		}
+		if (isPageNoindex(seoData)) {
+			return [`canonical target ${next} is marked noindex for Googlebot`];
+		}
+		const canonicalBase =
+			pageResult.finalUrl && pageResult.finalUrl.length > 0 ? pageResult.finalUrl : seoData.url;
+		const canonical: string | null = seoData.canonical
+			? stripUrlHash(seoData.canonical, canonicalBase)
+			: null;
+		if (canonical === next) {
+			break;
+		}
+		next = canonical;
 	}
-	if (
-		(scannedTarget.seoData.redirectChain?.length ?? 0) > 0 &&
-		scannedTarget.pageResult.finalUrl &&
-		normalizeUrlForComparison(scannedTarget.pageResult.finalUrl) !== targetNorm
-	) {
-		return [
-			`canonical target ${resolvedCanonical} redirects (${scannedTarget.pageResult.finalUrl})`
-		];
-	}
-	if (!scannedTarget.seoData.canonical) {
-		return [];
-	}
-	const secondHopNorm = normalizeUrlForComparison(
-		scannedTarget.seoData.canonical,
-		scannedTarget.seoData.url
-	);
-	if (!secondHopNorm || secondHopNorm === targetNorm) {
-		return [];
-	}
-	const kind = secondHopNorm === selfNorm ? 'loop' : 'chain';
-	return [
-		`canonical ${kind} detected (${ctx.seoData.url} -> ${resolvedCanonical} -> ${scannedTarget.seoData.canonical})`
-	];
+	return path.length > 2 ? [`canonical chain detected (${path.join(' -> ')})`] : [];
 }
 
 function collectProbedCanonicalProblems(
@@ -921,19 +921,19 @@ function collectProbedCanonicalProblems(
 	targetNorm: string | null,
 	probed: ProbedResource
 ): string[] {
-	if (probed.error) {
-		return [`canonical target ${resolvedCanonical} could not be reached (${probed.error})`];
-	}
 	if (probed.status !== null && probed.status >= 400) {
 		return [`canonical target ${resolvedCanonical} returned HTTP ${probed.status}`];
 	}
 	if (probed.redirects.length > 0) {
 		return [`canonical target ${resolvedCanonical} redirects (${probed.redirects[0]})`];
 	}
+	if (probed.hasNoindexMeta || headerHasGoogleNoindex(probed.xRobotsTag)) {
+		return [`canonical target ${resolvedCanonical} is marked noindex for Googlebot`];
+	}
 	if (!probed.canonicalHref) {
 		return [];
 	}
-	const secondHopNorm = normalizeUrlForComparison(probed.canonicalHref, probed.finalUrl);
+	const secondHopNorm = stripUrlHash(probed.canonicalHref, probed.finalUrl);
 	if (!secondHopNorm || secondHopNorm === targetNorm) {
 		return [];
 	}
@@ -947,7 +947,7 @@ async function evaluateCanonicalProbeForPage(params: {
 	ctx: CrossPagePageContext;
 	canonicalRuleId: string;
 	scannerName: string;
-	scannedByNormUrl: Map<string, CrossPagePageContext>;
+	canonicalTargets: Map<string, CrossPagePageContext>;
 	targetValidationPolicy: TargetValidationPolicy;
 	probeCache: Map<string, Promise<ProbedResource>>;
 	sharedLinkCache?: Map<string, Promise<LinkCheckResult>>;
@@ -956,7 +956,7 @@ async function evaluateCanonicalProbeForPage(params: {
 		ctx,
 		canonicalRuleId,
 		scannerName,
-		scannedByNormUrl,
+		canonicalTargets,
 		targetValidationPolicy,
 		probeCache,
 		sharedLinkCache
@@ -984,17 +984,15 @@ async function evaluateCanonicalProbeForPage(params: {
 		return;
 	}
 
-	const selfNorm = normalizeUrlForComparison(ctx.seoData.url);
-	const targetNorm = normalizeUrlForComparison(resolvedCanonical);
+	const selfNorm = stripUrlHash(ctx.seoData.url);
+	const targetNorm = stripUrlHash(resolvedCanonical);
 	let problems: string[] = [];
 
 	if (selfNorm && targetNorm === selfNorm) {
 		if ((ctx.seoData.statusCode ?? 200) >= 400) {
 			problems = [`canonical target ${resolvedCanonical} returned HTTP ${ctx.seoData.statusCode}`];
 		} else if ((ctx.seoData.redirectChain?.length ?? 0) > 0) {
-			const finalNorm = ctx.pageResult.finalUrl
-				? normalizeUrlForComparison(ctx.pageResult.finalUrl)
-				: null;
+			const finalNorm = ctx.pageResult.finalUrl ? stripUrlHash(ctx.pageResult.finalUrl) : null;
 			if (finalNorm && finalNorm !== targetNorm) {
 				problems = [
 					`canonical target ${resolvedCanonical} redirects to ${ctx.pageResult.finalUrl}`
@@ -1002,15 +1000,9 @@ async function evaluateCanonicalProbeForPage(params: {
 			}
 		}
 	} else {
-		const scannedTarget = targetNorm ? scannedByNormUrl.get(targetNorm) : undefined;
+		const scannedTarget = targetNorm ? canonicalTargets.get(targetNorm) : undefined;
 		if (scannedTarget) {
-			problems = collectScannedCanonicalProblems(
-				ctx,
-				resolvedCanonical,
-				selfNorm,
-				targetNorm,
-				scannedTarget
-			);
+			problems = collectScannedCanonicalProblems(ctx, resolvedCanonical, canonicalTargets);
 		} else {
 			const probed = await probeUrlResource({
 				url: resolvedCanonical,
@@ -1019,6 +1011,14 @@ async function evaluateCanonicalProbeForPage(params: {
 				probeCache,
 				...(sharedLinkCache ? { sharedLinkCache } : {})
 			});
+			if (probed.error || probed.status === null) {
+				upsertRuleOutcome(rules, canonicalRuleId, 'incomplete');
+				const seo = (ctx.pageResult.seo ??= {});
+				(seo.coverageNotes ??= []).push(
+					'Canonical target verification failed or was blocked by the scan policy.'
+				);
+				return;
+			}
 			problems = collectProbedCanonicalProblems(
 				ctx,
 				resolvedCanonical,
@@ -1201,7 +1201,7 @@ async function classifyInternalLinkRedirectTarget(params: {
 		}
 	}
 
-	const cachedEntry = sharedLinkCache?.get(`${urlWithoutHash}\n`);
+	const cachedEntry = lookupSharedLinkCache(sharedLinkCache, urlWithoutHash);
 	if (cachedEntry) {
 		const linkRes = await cachedEntry;
 		if (!linkRes.error && (linkRes.status ?? 200) < 400 && linkRes.redirects.length > 0) {
@@ -1395,32 +1395,123 @@ export async function evaluatePostPageSEOProbes(params: {
 		}
 	}
 
-	for (const ctx of successfulPages) {
-		await evaluateCanonicalProbeForPage({
-			ctx,
-			canonicalRuleId,
-			scannerName,
-			scannedByNormUrl,
-			targetValidationPolicy,
-			probeCache,
-			...(sharedLinkCache ? { sharedLinkCache } : {})
-		});
-		await evaluateSocialImageProbeForPage({
-			ctx,
-			socialRuleId,
-			scannerName,
-			targetValidationPolicy,
-			probeCache,
-			...(sharedLinkCache ? { sharedLinkCache } : {})
-		});
-		await evaluateInternalLinkRedirectsForPage({
-			ctx,
-			ruleId: internalRedirectsRuleId,
-			scannerName,
-			scannedByNormUrl,
-			scannedByExactRequestedUrl,
-			scannedByExactFinalUrl,
-			...(sharedLinkCache ? { sharedLinkCache } : {})
-		});
+	const canonicalTargets = new Map([...scannedByExactFinalUrl, ...scannedByExactRequestedUrl]);
+	let cursor = 0;
+	const workers = Array.from(
+		{ length: Math.min(PROBE_CONCURRENCY, successfulPages.length) },
+		async () => {
+			while (cursor < successfulPages.length) {
+				const idx = cursor;
+				cursor += 1;
+				const ctx = successfulPages[idx];
+				if (!ctx) {
+					continue;
+				}
+				await Promise.all([
+					evaluateCanonicalProbeForPage({
+						ctx,
+						canonicalRuleId,
+						scannerName,
+						canonicalTargets,
+						targetValidationPolicy,
+						probeCache,
+						...(sharedLinkCache ? { sharedLinkCache } : {})
+					}),
+					evaluateSocialImageProbeForPage({
+						ctx,
+						socialRuleId,
+						scannerName,
+						targetValidationPolicy,
+						probeCache,
+						...(sharedLinkCache ? { sharedLinkCache } : {})
+					}),
+					evaluateInternalLinkRedirectsForPage({
+						ctx,
+						ruleId: internalRedirectsRuleId,
+						scannerName,
+						scannedByNormUrl,
+						scannedByExactRequestedUrl,
+						scannedByExactFinalUrl,
+						...(sharedLinkCache ? { sharedLinkCache } : {})
+					})
+				]);
+			}
+		}
+	);
+	await Promise.all(workers);
+}
+
+// Attach internal link sources to the restriction itself rather than scoring
+// a repeated navigation link once per source page.
+export function attachRestrictedLinkEvidence(
+	pages: CrossPagePageContext[],
+	scannerName = 'seo'
+): void {
+	const targets = new Map<string, CrossPagePageContext>();
+	const sources = new Map<CrossPagePageContext, Set<string>>();
+	for (const target of pages) {
+		if (!target.pageResult.success) {
+			continue;
+		}
+		const finalUrl =
+			target.pageResult.finalUrl && target.pageResult.finalUrl.length > 0
+				? target.pageResult.finalUrl
+				: null;
+		const finalKey = finalUrl ? normalizeUrlForComparison(finalUrl) : null;
+		const reqKey = normalizeUrlForComparison(target.pageResult.url);
+		if (finalKey) {
+			targets.set(finalKey, target);
+		}
+		if (reqKey && !targets.has(reqKey)) {
+			targets.set(reqKey, target);
+		}
+	}
+	for (const { pageResult, seoData } of pages) {
+		if (!pageResult.success) {
+			continue;
+		}
+		const baseUrl =
+			pageResult.finalUrl && pageResult.finalUrl.length > 0 ? pageResult.finalUrl : pageResult.url;
+		for (const link of seoData.links) {
+			const trimmedHref = link.href.trim();
+			if (
+				!link.isInternal ||
+				link.hasNofollow ||
+				!trimmedHref ||
+				trimmedHref.startsWith('#') ||
+				/^(?:mailto:|tel:|javascript:|data:)/i.test(trimmedHref)
+			) {
+				continue;
+			}
+			const url = normalizeUrlForComparison(link.resolvedUrl ?? trimmedHref, baseUrl);
+			const target = url ? targets.get(url) : undefined;
+			if (!target || target.pageResult.pageId === pageResult.pageId) {
+				continue;
+			}
+			const linkedFrom = sources.get(target) ?? new Set<string>();
+			linkedFrom.add(pageResult.url);
+			sources.set(target, linkedFrom);
+		}
+	}
+	const robotsBlockedRule = `${scannerName}-robots-path-blocked`;
+	const noindexRule = `${scannerName}-noindex-detected`;
+	for (const [target, linkedFrom] of sources) {
+		const page = target.pageResult;
+		const restrictions = page.issues.filter(
+			(i) => i.id === robotsBlockedRule || (i.id === noindexRule && isPageNoindex(target.seoData))
+		);
+		if (restrictions.length === 0) {
+			continue;
+		}
+		const examples = [...linkedFrom].sort().slice(0, 10);
+		const suffix = ` Followed internal links point here from ${linkedFrom.size} scanned page(s), including ${examples.slice(0, 3).join(', ')}. Check whether this destination should appear in search.`;
+		for (const restriction of restrictions) {
+			restriction.metadata = {
+				...restriction.metadata,
+				linkedFrom: examples,
+				referringPageCount: linkedFrom.size
+			};
+			restriction.description += suffix;
+		}
 	}
 }

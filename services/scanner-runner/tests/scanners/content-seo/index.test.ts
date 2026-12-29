@@ -835,4 +835,30 @@ describe('ContentSEOScanner', () => {
 			await ctx.close();
 		}
 	});
+
+	it('does not treat AI-crawler-scoped X-Robots-Tag (GPTBot: noindex) as Googlebot noindex', async () => {
+		const ctx = await browser!.newContext({ viewport: { width: 1280, height: 720 } });
+		const page = await ctx.newPage();
+
+		try {
+			await page.setContent(`<!doctype html>
+<html>
+<head><title>Short Service Page</title></head>
+<body><main><h1>Short Service</h1><p>Brief copy only.</p></main></body>
+</html>`);
+
+			const scanner = new ContentSEOScanner();
+			const res = await scanner.scanPage(
+				makeContext(page, 'p-gptbot', 'https://www.sentinel.test/services/monitoring', {
+					headers: { 'x-robots-tag': 'GPTBot: noindex' }
+				}),
+				{ skipSettle: true }
+			);
+
+			// Because GPTBot: noindex does NOT block Googlebot, thin-main-copy must still evaluate (fail), not be skipped as inapplicable!
+			expect(res.issues.some((i) => i.id === 'content-seo-thin-main-copy')).toBe(true);
+		} finally {
+			await ctx.close();
+		}
+	});
 });

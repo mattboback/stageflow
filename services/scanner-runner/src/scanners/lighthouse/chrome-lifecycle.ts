@@ -18,8 +18,9 @@ export function resolveChromePath(): string {
 export async function launchChromeForLighthouse(deps: {
 	chromePath: string;
 	logger: ScannerLogger;
+	proxyServerUrl?: string;
 }): Promise<LaunchedChrome> {
-	const { chromePath, logger } = deps;
+	const { chromePath, logger, proxyServerUrl } = deps;
 
 	const chromeLauncherModule = (await import('chrome-launcher')) as unknown as {
 		launch?: (opts: Record<string, unknown>) => Promise<LaunchedChrome>;
@@ -33,29 +34,37 @@ export async function launchChromeForLighthouse(deps: {
 		throw new Error('chrome-launcher launch() not available');
 	}
 
-	logger.info('Launching Chrome for Lighthouse', { chromePath });
+	logger.info('Launching Chrome for Lighthouse', {
+		chromePath,
+		...(proxyServerUrl ? { proxyServerUrl } : {})
+	});
+
+	const chromeFlags = [
+		'--headless=new',
+		'--no-sandbox',
+		'--disable-setuid-sandbox',
+		'--disable-dev-shm-usage',
+		'--disable-gpu',
+		'--no-first-run',
+		'--no-default-browser-check',
+		'--disable-background-networking',
+		'--disable-background-timer-throttling',
+		'--disable-renderer-backgrounding',
+		'--disable-default-apps',
+		'--disable-extensions',
+		'--disable-sync',
+		'--metrics-recording-only',
+		'--mute-audio',
+		...(proxyServerUrl
+			? [`--proxy-server=${proxyServerUrl}`, '--proxy-bypass-list=<-loopback>']
+			: [])
+	];
 
 	return launch({
 		chromePath,
 		envVars: browserEnv(),
 		// Use a dedicated, headless Chrome process for Lighthouse.
-		chromeFlags: [
-			'--headless=new',
-			'--no-sandbox',
-			'--disable-setuid-sandbox',
-			'--disable-dev-shm-usage',
-			'--disable-gpu',
-			'--no-first-run',
-			'--no-default-browser-check',
-			'--disable-background-networking',
-			'--disable-background-timer-throttling',
-			'--disable-renderer-backgrounding',
-			'--disable-default-apps',
-			'--disable-extensions',
-			'--disable-sync',
-			'--metrics-recording-only',
-			'--mute-audio'
-		]
+		chromeFlags
 	});
 }
 

@@ -464,4 +464,43 @@ describe('MarketingSEOScanner', () => {
 			await ctx.close();
 		}
 	});
+
+	it('respects dynamic viewportHeight for hero-image-cwv and ignores GPTBot-only X-Robots-Tag for isNoindex', async () => {
+		const ctx = await browser.newContext({ viewport: { width: 1280, height: 1200 } });
+		const page = await ctx.newPage();
+
+		try {
+			await page.setContent(`<!doctype html>
+<html lang="en">
+<head>
+  <title>Commercial Access Control Installation | Acme</title>
+  <meta name="description" content="Enterprise card access control installation, door hardware upgrades, and commercial security maintenance across Toronto and Mississauga.">
+</head>
+<body>
+  <main>
+    <div style="height: 820px;">Intro banner spacer</div>
+    <h1>Commercial Access Control Installation</h1>
+    <img id="tall-viewport-hero" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Hero" loading="lazy" width="640" height="360" style="display:block;width:640px;height:360px;">
+  </main>
+</body>
+</html>`);
+
+			const scanCtx = makeContext(page, 'p-tall', 'https://www.acme.example/access-control');
+			scanCtx.navigationResponse!.headers = { 'x-robots-tag': 'GPTBot: noindex' };
+
+			const scanner = new MarketingSEOScanner();
+			const res = await scanner.scanPage(scanCtx, { skipSettle: true });
+
+			// Hero image at y=820 is above the fold on a 1200px viewport (would be missed if hardcoded to 720px)
+			const heroIssue = res.issues.find((i) => i.id === 'marketing-seo-hero-image-cwv');
+			expect(heroIssue).toBeDefined();
+			expect(heroIssue?.description).toContain('loading="lazy"');
+			// GPTBot-only noindex does NOT mark page as noindex (SERP title check still runs, not inapplicable)
+			expect(
+				res.rules?.find((r) => r.ruleId === 'marketing-seo-title-pixel-width')?.outcome
+			).not.toBe('inapplicable');
+		} finally {
+			await ctx.close();
+		}
+	});
 });

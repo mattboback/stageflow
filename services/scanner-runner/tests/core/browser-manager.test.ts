@@ -1007,4 +1007,126 @@ describe('BrowserManager', () => {
 			expect(newConfig.headless).toBe(true); // Original unchanged
 		});
 	});
+
+	describe('hardening: concurrent launch, headersArray, and WebSocket SSRF guard', () => {
+		it('deduplicates concurrent launch() calls and relaunches if browser disconnects', async () => {
+			let resolveLaunch!: (browser: Browser) => void;
+			let connected = true;
+			const firstBrowser = {
+				...mockBrowser,
+				isConnected: vi.fn(() => connected)
+			} as unknown as Browser;
+			const secondBrowser = {
+				...mockBrowser,
+				isConnected: vi.fn(() => true)
+			} as unknown as Browser;
+
+			vi.mocked(chromium.launch)
+				.mockImplementationOnce(
+					() =>
+						new Promise<Browser>((resolve) => {
+							resolveLaunch = resolve;
+						})
+				)
+				.mockResolvedValueOnce(secondBrowser);
+
+			const p1 = browserManager.launch();
+			const p2 = browserManager.launch();
+			expect(chromium.launch).toHaveBeenCalledTimes(1);
+
+			resolveLaunch(firstBrowser);
+			const [b1, b2] = await Promise.all([p1, p2]);
+			expect(b1).toBe(firstBrowser);
+			expect(b2).toBe(firstBrowser);
+
+			// Simulate Chromium crash/disconnect
+			connected = false;
+			const b3 = await browserManager.launch();
+			expect(b3).toBe(secondBrowser);
+			expect(chromium.launch).toHaveBeenCalledTimes(2);
+		});
+
+		it('preserves multi-header boundaries for X-Robots-Tag and Set-Cookie via headersArray()', async () => {
+			const page = {
+				...mockPage,
+				url: vi.fn().mockReturnValue('https://example.com/multi'),
+				goto: vi.fn().mockResolvedValue({
+					status: () => 200,
+					url: () => 'https://example.com/multi',
+					headersArray: () =>
+						Promise.resolve([
+							{ name: 'X-Robots-Tag', value: 'googlebot: index' },
+							{ name: 'X-Robots-Tag', value: 'GPTBot: noindex' },
+							{ name: 'Set-Cookie', value: 'a=1; Secure; SameSite=Lax' },
+							{ name: 'Set-Cookie', value: 'b=2; HttpOnly' },
+							{ name: 'Cache-Control', value: 'no-cache' },
+							{ name: 'Cache-Control', value: 'no-store' }
+						]),
+					request: () => ({ url: () => 'https://example.com/multi', redirectedFrom: () => null })
+				})
+			} as unknown as Page;
+
+			await browserManager.navigateToPage(page, 'https://example.com/multi');
+
+			expect(browserManager.getNavigationResponse(page)?.headers).toEqual({
+				'x-robots-tag': 'googlebot: index\nGPTBot: noindex',
+				'set-cookie': 'a=1; Secure; SameSite=Lax\nb=2; HttpOnly',
+				'cache-control': 'no-cache, no-store'
+			});
+		});
+
+		it('validates browser WebSocket targets via context.routeWebSocket', async () => {
+			let wsHandler:
+				| ((ws: {
+						url: () => string;
+						connectToServer: () => void;
+						close: (opts?: { code?: number; reason?: string }) => Promise<void>;
+				  }) => Promise<void>)
+				| undefined;
+
+			const wsContext = {
+				...mockContext,
+				routeWebSocket: vi
+					.fn()
+					.mockImplementation((_pattern: string, handler: typeof wsHandler) => {
+						wsHandler = handler;
+						return Promise.resolve();
+					})
+			} as unknown as BrowserContext;
+			vi.mocked(mockBrowser.newContext).mockResolvedValueOnce(wsContext);
+
+			await browserManager.createContext(undefined, {
+				targetValidationPolicy: { allowedOrigins: ['https://example.com'] }
+			});
+
+			expect(wsHandler).toBeDefined();
+
+			// Allowed wss:// target connects to server
+			vi.mocked(validateTargetURLForPolicy).mockResolvedValueOnce(undefined);
+			const connectAllowed = vi.fn();
+			const closeAllowed = vi.fn().mockResolvedValue(undefined);
+			await wsHandler?.({
+				url: () => 'wss://example.com/socket',
+				connectToServer: connectAllowed,
+				close: closeAllowed
+			});
+			expect(validateTargetURLForPolicy).toHaveBeenCalledWith('https://example.com/socket', {
+				allowedOrigins: ['https://example.com']
+			});
+			expect(connectAllowed).toHaveBeenCalledTimes(1);
+			expect(closeAllowed).not.toHaveBeenCalled();
+
+			// Blocked ws:// target closes socket without connecting
+			vi.mocked(validateTargetURLForPolicy).mockRejectedValueOnce(new Error('Blocked target URL'));
+			const connectBlocked = vi.fn();
+			const closeBlocked = vi.fn().mockResolvedValue(undefined);
+			await wsHandler?.({
+				url: () => 'ws://127.0.0.1:9000/internal',
+				connectToServer: connectBlocked,
+				close: closeBlocked
+			});
+			expect(connectBlocked).not.toHaveBeenCalled();
+			expect(closeBlocked).toHaveBeenCalledWith({ code: 1008, reason: 'Blocked target' });
+		});
+	});
 });

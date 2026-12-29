@@ -228,11 +228,12 @@ export async function enrichIssuesWithContext(
 					return;
 				}
 
+				let timer: ReturnType<typeof setTimeout> | undefined;
 				try {
 					const ctx = await Promise.race([
 						extractContextSnippet(page, selector),
 						new Promise<undefined>((resolve) => {
-							setTimeout(() => {
+							timer = setTimeout(() => {
 								resolve(undefined);
 							}, NODE_TIMEOUT);
 						})
@@ -243,6 +244,8 @@ export async function enrichIssuesWithContext(
 					}
 				} catch {
 					/* ignore individual failures */
+				} finally {
+					clearTimeout(timer);
 				}
 			})
 		);

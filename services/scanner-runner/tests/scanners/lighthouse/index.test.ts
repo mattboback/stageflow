@@ -103,6 +103,7 @@ const createMockContext = (overrides: Partial<ScanContext> = {}): ScanContext =>
 		resultsDir: '/tmp/results',
 		config: createScannerConfig(),
 		logger: createMockLogger(),
+		targetValidationPolicy: { allowedOrigins: ['https://example.com'] },
 		...overrides
 	};
 };
@@ -1590,6 +1591,380 @@ describe('LighthouseScanner', () => {
 				} else {
 					process.env.SCAN_HAS_AXE = prevScanHasAxe;
 				}
+			}
+		});
+
+		it('validates target URL and finalUrl inside scanPage and blocks SSRF targets before running Lighthouse', async () => {
+			delete process.env.ALLOW_PRIVATE_TARGETS;
+			const testScanner = new LighthouseScanner();
+			const runLighthouseSpy = vi.fn();
+			(testScanner as unknown as { runLighthouse: typeof runLighthouseSpy }).runLighthouse =
+				runLighthouseSpy;
+
+			const blockedInitial = await testScanner.scanPage(
+				createMockContext({
+					pageEntry: {
+						id: 'ssrf-1',
+						url: 'http://169.254.169.254/latest/meta-data',
+						path: '/latest/meta-data'
+					},
+					targetValidationPolicy: { allowedOrigins: [] }
+				})
+			);
+
+			expect(blockedInitial.success).toBe(false);
+			expect(blockedInitial.error).toContain('Blocked target URL');
+			expect(runLighthouseSpy).not.toHaveBeenCalled();
+
+			// Also reject when finalUrl redirects to a blocked address
+			runLighthouseSpy.mockResolvedValueOnce({
+				requestedUrl: 'https://example.com/start',
+				finalUrl: 'http://169.254.169.254/latest/meta-data',
+				fetchTime: new Date().toISOString(),
+				categories: {},
+				audits: {}
+			});
+
+			const blockedRedirect = await testScanner.scanPage(
+				createMockContext({
+					pageEntry: { id: 'ssrf-2', url: 'https://example.com/start', path: '/start' },
+					targetValidationPolicy: { allowedOrigins: ['https://example.com'] }
+				})
+			);
+
+			expect(blockedRedirect.success).toBe(false);
+			expect(blockedRedirect.error).toContain('Blocked target URL');
+		});
+
+		it('retries CDP auth hydration after transient failure and restarts Chrome on Lighthouse failure without losing preparedStorageState', async () => {
+			const testScanner = new LighthouseScanner();
+			const logger = createMockLogger();
+			(testScanner as unknown as { logger: ScannerLogger }).logger = logger;
+
+			const storageState = {
+				cookies: [
+					{
+						name: 'sid',
+						value: 'secret',
+						domain: 'example.com',
+						path: '/',
+						expires: -1,
+						httpOnly: true,
+						secure: true,
+						sameSite: 'Lax' as const
+					}
+				],
+				origins: []
+			};
+			(
+				testScanner as unknown as { preparedStorageState: typeof storageState }
+			).preparedStorageState = storageState;
+
+			const setStorageState = vi
+				.fn()
+				.mockRejectedValueOnce(new Error('CDP transient disconnect'))
+				.mockResolvedValue(undefined);
+			const cdpClose = vi.fn().mockResolvedValue(undefined);
+			const connectOverCDPSpy = vi.spyOn(chromium, 'connectOverCDP').mockResolvedValue({
+				contexts: () => [{ setStorageState }],
+				close: cdpClose
+			} as never);
+
+			const killFirst = vi.fn().mockResolvedValue(undefined);
+			const killSecond = vi.fn().mockResolvedValue(undefined);
+			let launchCount = 0;
+			(
+				testScanner as unknown as {
+					ensureChrome: () => Promise<{ port: number; kill: () => Promise<void> }>;
+				}
+			).ensureChrome = vi.fn().mockImplementation(() => {
+				const existing = (
+					testScanner as unknown as {
+						chrome: { port: number; kill: () => Promise<void> } | null;
+					}
+				).chrome;
+				if (existing) {
+					return Promise.resolve(existing);
+				}
+				launchCount += 1;
+				const proc =
+					launchCount === 1 ? { port: 9222, kill: killFirst } : { port: 9223, kill: killSecond };
+				(testScanner as unknown as { chrome: typeof proc }).chrome = proc;
+				return Promise.resolve(proc);
+			});
+
+			const lighthouseMock = vi
+				.fn()
+				.mockRejectedValueOnce(new Error('Target closed'))
+				.mockResolvedValueOnce({
+					lhr: {
+						requestedUrl: 'https://example.com/ok',
+						finalUrl: 'https://example.com/ok',
+						fetchTime: new Date().toISOString(),
+						categories: {},
+						audits: {}
+					}
+				});
+
+			(
+				testScanner as unknown as {
+					loadLighthouseModule: () => Promise<{ default: typeof lighthouseMock }>;
+				}
+			).loadLighthouseModule = vi.fn().mockResolvedValue({ default: lighthouseMock });
+
+			// 1st call: CDP hydration fails -> chromeHydrated stays false!
+			await expect(
+				callPrivateMethod(testScanner, 'runLighthouse', undefined, 'https://example.com/ok')
+			).rejects.toThrow('CDP transient disconnect');
+			expect((testScanner as unknown as { chromeHydrated: boolean }).chromeHydrated).toBe(false);
+
+			// 2nd call: hydration succeeds, then Lighthouse invocation crashes -> Chrome process is killed, preparedStorageState preserved!
+			await expect(
+				callPrivateMethod(testScanner, 'runLighthouse', undefined, 'https://example.com/ok')
+			).rejects.toThrow('Target closed');
+			expect(killFirst).toHaveBeenCalledTimes(1);
+			expect(
+				(testScanner as unknown as { preparedStorageState: unknown }).preparedStorageState
+			).toEqual(storageState);
+
+			// 3rd call: relaunches fresh Chrome on port 9223, re-hydrates auth state, and succeeds!
+			const result = await callPrivateMethod(
+				testScanner,
+				'runLighthouse',
+				undefined,
+				'https://example.com/ok'
+			);
+			expect(result).toMatchObject({ finalUrl: 'https://example.com/ok' });
+			expect(connectOverCDPSpy).toHaveBeenCalledTimes(3);
+			expect(lighthouseMock).toHaveBeenLastCalledWith(
+				'https://example.com/ok',
+				expect.objectContaining({ port: 9223, disableStorageReset: true }),
+				expect.any(Object)
+			);
+		});
+
+		it('reads shared form-auth storage state from SHARED_AUTH_STATE_PATH and ignores resultsDir/.shared', async () => {
+			const os = await import('node:os');
+			const path = await import('node:path');
+			const fsp = await import('node:fs/promises');
+			const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'lh-shared-auth-'));
+			const prevSharedEnv = process.env.SHARED_AUTH_STATE_PATH;
+
+			try {
+				const sharedPath = path.join(tmpDir, 'shared', 'storage-state.json');
+				await fsp.mkdir(path.dirname(sharedPath), { recursive: true });
+				await fsp.writeFile(
+					sharedPath,
+					JSON.stringify({
+						cookies: [
+							{
+								name: 'session',
+								value: 'from-shared-env',
+								domain: 'example.com',
+								path: '/',
+								expires: -1,
+								httpOnly: true,
+								secure: true,
+								sameSite: 'Lax'
+							}
+						],
+						origins: []
+					})
+				);
+
+				process.env.SHARED_AUTH_STATE_PATH = sharedPath;
+
+				const testScanner = new LighthouseScanner();
+				const logger = createMockLogger();
+				(testScanner as unknown as { logger: ScannerLogger }).logger = logger;
+				(testScanner as unknown as { config: ScannerConfig }).config = createScannerConfig();
+
+				const resolved = (await callPrivateMethod(
+					testScanner,
+					'prepareAuthStateOnce',
+					{
+						version: '1.0.0',
+						job_id: 'shared-auth-job',
+						base_url: 'https://example.com',
+						auth: { mode: 'form', login_url: 'https://example.com/login', steps: [] },
+						pages: []
+					},
+					{ allowedOrigins: ['https://example.com'] },
+					(v: string) => v,
+					logger
+				)) as { storageState: { cookies: { value: string }[] } | null; storageStatePath?: string };
+
+				expect(resolved.storageStatePath).toBe(sharedPath);
+				expect(resolved.storageState?.cookies[0]?.value).toBe('from-shared-env');
+			} finally {
+				if (prevSharedEnv === undefined) {
+					delete process.env.SHARED_AUTH_STATE_PATH;
+				} else {
+					process.env.SHARED_AUTH_STATE_PATH = prevSharedEnv;
+				}
+				await fsp.rm(tmpDir, { recursive: true, force: true });
+			}
+		});
+
+		it('hydrates fallbackContext via a private 0600 temp storage-state file (preserving localStorage), cleans it up, and handles crash retries vs non-retryable SSRF blocks in iteratePages', async () => {
+			const fsp = await import('node:fs/promises');
+			const path = await import('node:path');
+			const os = await import('node:os');
+			const { BlockedTargetError } = await import('../../../src/core/target-validation');
+
+			const resultsDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'lh-iterate-'));
+			const prevScanHasAxe = process.env.SCAN_HAS_AXE;
+			const prevScreenshots = process.env.ENABLE_AXE_SCREENSHOTS;
+			delete process.env.SCAN_HAS_AXE;
+			process.env.ENABLE_AXE_SCREENSHOTS = 'true';
+
+			try {
+				const formStorageState = {
+					cookies: [
+						{
+							name: 'sid',
+							value: 'tok-123',
+							domain: '127.0.0.1',
+							path: '/',
+							expires: -1,
+							httpOnly: true,
+							secure: false,
+							sameSite: 'Lax' as const
+						}
+					],
+					origins: [
+						{
+							origin: 'http://127.0.0.1:43210',
+							localStorage: [{ name: 'jwt', value: 'local-storage-token' }]
+						}
+					]
+				};
+
+				let capturedTempStatePath: string | undefined;
+				let capturedTempStateMode: number | undefined;
+				let capturedTempStateContents: unknown;
+
+				const mockFallbackPage = {
+					setViewportSize: vi.fn().mockResolvedValue(undefined)
+				} as unknown as Page;
+				const mockFallbackContext = {
+					newPage: vi.fn().mockResolvedValue(mockFallbackPage),
+					close: vi.fn().mockResolvedValue(undefined)
+				} as unknown as BrowserContext;
+
+				const mockBrowserManager = {
+					createContext: vi
+						.fn()
+						.mockImplementation(async (_vp: unknown, opts?: { storageStatePath?: string }) => {
+							capturedTempStatePath = opts?.storageStatePath;
+							if (capturedTempStatePath) {
+								const st = await fsp.stat(capturedTempStatePath);
+								capturedTempStateMode = st.mode & 0o777;
+								capturedTempStateContents = JSON.parse(
+									await fsp.readFile(capturedTempStatePath, 'utf8')
+								);
+							}
+							return mockFallbackContext;
+						}),
+					navigateToPage: vi.fn().mockResolvedValue(undefined),
+					closePage: vi.fn().mockResolvedValue(undefined),
+					close: vi.fn().mockResolvedValue(undefined)
+				};
+
+				const testScanner = new LighthouseScanner();
+				const logger = createMockLogger();
+				(testScanner as unknown as { logger: ScannerLogger }).logger = logger;
+				(testScanner as unknown as { config: ScannerConfig }).config = {
+					...createScannerConfig(),
+					resultsDir,
+					maxRetries: 3
+				};
+				(testScanner as unknown as { browserManager: typeof mockBrowserManager }).browserManager =
+					mockBrowserManager;
+				(testScanner as unknown as { files: { recordPage: ReturnType<typeof vi.fn> } }).files = {
+					recordPage: vi.fn().mockResolvedValue(undefined)
+				};
+				(testScanner as unknown as { hooks: Record<string, unknown> }).hooks = {};
+				(
+					testScanner as unknown as {
+						prepareAuthStateOnce: ReturnType<typeof vi.fn>;
+					}
+				).prepareAuthStateOnce = vi.fn().mockResolvedValue({
+					storageState: formStorageState,
+					storageStatePath: undefined
+				});
+				(
+					testScanner as unknown as {
+						captureScreenshotWithTimeout: ReturnType<typeof vi.fn>;
+					}
+				).captureScreenshotWithTimeout = vi.fn().mockResolvedValue(null);
+
+				const resetChromeSpy = vi
+					.spyOn(
+						testScanner as unknown as { resetChromeProcess: () => Promise<void> },
+						'resetChromeProcess'
+					)
+					.mockResolvedValue(undefined);
+
+				const runLighthouseMock = vi
+					.fn()
+					// Page 1 attempt 1 crashes -> triggers resetChromeProcess()
+					.mockRejectedValueOnce(new Error('Chrome crashed'))
+					// Page 1 attempt 2 succeeds
+					.mockResolvedValueOnce({
+						requestedUrl: 'http://127.0.0.1:43210/ok',
+						finalUrl: 'http://127.0.0.1:43210/ok',
+						fetchTime: new Date().toISOString(),
+						categories: {},
+						audits: {}
+					})
+					// Page 2 attempt 1 hits SSRF proxy block -> must NOT retry!
+					.mockRejectedValueOnce(
+						new BlockedTargetError('http://169.254.169.254/', 'blocked metadata')
+					);
+
+				(testScanner as unknown as { runLighthouse: typeof runLighthouseMock }).runLighthouse =
+					runLighthouseMock;
+
+				const outcome = (await callPrivateMethod(testScanner, 'iteratePages', {
+					version: '1.0.0',
+					job_id: 'lh-iterate-job',
+					base_url: 'http://127.0.0.1:43210',
+					mode: 'static',
+					auth: { mode: 'form', login_url: 'http://127.0.0.1:43210/login', steps: [] },
+					pages: [
+						{ id: 'p-retry', url: 'http://127.0.0.1:43210/ok', path: '/ok' },
+						{ id: 'p-ssrf', url: 'http://127.0.0.1:43210/ssrf', path: '/ssrf' }
+					]
+				})) as { pageResults: { pageId: string; success: boolean; error?: string }[] };
+
+				// Fallback context received 0600 temp storage-state file WITH localStorage intact, then cleaned it up
+				expect(capturedTempStatePath).toBeDefined();
+				expect(capturedTempStateMode).toBe(0o600);
+				expect(capturedTempStateContents).toEqual(formStorageState);
+				await expect(fsp.stat(capturedTempStatePath!)).rejects.toThrow();
+
+				// Page 1 retried after Chrome crash and succeeded; Page 2 stopped immediately on BlockedTargetError
+				expect(resetChromeSpy).toHaveBeenCalledTimes(1);
+				expect(runLighthouseMock).toHaveBeenCalledTimes(3);
+				expect(outcome.pageResults[0]).toMatchObject({ pageId: 'p-retry', success: true });
+				expect(outcome.pageResults[1]).toMatchObject({
+					pageId: 'p-ssrf',
+					success: false,
+					error: expect.stringContaining('169.254.169.254')
+				});
+			} finally {
+				if (prevScanHasAxe === undefined) {
+					delete process.env.SCAN_HAS_AXE;
+				} else {
+					process.env.SCAN_HAS_AXE = prevScanHasAxe;
+				}
+				if (prevScreenshots === undefined) {
+					delete process.env.ENABLE_AXE_SCREENSHOTS;
+				} else {
+					process.env.ENABLE_AXE_SCREENSHOTS = prevScreenshots;
+				}
+				await fsp.rm(resultsDir, { recursive: true, force: true });
 			}
 		});
 	});

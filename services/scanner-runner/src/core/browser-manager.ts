@@ -81,6 +81,7 @@ export class BrowserManager {
 	}
 
 	private browser: Browser | null = null;
+	private launchPromise: Promise<Browser> | null = null;
 	private readonly config: BrowserConfig;
 	private readonly routedContexts = new WeakSet<BrowserContext>();
 	private readonly contextPolicies = new WeakMap<BrowserContext, TargetValidationPolicy>();
@@ -110,13 +111,16 @@ export class BrowserManager {
 			this.assertPageHealthy(page);
 		};
 		let timer: ReturnType<typeof setTimeout> | undefined;
+		const closePromise = close();
+		// Prevent an unhandled rejection if the drain deadline wins the race.
+		closePromise.catch(() => undefined);
 		const deadline = new Promise<never>((_resolve, reject) => {
 			timer = setTimeout(() => {
 				reject(new Error('Timed out draining browser request handlers.'));
 			}, 5_000);
 		});
 		try {
-			await Promise.race([close(), deadline]);
+			await Promise.race([closePromise, deadline]);
 		} finally {
 			clearTimeout(timer);
 		}
@@ -129,12 +133,29 @@ export class BrowserManager {
 
 	async launch(): Promise<Browser> {
 		if (this.browser) {
-			return this.browser;
+			const connected =
+				typeof this.browser.isConnected === 'function' ? this.browser.isConnected() : true;
+			if (connected) {
+				return this.browser;
+			}
+			this.browser = null;
 		}
 
-		this.browser = await this.launchChromium();
+		if (this.launchPromise) {
+			return this.launchPromise;
+		}
 
-		return this.browser;
+		const pending = this.launchChromium();
+		this.launchPromise = pending;
+		try {
+			const launched = await pending;
+			this.browser = launched;
+			return launched;
+		} finally {
+			if (this.launchPromise === pending) {
+				this.launchPromise = null;
+			}
+		}
 	}
 
 	private async launchChromium(): Promise<Browser> {
@@ -236,14 +257,7 @@ export class BrowserManager {
 			if (response) {
 				const status = response.status();
 				this.navigationStatuses.set(page, status);
-				const headers =
-					typeof response.allHeaders === 'function'
-						? await response
-								.allHeaders()
-								.catch(() => (typeof response.headers === 'function' ? response.headers() : {}))
-						: typeof response.headers === 'function'
-							? response.headers()
-							: {};
+				const headers = await extractResponseHeaders(response);
 				const redirectChain: string[] = [];
 				if (typeof response.request === 'function') {
 					const chain: string[] = [];
@@ -325,6 +339,33 @@ export class BrowserManager {
 			const redact = (page ? this.pageRedactors.get(page) : undefined) ?? fallbackRedact;
 			await this.validateBrowserRoute(page, route, policy, redact, context);
 		});
+
+		if (typeof context.routeWebSocket === 'function') {
+			await context.routeWebSocket('**/*', async (ws) => {
+				const policy = this.contextPolicies.get(context) ?? { allowedOrigins: [] };
+				const redact = this.contextRedactors.get(context) ?? ((value: string) => value);
+				const rawUrl = ws.url();
+				const httpEquiv = toHttpEquivalentWebSocketUrl(rawUrl);
+				if (!httpEquiv) {
+					this.logger.warn('Blocked browser WebSocket with unsupported scheme', {
+						url: redact(rawUrl)
+					});
+					await ws.close({ code: 1008, reason: 'Blocked target' }).catch(() => undefined);
+					return;
+				}
+				try {
+					await validateTargetURLForPolicy(httpEquiv, policy);
+					ws.connectToServer();
+				} catch (err) {
+					const error = err instanceof Error ? err : new Error(String(err));
+					this.logger.warn('Blocked browser WebSocket request', {
+						url: redact(rawUrl),
+						error: redact(error.message)
+					});
+					await ws.close({ code: 1008, reason: 'Blocked target' }).catch(() => undefined);
+				}
+			});
+		}
 	}
 
 	private async validateBrowserRoute(
@@ -566,8 +607,11 @@ export class BrowserManager {
 			return;
 		}
 
-		await element.click({ timeout });
-		await element.dispose();
+		try {
+			await element.click({ timeout });
+		} finally {
+			await element.dispose();
+		}
 	}
 
 	private async markSensitiveField(page: Page, selector: string): Promise<void> {
@@ -673,13 +717,15 @@ export class BrowserManager {
 	}
 
 	async close(): Promise<void> {
+		this.launchPromise = null;
 		if (!this.browser) {
 			return;
 		}
 
 		this.logger.info('Closing browser');
-		await this.browser.close();
+		const browser = this.browser;
 		this.browser = null;
+		await browser.close();
 	}
 
 	getBrowser(): Browser | null {
@@ -766,4 +812,54 @@ function resolveActionValue(value: PreScanActionValue): string {
 		throw new Error('Pre-scan action values must be literal strings');
 	}
 	return value;
+}
+
+function toHttpEquivalentWebSocketUrl(rawURL: string): string | null {
+	try {
+		const parsed = new URL(rawURL);
+		if (parsed.protocol === 'ws:') {
+			parsed.protocol = 'http:';
+			return parsed.toString();
+		}
+		if (parsed.protocol === 'wss:') {
+			parsed.protocol = 'https:';
+			return parsed.toString();
+		}
+		return null;
+	} catch {
+		return null;
+	}
+}
+
+const NEWLINE_JOINED_HEADERS = new Set(['set-cookie', 'x-robots-tag']);
+
+async function extractResponseHeaders(
+	response: NonNullable<Awaited<ReturnType<Page['goto']>>>
+): Promise<Record<string, string>> {
+	if (typeof response.headersArray === 'function') {
+		try {
+			const headerEntries = await response.headersArray();
+			const combined: Record<string, string> = {};
+			for (const { name, value } of headerEntries) {
+				const lower = name.toLowerCase();
+				if (lower in combined) {
+					const sep = NEWLINE_JOINED_HEADERS.has(lower) ? '\n' : ', ';
+					combined[lower] = `${combined[lower]}${sep}${value}`;
+				} else {
+					combined[lower] = value;
+				}
+			}
+			return combined;
+		} catch {
+			// Fall back to allHeaders/headers when headersArray is unavailable.
+		}
+	}
+
+	if (typeof response.allHeaders === 'function') {
+		return response
+			.allHeaders()
+			.catch(() => (typeof response.headers === 'function' ? response.headers() : {}));
+	}
+
+	return typeof response.headers === 'function' ? response.headers() : {};
 }

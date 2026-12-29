@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { PageSEOData } from '../../../src/scanners/seo/types';
 
 import { SEO_CHECKS } from '../../../src/scanners/seo/checks';
+import { parseBlockedAiCrawlersFromPage } from '../../../src/scanners/seo/checks/indexing';
 import { SEO_FIXES } from '../../../src/scanners/seo/fix-guidance';
 
 function baseData(overrides: Partial<PageSEOData> = {}): PageSEOData {
@@ -415,6 +416,20 @@ describe('SEO checks', () => {
 
 	// === INDEXING CHECKS ===
 	describe('indexing checks', () => {
+		it('compares directives only for overlapping crawlers', () => {
+			const check = getCheck('conflicting-robots');
+			expect(
+				check.check(baseData({ xRobotsTag: 'googlebot: index, bingbot: noindex' }))?.passed
+			).toBe(true);
+			expect(
+				check.check(baseData({ xRobotsTag: 'googlebot: index, noindex, bingbot: follow' }))?.passed
+			).toBe(false);
+			expect(
+				getCheck('noindex-detected').check(
+					baseData({ xRobotsTag: 'GPTBot: noindex, googlebot: index' })
+				)?.passed
+			).toBe(true);
+		});
 		it('flags noindex in meta robots or X-Robots-Tag, conflicting directives, and noindex + non-self canonical', () => {
 			const noindexRes = getCheck('noindex-detected').check(
 				baseData({ xRobotsTag: 'googlebot: noindex' })
@@ -445,10 +460,48 @@ describe('SEO checks', () => {
 			);
 			expect(nonSelfNoindex?.passed).toBe(false);
 		});
+
+		it('detects comma-joined AI crawler X-Robots-Tag directives, scopes noindex-detected to googlebot, and deduplicates unscoped robots conflicts', () => {
+			expect(
+				parseBlockedAiCrawlersFromPage(
+					baseData({ xRobotsTag: 'googlebot: index, GPTBot: noindex, ClaudeBot: noai' })
+				)
+			).toEqual(['GPTBot', 'ClaudeBot']);
+
+			// Bingbot-only noindex does not trigger Googlebot-scoped noindex-detected
+			expect(
+				getCheck('noindex-detected').check(baseData({ xRobotsTag: 'bingbot: noindex' }))?.passed
+			).toBe(true);
+
+			// Unscoped conflict reported once under 'robots:', not repeated for both googlebot and bingbot
+			const unscopedConflict = getCheck('conflicting-robots').check(
+				baseData({
+					metaRobotsTags: [{ name: 'robots', content: 'index, follow', selector: 'head > meta' }],
+					xRobotsTag: 'noindex'
+				})
+			);
+			expect(unscopedConflict?.passed).toBe(false);
+			const conflictList = unscopedConflict?.details?.conflicts as string[] | undefined;
+			expect(conflictList).toHaveLength(1);
+			expect(conflictList?.[0]).toContain('robots:');
+		});
 	});
 
 	// === HREFLANG CHECKS ===
 	describe('hreflang checks', () => {
+		it('accepts UN M.49 3-digit numeric region subtags like es-419', () => {
+			const res = getCheck('invalid-hreflang').check(
+				baseData({
+					url: 'https://example.com/es-419',
+					canonical: 'https://example.com/es-419',
+					hreflangTags: [
+						{ hreflang: 'es-419', href: 'https://example.com/es-419' },
+						{ hreflang: 'x-default', href: 'https://example.com/es-419' }
+					]
+				})
+			);
+			expect(res).toEqual({ passed: true, message: '' });
+		});
 		it('catches en-UK -> en-GB, relative hrefs, duplicate codes, missing self, and missing x-default', () => {
 			const invalidUk = getCheck('invalid-hreflang').check(
 				baseData({

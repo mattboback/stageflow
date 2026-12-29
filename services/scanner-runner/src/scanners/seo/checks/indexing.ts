@@ -33,6 +33,7 @@ export const AI_CRAWLER_BOTS = [
 
 interface ParsedDirectiveSource {
 	source: string;
+	agent: string;
 	tokens: Set<string>;
 	tag?: MetaRobotsTagData;
 }
@@ -57,62 +58,59 @@ function tokenizeDirectives(raw: string): Set<string> {
 	return tokens;
 }
 
-export function parseXRobotsForSearchEngines(xRobotsTag: string | null | undefined): Set<string> {
-	const result = new Set<string>();
-	if (!xRobotsTag) {
-		return result;
-	}
-
-	// X-Robots-Tag may contain unscoped directives (`noindex, nofollow`) or bot-scoped
-	// clauses (`googlebot: noindex`, `GPTBot: noindex`). Only apply unscoped or search-bot clauses here.
-	const lines = xRobotsTag.split(/\n/);
-	for (const line of lines) {
-		const trimmed = line.trim();
-		if (!trimmed) {
-			continue;
-		}
-		const colonIdx = trimmed.indexOf(':');
-		if (colonIdx > 0) {
-			const potentialBot = trimmed.slice(0, colonIdx).trim();
-			// Distinguish `max-snippet: -1` / `unavailable_after: ...` from `botname: directives`
-			const lowerBot = potentialBot.toLowerCase();
-			const isDirectiveParam = lowerBot.startsWith('max-') || lowerBot === 'unavailable_after';
-			if (!isDirectiveParam && /^[a-z0-9_-]+$/i.test(potentialBot)) {
-				if (!SEARCH_BOT_NAMES.has(lowerBot)) {
-					continue;
-				}
-				for (const tok of tokenizeDirectives(trimmed.slice(colonIdx + 1))) {
-					result.add(tok);
-				}
-				continue;
+// Each header line starts unscoped. A crawler prefix applies until the next
+// prefix on that line, including when a fetch client joins repeated fields.
+function parseAllHeaderSources(value: string | null | undefined): ParsedDirectiveSource[] {
+	const sources: ParsedDirectiveSource[] = [];
+	for (const line of value?.split(/\r?\n/) ?? []) {
+		let agent = '*';
+		for (const part of line.split(',')) {
+			const prefix = /^\s*([\w*-]+)\s*:\s*/.exec(part);
+			const name = prefix?.[1]?.toLowerCase();
+			const scoped = Boolean(name && !name.startsWith('max-') && name !== 'unavailable_after');
+			if (scoped && name) {
+				agent = name;
+			}
+			const tokens = tokenizeDirectives(scoped && prefix ? part.slice(prefix[0].length) : part);
+			if (tokens.size) {
+				sources.push({
+					agent,
+					tokens,
+					source: 'X-Robots-Tag HTTP header' + (agent === '*' ? '' : ' (' + agent + ')')
+				});
 			}
 		}
-		for (const tok of tokenizeDirectives(trimmed)) {
-			result.add(tok);
-		}
 	}
+	return sources;
+}
 
-	return result;
+function headerSources(value: string | null | undefined): ParsedDirectiveSource[] {
+	return parseAllHeaderSources(value).filter((source) => SEARCH_BOT_NAMES.has(source.agent));
+}
+
+function appliesTo(source: ParsedDirectiveSource, bot: string): boolean {
+	return ['*', 'all', 'robots', bot].includes(source.agent);
+}
+
+export function headerHasGoogleNoindex(value: string | null | undefined): boolean {
+	return headerSources(value).some((s) => appliesTo(s, 'googlebot') && s.tokens.has('noindex'));
+}
+
+export function hasMetaRobotsNoindex(directives: readonly string[]): boolean {
+	return directives.some((raw) => tokenizeDirectives(raw).has('noindex'));
 }
 
 export function parseBlockedAiCrawlersFromPage(data: PageSEOData): string[] {
 	const blocked = new Set<string>();
 	const lowerToCanonical = new Map(AI_CRAWLER_BOTS.map((bot) => [bot.toLowerCase(), bot]));
 
-	if (data.xRobotsTag) {
-		for (const line of data.xRobotsTag.split(/\n/)) {
-			const trimmed = line.trim();
-			const colonIdx = trimmed.indexOf(':');
-			if (colonIdx > 0) {
-				const botKey = trimmed.slice(0, colonIdx).trim().toLowerCase();
-				const canonicalBot = lowerToCanonical.get(botKey);
-				if (canonicalBot) {
-					const tokens = tokenizeDirectives(trimmed.slice(colonIdx + 1));
-					if (tokens.has('noindex') || tokens.has('noai') || tokens.has('nosnippet')) {
-						blocked.add(canonicalBot);
-					}
-				}
-			}
+	for (const source of parseAllHeaderSources(data.xRobotsTag)) {
+		const canonicalBot = lowerToCanonical.get(source.agent);
+		if (
+			canonicalBot &&
+			(source.tokens.has('noindex') || source.tokens.has('noai') || source.tokens.has('nosnippet'))
+		) {
+			blocked.add(canonicalBot);
 		}
 	}
 
@@ -120,48 +118,30 @@ export function parseBlockedAiCrawlersFromPage(data: PageSEOData): string[] {
 }
 
 function collectSearchRobotsSources(data: PageSEOData): ParsedDirectiveSource[] {
-	const sources: ParsedDirectiveSource[] = [];
-
-	if (data.metaRobotsTags && data.metaRobotsTags.length > 0) {
-		for (const tag of data.metaRobotsTags) {
-			if (SEARCH_BOT_NAMES.has(tag.name.toLowerCase())) {
-				sources.push({
-					source: `<meta name="${tag.name}">`,
-					tokens: tokenizeDirectives(tag.content),
-					tag
-				});
-			}
-		}
-	} else {
-		if (data.robots) {
-			sources.push({ source: '<meta name="robots">', tokens: tokenizeDirectives(data.robots) });
-		}
-		if (data.googlebot) {
-			sources.push({
-				source: '<meta name="googlebot">',
-				tokens: tokenizeDirectives(data.googlebot)
+	const sources = headerSources(data.xRobotsTag);
+	const tags: MetaRobotsTagData[] = data.metaRobotsTags?.length
+		? data.metaRobotsTags
+		: ['robots', 'googlebot', 'bingbot'].flatMap((name) => {
+				const content =
+					name === 'robots' ? data.robots : name === 'googlebot' ? data.googlebot : data.bingbot;
+				return content ? [{ name, content }] : [];
 			});
-		}
-		if (data.bingbot) {
-			sources.push({ source: '<meta name="bingbot">', tokens: tokenizeDirectives(data.bingbot) });
-		}
-	}
-
-	if (data.xRobotsTag) {
-		const headerTokens = parseXRobotsForSearchEngines(data.xRobotsTag);
-		if (headerTokens.size > 0) {
+	for (const tag of tags) {
+		const agent = tag.name.toLowerCase();
+		if (SEARCH_BOT_NAMES.has(agent)) {
 			sources.push({
-				source: 'X-Robots-Tag HTTP header',
-				tokens: headerTokens
+				agent,
+				source: `<meta name="${agent}">`,
+				tokens: tokenizeDirectives(tag.content),
+				tag
 			});
 		}
 	}
-
 	return sources;
 }
 
-export function isPageNoindex(data: PageSEOData): boolean {
-	return collectSearchRobotsSources(data).some((src) => src.tokens.has('noindex'));
+export function isPageNoindex(data: PageSEOData, bot = 'googlebot'): boolean {
+	return collectSearchRobotsSources(data).some((s) => appliesTo(s, bot) && s.tokens.has('noindex'));
 }
 
 export const INDEXING_CHECKS: SEOCheck[] = [
@@ -173,16 +153,18 @@ export const INDEXING_CHECKS: SEOCheck[] = [
 		helpUrl: 'https://developers.google.com/search/docs/crawling-indexing/block-indexing',
 		check: (data) => {
 			const sources = collectSearchRobotsSources(data);
-			const noindexSources = sources.filter((s) => s.tokens.has('noindex'));
+			const noindexSources = sources.filter(
+				(s) => appliesTo(s, 'googlebot') && s.tokens.has('noindex')
+			);
 			if (noindexSources.length > 0) {
 				const nodes = buildCheckNodes(
 					noindexSources.flatMap((s) => (s.tag ? [s.tag] : [])),
 					SEO_FIXES['noindex-detected']
 				);
-				const sourceNames = noindexSources.map((s) => s.source).join(', ');
+				const sourceNames = [...new Set(noindexSources.map((s) => s.source))].join(', ');
 				return {
 					passed: false,
-					message: `Page instructs search engines not to index it via ${sourceNames}. Remove "noindex" if this page should rank in search results.`,
+					message: `Page sends a noindex directive via ${sourceNames}. Remove "noindex" if this page should rank in search results.`,
 					details: {
 						sources: noindexSources.map((s) => s.source)
 					},
@@ -212,46 +194,32 @@ export const INDEXING_CHECKS: SEOCheck[] = [
 				return null;
 			}
 
-			const allTokens = new Set<string>();
-			for (const src of sources) {
-				for (const tok of src.tokens) {
-					allTokens.add(tok);
-				}
-			}
-
 			const conflicts: string[] = [];
-			if (allTokens.has('index') && allTokens.has('noindex')) {
-				const metaSources = sources.filter((s) => s.source.startsWith('<meta'));
-				const headerSource = sources.find((s) => s.source.startsWith('X-Robots-Tag'));
-				if (
-					headerSource &&
-					metaSources.length > 0 &&
-					((headerSource.tokens.has('noindex') && metaSources.some((m) => m.tokens.has('index'))) ||
-						(headerSource.tokens.has('index') && metaSources.some((m) => m.tokens.has('noindex'))))
-				) {
-					conflicts.push('<meta> robots conflicts with X-Robots-Tag header (index vs noindex)');
-				} else {
-					conflicts.push('both "index" and "noindex" are specified');
+			const seenConflictPairs = new Set<string>();
+			const isUnscoped = (agent: string): boolean => ['*', 'all', 'robots'].includes(agent);
+			const specificAgents = new Set(
+				sources.map((s) => s.agent).filter((agent) => !isUnscoped(agent))
+			);
+			const agents = new Set(['googlebot', 'bingbot', ...specificAgents]);
+			for (const agent of agents) {
+				const applicable = sources.filter((s) => appliesTo(s, agent));
+				for (const positive of ['index', 'follow']) {
+					const negative = 'no' + positive;
+					const yes = applicable.find((s) => s.tokens.has(positive));
+					const no = applicable.find((s) => s.tokens.has(negative));
+					if (yes && no) {
+						const bothUnscoped = isUnscoped(yes.agent) && isUnscoped(no.agent);
+						const label = bothUnscoped ? 'robots' : agent;
+						const key = `${label}|${positive}|${yes.source}|${no.source}`;
+						if (!seenConflictPairs.has(key)) {
+							seenConflictPairs.add(key);
+							conflicts.push(
+								`${label}: ${positive} via ${yes.source} vs ${negative} via ${no.source}`
+							);
+						}
+					}
 				}
 			}
-
-			if (allTokens.has('follow') && allTokens.has('nofollow')) {
-				const metaSources = sources.filter((s) => s.source.startsWith('<meta'));
-				const headerSource = sources.find((s) => s.source.startsWith('X-Robots-Tag'));
-				if (
-					headerSource &&
-					metaSources.length > 0 &&
-					((headerSource.tokens.has('nofollow') &&
-						metaSources.some((m) => m.tokens.has('follow'))) ||
-						(headerSource.tokens.has('follow') &&
-							metaSources.some((m) => m.tokens.has('nofollow'))))
-				) {
-					conflicts.push('<meta> robots conflicts with X-Robots-Tag header (follow vs nofollow)');
-				} else {
-					conflicts.push('both "follow" and "nofollow" are specified');
-				}
-			}
-
 			if (conflicts.length > 0) {
 				const nodes = buildCheckNodes(
 					sources.flatMap((s) => (s.tag ? [s.tag] : [])),

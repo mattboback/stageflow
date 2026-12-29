@@ -158,6 +158,47 @@ describe('target validation', () => {
 		);
 	});
 
+	it.each([
+		['IPv4-compatible IPv6 loopback ::7f00:1', 'http://[::7f00:1]/'],
+		['IPv4-translated IPv6 ::ffff:0:7f00:1', 'http://[::ffff:0:7f00:1]/'],
+		['NAT64 metadata 64:ff9b::169.254.169.254', 'http://[64:ff9b::a9fe:a9fe]/'],
+		['local NAT64 64:ff9b:1::1', 'http://[64:ff9b:1::1]/'],
+		['6to4 loopback 2002:7f00:1::', 'http://[2002:7f00:1::]/'],
+		['Teredo 2001::1', 'http://[2001::1]/'],
+		['unspecified ::', 'http://[::]/']
+	])('blocks IPv6 transition/compat address %s', async (_label, targetURL) => {
+		delete process.env.ALLOW_PRIVATE_TARGETS;
+		await expect(validateRuntimeTargetURL(targetURL)).rejects.toBeInstanceOf(BlockedTargetError);
+	});
+
+	it('strips IPv6 %zone suffixes from resolved addresses and keeps ::1 allowed under ALLOW_PRIVATE_TARGETS while blocking ::7f00:1', async () => {
+		const previous = process.env.ALLOW_PRIVATE_TARGETS;
+		process.env.ALLOW_PRIVATE_TARGETS = 'true';
+
+		try {
+			await expect(
+				validateRuntimeTargetURL(
+					'https://scoped.example',
+					staticResolver({ 'scoped.example': ['fe80::1%eth0'] })
+				)
+			).rejects.toBeInstanceOf(BlockedTargetError);
+
+			await expect(validateRuntimeTargetURL('http://[::1]/')).resolves.toBeUndefined();
+			await expect(validateRuntimeTargetURL('http://[::7f00:1]/')).rejects.toBeInstanceOf(
+				BlockedTargetError
+			);
+			await expect(validateRuntimeTargetURL('http://[::]/')).rejects.toBeInstanceOf(
+				BlockedTargetError
+			);
+		} finally {
+			if (previous === undefined) {
+				delete process.env.ALLOW_PRIVATE_TARGETS;
+			} else {
+				process.env.ALLOW_PRIVATE_TARGETS = previous;
+			}
+		}
+	});
+
 	it('allows only the exact local static origin from provenance policy', async () => {
 		delete process.env.ALLOW_PRIVATE_TARGETS;
 

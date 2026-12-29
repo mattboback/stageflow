@@ -648,8 +648,11 @@ export const MARKETING_SEO_CHECKS: MarketingCheck[] = [
 		howToFix:
 			'Remove loading="lazy" from above-the-fold hero images and add fetchpriority="high" (or a matching <link rel="preload" as="image">) to the primary LCP hero image.',
 		check: (data) => {
+			const foldHeight =
+				data.viewportHeight !== undefined && data.viewportHeight > 0 ? data.viewportHeight : 720;
 			const heroImages = data.images.filter(
-				(img) => img.isVisible && img.rectTop < 720 && img.rectWidth >= 200 && img.rectHeight >= 120
+				(img) =>
+					img.isVisible && img.rectTop < foldHeight && img.rectWidth >= 200 && img.rectHeight >= 120
 			);
 			if (heroImages.length === 0) {
 				return null;

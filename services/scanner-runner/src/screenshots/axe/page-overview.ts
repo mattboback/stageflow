@@ -58,8 +58,10 @@ export function collectPageOverviewTargets(
 		const severity = normalizeSeverity(violation.impact, 'minor');
 		const nodes = (violation.nodes ?? []).slice(0, maxNodesPerViolation);
 
-		const primarySelectorRaw = nodes[0]?.target?.[0];
-		const primarySelector = typeof primarySelectorRaw === 'string' ? primarySelectorRaw : '';
+		const firstTarget = (nodes[0]?.target ?? [])
+			.map((t) => (typeof t === 'string' ? t.trim() : String(t).trim()))
+			.filter((t) => t.length > 0);
+		const primarySelector = firstTarget.length > 1 ? firstTarget.join(' ') : (firstTarget[0] ?? '');
 
 		const issueId = issueFingerprint(scanner, ruleId, pageId, primarySelector);
 

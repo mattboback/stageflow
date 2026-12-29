@@ -120,4 +120,42 @@ describe('followValidatedRedirects', () => {
 		expect(result.finalURL).toBe('https://allowed.example/a');
 		expect(result.redirects).toEqual([]);
 	});
+
+	it('calls onDiscard for every intermediate redirect response and overflowing hop, but not the final response', async () => {
+		const { request } = scriptedTransport([
+			{ status: 302, location: 'https://allowed.example/b' },
+			{ status: 301, location: 'https://allowed.example/c' },
+			{ status: 200 }
+		]);
+		const discarded: number[] = [];
+
+		const result = await followValidatedRedirects('https://allowed.example/a', policy, request, {
+			onDiscard: (resp) => {
+				discarded.push(resp.id);
+			}
+		});
+
+		expect(result.response.id).toBe(2);
+		expect(discarded).toEqual([0, 1]);
+
+		// Also discards the overflowing hop when MAX_VALIDATED_REDIRECTS is exceeded
+		const overflowDiscarded: string[] = [];
+		const loopRequest = vi.fn((url: string): Promise<RedirectHop<{ url: string }>> =>
+			Promise.resolve({
+				response: { url },
+				status: 302,
+				location: url.endsWith('/a') ? 'https://allowed.example/b' : 'https://allowed.example/a'
+			})
+		);
+
+		await expect(
+			followValidatedRedirects('https://allowed.example/a', policy, loopRequest, {
+				onDiscard: (resp) => {
+					overflowDiscarded.push(resp.url);
+				}
+			})
+		).rejects.toThrow(/Too many redirects/);
+
+		expect(overflowDiscarded).toHaveLength(MAX_VALIDATED_REDIRECTS + 1);
+	});
 });

@@ -1,17 +1,27 @@
 import { isIP } from 'node:net';
 import type { RuleEvaluation } from '@stageflow/contracts-report';
-import { followValidatedRedirects, isRedirectStatus } from '../../../core/redirect-guard';
+import { isRedirectStatus } from '../../../core/redirect-guard';
 import {
-	BlockedTargetError,
 	type TargetValidationPolicy,
 	validateTargetURLForPolicy
 } from '../../../core/target-validation';
 import type { Provenance } from '../../../core/types';
 import { SEO_FIXES } from '../fix-guidance';
 import { escapeHtmlAttr, htmlRemediation, normalizeUrlForComparison } from '../remediation';
+import {
+	decodeXmlText,
+	fetchBoundedResource,
+	type FetchedBoundedResource
+} from '../shared/crawler-http';
 import type { SiteIconTagData } from '../types';
 import type { CrossPagePageContext } from './cross-page';
-import { AI_CRAWLER_BOTS, isPageNoindex, parseBlockedAiCrawlersFromPage } from './indexing';
+import { parseHtmlHeadSignals } from './head-signals';
+import {
+	AI_CRAWLER_BOTS,
+	headerHasGoogleNoindex,
+	isPageNoindex,
+	parseBlockedAiCrawlersFromPage
+} from './indexing';
 
 const CRAWLER_FILE_TIMEOUT_MS = 5_000;
 const ORIGIN_CANONICAL_TIMEOUT_MS = 4_000;
@@ -22,15 +32,7 @@ const MAX_LLMS_LINK_PROBE_BYTES = 64 * 1024;
 const MAX_SITEMAP_BYTES = 5 * 1024 * 1024;
 const USER_AGENT = 'Stageflow-SEO/1.0';
 
-interface FetchedCrawlerFile {
-	url: string;
-	status: number | null;
-	contentType: string;
-	xRobotsTag?: string | null;
-	body: string;
-	exceededLimit: boolean;
-	error: string | null;
-}
+type FetchedCrawlerFile = FetchedBoundedResource;
 
 interface RobotsRule {
 	allow: boolean;
@@ -80,7 +82,11 @@ export function parseRobotsTxt(rawBody: string): ParsedRobotsResult {
 	for (const [idx, rawLine] of lines.entries()) {
 		const withoutComment = rawLine.split('#')[0]?.trim() ?? '';
 		if (!withoutComment) {
-			lastWasUserAgent = false;
+			// Comment lines do not end a User-agent group; blank lines only separate
+			// groups after at least one rule has been seen (RFC 9309 §2.2.1).
+			if (rawLine.trim().length === 0 && currentGroup && currentGroup.rules.length > 0) {
+				lastWasUserAgent = false;
+			}
 			continue;
 		}
 
@@ -145,9 +151,43 @@ function matchesRobotsPattern(pathAndQuery: string, pattern: string): boolean {
 	}
 	const anchoredEnd = pattern.endsWith('$');
 	const rawCore = anchoredEnd ? pattern.slice(0, -1) : pattern;
-	const escaped = rawCore.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*');
-	const regex = new RegExp(`^${escaped}${anchoredEnd ? '$' : ''}`);
-	return regex.test(pathAndQuery);
+	const segments = rawCore.split('*');
+
+	if (segments.length === 1) {
+		const literal = segments[0] ?? '';
+		return anchoredEnd ? pathAndQuery === literal : pathAndQuery.startsWith(literal);
+	}
+
+	const first = segments[0] ?? '';
+	if (first.length > 0 && !pathAndQuery.startsWith(first)) {
+		return false;
+	}
+
+	let cursor = first.length;
+	const lastIdx = segments.length - 1;
+	for (let i = 1; i < lastIdx; i++) {
+		const part = segments[i] ?? '';
+		if (part.length === 0) {
+			continue;
+		}
+		const found = pathAndQuery.indexOf(part, cursor);
+		if (found === -1) {
+			return false;
+		}
+		cursor = found + part.length;
+	}
+
+	const last = segments[lastIdx] ?? '';
+	if (anchoredEnd) {
+		if (last.length === 0) {
+			return true;
+		}
+		return pathAndQuery.length - cursor >= last.length && pathAndQuery.endsWith(last);
+	}
+	if (last.length === 0) {
+		return true;
+	}
+	return pathAndQuery.includes(last, cursor);
 }
 
 export function isPathAllowedByRobots(
@@ -155,16 +195,20 @@ export function isPathAllowedByRobots(
 	botName: string,
 	groups: ParsedRobotsGroup[]
 ): boolean {
+	return matchingRobotsRule(pathAndQuery, botName, groups)?.allow ?? true;
+}
+
+function matchingRobotsRule(
+	pathAndQuery: string,
+	botName: string,
+	groups: ParsedRobotsGroup[]
+): RobotsRule | undefined {
 	const lowerBot = botName.toLowerCase();
 	const specificGroups = groups.filter((g) => g.agents.includes(lowerBot));
 	const applicableGroups =
 		specificGroups.length > 0 ? specificGroups : groups.filter((g) => g.agents.includes('*'));
 
-	if (applicableGroups.length === 0) {
-		return true;
-	}
-
-	let bestMatch: { length: number; allow: boolean } | null = null;
+	let bestMatch: RobotsRule | undefined;
 	for (const group of applicableGroups) {
 		for (const rule of group.rules) {
 			if (!rule.pattern) {
@@ -172,14 +216,18 @@ export function isPathAllowedByRobots(
 			}
 			if (matchesRobotsPattern(pathAndQuery, rule.pattern)) {
 				const len = rule.pattern.length;
-				if (!bestMatch || len > bestMatch.length || (len === bestMatch.length && rule.allow)) {
-					bestMatch = { length: len, allow: rule.allow };
+				if (
+					!bestMatch ||
+					len > bestMatch.pattern.length ||
+					(len === bestMatch.pattern.length && rule.allow)
+				) {
+					bestMatch = rule;
 				}
 			}
 		}
 	}
 
-	return bestMatch ? bestMatch.allow : true;
+	return bestMatch;
 }
 
 export interface ParsedSitemapResult {
@@ -213,15 +261,6 @@ function isValidW3CDate(raw: string): boolean {
 	return day <= maxDays;
 }
 
-function decodeXmlEntities(value: string): string {
-	return value
-		.replaceAll('&amp;', '&')
-		.replaceAll('&lt;', '<')
-		.replaceAll('&gt;', '>')
-		.replaceAll('&quot;', '"')
-		.replaceAll('&apos;', "'");
-}
-
 function collectUrlsetEntries(withoutComments: string, errors: string[]): string[] {
 	const urls: string[] = [];
 	const urlBlockRegex = /<(?:\w+:)?url\b[^>]*>([\s\S]*?)<\/(?:\w+:)?url>/g;
@@ -229,7 +268,7 @@ function collectUrlsetEntries(withoutComments: string, errors: string[]): string
 	while ((blockMatch = urlBlockRegex.exec(withoutComments)) !== null) {
 		const block = blockMatch[1] ?? '';
 		const locMatch = /<(?:\w+:)?loc\b[^>]*>([\s\S]*?)<\/(?:\w+:)?loc>/.exec(block);
-		const rawLoc = locMatch?.[1] ? decodeXmlEntities(locMatch[1].trim()) : '';
+		const rawLoc = locMatch?.[1] ? decodeXmlText(locMatch[1]) : '';
 		if (!rawLoc) {
 			errors.push('<url> entry is missing <loc>');
 		} else if (!/^https?:\/\//i.test(rawLoc)) {
@@ -244,7 +283,7 @@ function collectUrlsetEntries(withoutComments: string, errors: string[]): string
 		}
 
 		const lastmodMatch = /<(?:\w+:)?lastmod\b[^>]*>([\s\S]*?)<\/(?:\w+:)?lastmod>/.exec(block);
-		const rawLastmod = lastmodMatch?.[1]?.trim() ?? '';
+		const rawLastmod = lastmodMatch?.[1] ? decodeXmlText(lastmodMatch[1]) : '';
 		if (rawLastmod && !isValidW3CDate(rawLastmod)) {
 			errors.push(
 				`invalid <lastmod> date "${rawLastmod.slice(0, 40)}" (expected ISO-8601 YYYY-MM-DD)`
@@ -261,14 +300,14 @@ function collectSitemapIndexEntries(withoutComments: string, errors: string[]): 
 	while ((blockMatch = smBlockRegex.exec(withoutComments)) !== null) {
 		const block = blockMatch[1] ?? '';
 		const locMatch = /<(?:\w+:)?loc\b[^>]*>([\s\S]*?)<\/(?:\w+:)?loc>/.exec(block);
-		const rawLoc = locMatch?.[1] ? decodeXmlEntities(locMatch[1].trim()) : '';
+		const rawLoc = locMatch?.[1] ? decodeXmlText(locMatch[1]) : '';
 		if (!rawLoc || !/^https?:\/\//i.test(rawLoc)) {
 			errors.push(`invalid <sitemap><loc> "${rawLoc.slice(0, 80)}"`);
 		} else {
 			childSitemaps.push(rawLoc);
 		}
 		const lastmodMatch = /<(?:\w+:)?lastmod\b[^>]*>([\s\S]*?)<\/(?:\w+:)?lastmod>/.exec(block);
-		const rawLastmod = lastmodMatch?.[1]?.trim() ?? '';
+		const rawLastmod = lastmodMatch?.[1] ? decodeXmlText(lastmodMatch[1]) : '';
 		if (rawLastmod && !isValidW3CDate(rawLastmod)) {
 			errors.push(`invalid <lastmod> date "${rawLastmod.slice(0, 40)}"`);
 		}
@@ -387,102 +426,23 @@ export function validateLlmsTxt(rawBody: string): string[] {
 async function fetchBoundedFile(
 	url: string,
 	maxBytes: number,
-	targetValidationPolicy: TargetValidationPolicy
-): Promise<FetchedCrawlerFile> {
-	const controller = new AbortController();
-	const timer = setTimeout(() => {
-		controller.abort();
-	}, CRAWLER_FILE_TIMEOUT_MS);
-
-	try {
-		const { response, finalURL } = await followValidatedRedirects<Response>(
-			url,
-			targetValidationPolicy,
-			async (hopUrl) => {
-				const resp = await fetch(hopUrl, {
-					method: 'GET',
-					redirect: 'manual',
-					signal: controller.signal,
-					headers: { 'User-Agent': USER_AGENT }
-				});
-				return {
-					response: resp,
-					status: resp.status,
-					location: resp.headers.get('location')
-				};
-			}
-		);
-
-		const contentType = response.headers.get('content-type') ?? '';
-		const xRobotsTag = response.headers.get('x-robots-tag');
-		const reader = response.body?.getReader();
-		if (!reader) {
-			const fallbackText =
-				typeof response.text === 'function' ? await response.text().catch(() => '') : '';
-			const byteLen = Buffer.byteLength(fallbackText, 'utf8');
-			return {
-				url: finalURL,
-				status: response.status,
-				contentType,
-				xRobotsTag,
-				body: byteLen > maxBytes ? fallbackText.slice(0, maxBytes) : fallbackText,
-				exceededLimit: byteLen > maxBytes,
-				error: null
-			};
-		}
-
-		const chunks: Uint8Array[] = [];
-		let total = 0;
-		let exceededLimit = false;
-		try {
-			for (;;) {
-				const { done, value } = await reader.read();
-				if (done) {
-					break;
-				}
-				if (total + value.byteLength > maxBytes) {
-					exceededLimit = true;
-					await reader.cancel().catch(() => undefined);
-					break;
-				}
-				chunks.push(value);
-				total += value.byteLength;
-			}
-		} finally {
-			reader.releaseLock();
-		}
-
-		return {
-			url: finalURL,
-			status: response.status,
-			contentType,
-			xRobotsTag,
-			body: Buffer.concat(chunks).toString('utf8'),
-			exceededLimit,
-			error: null
-		};
-	} catch (err) {
-		if (err instanceof BlockedTargetError) {
-			return {
-				url,
-				status: null,
-				contentType: '',
-				body: '',
-				exceededLimit: false,
-				error: err.message
-			};
-		}
-		return {
-			url,
-			status: null,
-			contentType: '',
-			body: '',
-			exceededLimit: false,
-			error: err instanceof Error ? err.message : String(err)
-		};
-	} finally {
-		clearTimeout(timer);
+	targetValidationPolicy: TargetValidationPolicy,
+	options?: {
+		allowGzipDecompress?: boolean;
+		sharedCache?: Map<string, Promise<FetchedCrawlerFile>>;
 	}
+): Promise<FetchedCrawlerFile> {
+	return fetchBoundedResource({
+		url,
+		maxBytes,
+		timeoutMs: CRAWLER_FILE_TIMEOUT_MS,
+		userAgent: USER_AGENT,
+		targetValidationPolicy,
+		...(options?.allowGzipDecompress !== undefined
+			? { allowGzipDecompress: options.allowGzipDecompress }
+			: {}),
+		...(options?.sharedCache !== undefined ? { sharedCache: options.sharedCache } : {})
+	});
 }
 
 function upsertRuleOutcome(
@@ -639,7 +599,7 @@ function evaluateRobotsForOrigin(params: {
 
 	const blocksWildcard = !isPathAllowedByRobots('/', '*', parsedRobots.groups);
 	const blocksGooglebot = !isPathAllowedByRobots('/', 'googlebot', parsedRobots.groups);
-	if (blocksWildcard || blocksGooglebot) {
+	if (blocksGooglebot) {
 		upsertRuleOutcome(anchorRules, robotsBlocksIndexingRule, 'fail');
 		anchor.pageResult.issues.push({
 			id: robotsBlocksIndexingRule,
@@ -647,8 +607,8 @@ function evaluateRobotsForOrigin(params: {
 			severity: 'serious',
 			category: 'crawler-files',
 			scope: 'origin',
-			title: 'robots.txt Blocks Search Crawling (Disallow: /)',
-			description: `${origin}/robots.txt disallows crawling "/" for ${blocksGooglebot && !blocksWildcard ? 'Googlebot' : 'all search engines (*)'}.`,
+			title: 'robots.txt Blocks Googlebot on the Homepage',
+			description: `${origin}/robots.txt disallows crawling "/" for Googlebot.`,
 			helpUrl: 'https://developers.google.com/search/docs/crawling-indexing/robots/intro',
 			...(SEO_FIXES['robots-blocks-indexing']
 				? { howToFix: SEO_FIXES['robots-blocks-indexing'] }
@@ -657,8 +617,8 @@ function evaluateRobotsForOrigin(params: {
 				summary:
 					SEO_FIXES['robots-blocks-indexing'] ?? 'Allow search engine crawlers in /robots.txt.',
 				language: 'text',
-				beforeCode: 'User-agent: *\nDisallow: /',
-				afterCode: 'User-agent: *\nAllow: /'
+				beforeCode: `Disallow: ${matchingRobotsRule('/', 'googlebot', parsedRobots.groups)?.pattern ?? '/'}`,
+				afterCode: 'User-agent: Googlebot\nAllow: /'
 			}),
 			metadata: { blocksWildcard, blocksGooglebot }
 		});
@@ -671,7 +631,8 @@ function evaluateRobotsForOrigin(params: {
 
 async function collectSitemapLocsAndErrors(
 	sitemapFiles: FetchedCrawlerFile[],
-	targetValidationPolicy: TargetValidationPolicy
+	targetValidationPolicy: TargetValidationPolicy,
+	sharedCrawlerFileCache?: Map<string, Promise<FetchedCrawlerFile>>
 ): Promise<{ sitemapErrors: string[]; collectedLocUrls: string[]; hasCompleteUrlset: boolean }> {
 	const sitemapErrors: string[] = [];
 	const collectedLocUrls: string[] = [];
@@ -715,12 +676,16 @@ async function collectSitemapLocsAndErrors(
 				hasCompleteUrlset = false;
 			}
 			const children = await Promise.all(
-				parsedSm.childSitemaps
-					.slice(0, 3)
-					.map((u) => fetchBoundedFile(u, MAX_SITEMAP_BYTES, targetValidationPolicy))
+				parsedSm.childSitemaps.slice(0, 3).map((u) =>
+					fetchBoundedFile(u, MAX_SITEMAP_BYTES, targetValidationPolicy, {
+						allowGzipDecompress: true,
+						...(sharedCrawlerFileCache ? { sharedCache: sharedCrawlerFileCache } : {})
+					})
+				)
 			);
 			for (const child of children) {
 				if (
+					child.error ||
 					child.status !== 200 ||
 					child.exceededLimit ||
 					looksLikeHtmlDocument(child.contentType, child.body)
@@ -731,6 +696,8 @@ async function collectSitemapLocsAndErrors(
 				const parsedChild = validateAndParseSitemapXml(child.body);
 				if (parsedChild.valid && parsedChild.kind === 'urlset') {
 					collectedLocUrls.push(...parsedChild.urls);
+				} else {
+					hasCompleteUrlset = false;
 				}
 			}
 		}
@@ -844,6 +811,7 @@ async function evaluateSitemapsForOrigin(params: {
 	anchorRules: RuleEvaluation[];
 	scannerName: string;
 	targetValidationPolicy: TargetValidationPolicy;
+	sharedCrawlerFileCache?: Map<string, Promise<FetchedCrawlerFile>>;
 }): Promise<void> {
 	const {
 		origin,
@@ -854,7 +822,8 @@ async function evaluateSitemapsForOrigin(params: {
 		anchor,
 		anchorRules,
 		scannerName,
-		targetValidationPolicy
+		targetValidationPolicy,
+		sharedCrawlerFileCache
 	} = params;
 	const sitemapInvalidRule = `${scannerName}-sitemap-invalid`;
 	const sitemapDirtyRule = `${scannerName}-sitemap-dirty-urls`;
@@ -866,7 +835,10 @@ async function evaluateSitemapsForOrigin(params: {
 					declaredSitemaps.map((smUrl) =>
 						smUrl === `${origin}/sitemap.xml`
 							? Promise.resolve(defaultSitemapFile)
-							: fetchBoundedFile(smUrl, MAX_SITEMAP_BYTES, targetValidationPolicy)
+							: fetchBoundedFile(smUrl, MAX_SITEMAP_BYTES, targetValidationPolicy, {
+									allowGzipDecompress: true,
+									...(sharedCrawlerFileCache ? { sharedCache: sharedCrawlerFileCache } : {})
+								})
 					)
 				)
 			: [defaultSitemapFile];
@@ -880,7 +852,8 @@ async function evaluateSitemapsForOrigin(params: {
 
 	const { sitemapErrors, collectedLocUrls, hasCompleteUrlset } = await collectSitemapLocsAndErrors(
 		sitemapFiles,
-		targetValidationPolicy
+		targetValidationPolicy,
+		sharedCrawlerFileCache
 	);
 
 	if (sitemapErrors.length > 0) {
@@ -932,10 +905,36 @@ async function evaluateSitemapsForOrigin(params: {
 	}
 
 	const missingCanonicalPages =
-		hasCompleteUrlset && process.env.SCAN_PURPOSE !== 'verification'
+		hasCompleteUrlset &&
+		(parsedRobots?.sitemaps.length ?? 0) <= declaredSitemaps.length &&
+		process.env.SCAN_PURPOSE !== 'verification'
 			? findMissingIndexableCanonicalPages(originPages, sitemapNormSet, parsedRobots)
 			: [];
 
+	const gaps = new Set(missingCanonicalPages);
+	for (const { pageResult: page } of originPages) {
+		const norm = normalizeUrlForComparison(page.url);
+		const normFinal =
+			page.finalUrl && page.finalUrl.length > 0 ? normalizeUrlForComparison(page.finalUrl) : null;
+		if (!norm && !normFinal) {
+			continue;
+		}
+		const seo = (page.seo ??= {});
+		const isListed =
+			(norm !== null && sitemapNormSet.has(norm)) ||
+			(normFinal !== null && sitemapNormSet.has(normFinal));
+		if (isListed) {
+			seo.inSitemap = true;
+		} else if (
+			hasCompleteUrlset &&
+			(parsedRobots?.sitemaps.length ?? 0) <= declaredSitemaps.length
+		) {
+			seo.inSitemap = false;
+		}
+		if (gaps.has(page.url)) {
+			seo.sitemapGap = true;
+		}
+	}
 	if (dirtyEntries.length > 0 || missingCanonicalPages.length > 0) {
 		upsertRuleOutcome(anchorRules, sitemapDirtyRule, 'fail');
 		const parts: string[] = [];
@@ -1525,24 +1524,10 @@ export function extractLlmsMarkdownLinks(rawBody: string): { label: string; targ
 }
 
 function probedHtmlOrHeaderHasNoindex(probed: FetchedCrawlerFile): boolean {
-	if (probed.xRobotsTag && /\b(?:noindex|none)\b/i.test(probed.xRobotsTag)) {
-		const lower = probed.xRobotsTag.toLowerCase();
-		// Ignore bot-scoped noindex directed only at an AI crawler rather than search/all
-		if (!/^(?:gptbot|claudebot|google-extended|perplexitybot|ccbot)\s*:/i.test(lower.trim())) {
-			return true;
-		}
-	}
-	const metaMatch =
-		/<meta\b[^>]*\bname\s*=\s*["']?(?:robots|googlebot)["']?[^>]*\bcontent\s*=\s*["']([^"']+)["'][^>]*>/i.exec(
-			probed.body
-		) ??
-		/<meta\b[^>]*\bcontent\s*=\s*["']([^"']+)["'][^>]*\bname\s*=\s*["']?(?:robots|googlebot)["']?[^>]*>/i.exec(
-			probed.body
-		);
-	if (metaMatch?.[1] && /\b(?:noindex|none)\b/i.test(metaMatch[1])) {
+	if (headerHasGoogleNoindex(probed.xRobotsTag)) {
 		return true;
 	}
-	return false;
+	return parseHtmlHeadSignals(probed.body).hasNoindexMeta;
 }
 
 async function runWithConcurrency<T, R>(
@@ -1920,13 +1905,72 @@ async function evaluateLlmsTxtLinksAndCoverageForOrigin(params: {
 	}
 }
 
+function recordCrawlAccess(
+	pages: CrossPagePageContext[],
+	robots: ParsedRobotsResult | null,
+	file: FetchedCrawlerFile,
+	scanner: string,
+	isStaticMode: boolean
+) {
+	const ruleId = scanner + '-robots-path-blocked';
+	if (isStaticMode && !robots && file.status !== 200) {
+		for (const { pageResult: page } of pages) {
+			const rules = (page.rules ??= []);
+			upsertRuleOutcome(rules, ruleId, 'inapplicable');
+		}
+		return;
+	}
+	const groups = robots?.groups ?? (file.status === 404 || file.status === 410 ? [] : null);
+	const root = groups && matchingRobotsRule('/', 'googlebot', groups);
+	for (const { pageResult: page } of pages) {
+		const snapshot = (page.seo ??= {});
+		const rules = (page.rules ??= []);
+		if (!groups) {
+			upsertRuleOutcome(rules, ruleId, 'incomplete');
+			(snapshot.coverageNotes ??= []).push('Could not verify crawl access from robots.txt.');
+			continue;
+		}
+		const rawUrl = page.finalUrl && page.finalUrl.length > 0 ? page.finalUrl : page.url;
+		let url: URL;
+		try {
+			url = new URL(rawUrl);
+		} catch {
+			upsertRuleOutcome(rules, ruleId, 'incomplete');
+			continue;
+		}
+		const path = url.pathname + url.search;
+		const match = matchingRobotsRule(path, 'googlebot', groups);
+		snapshot.googlebotAllowed = match?.allow ?? true;
+		// The existing homepage finding already describes this exact directive.
+		if (!match || match.allow || match === root) {
+			upsertRuleOutcome(rules, ruleId, match && !match.allow ? 'inapplicable' : 'pass');
+			continue;
+		}
+		upsertRuleOutcome(rules, ruleId, 'fail');
+		page.issues.push({
+			id: ruleId,
+			scanner,
+			severity: 'serious',
+			scope: 'page',
+			category: 'indexing',
+			title: 'Googlebot cannot crawl this path',
+			description: `The robots.txt rule Disallow: ${match.pattern} matches ${path}. Googlebot may miss page content and noindex directives.`,
+			howToFix:
+				'If this page should be crawled, narrow the matching Disallow rule or add a more specific Allow rule. Verify the URL after deployment.',
+			helpUrl: 'https://developers.google.com/crawling/docs/robots-txt/robots-txt-spec',
+			metadata: { pattern: match.pattern, bot: 'googlebot', path }
+		});
+	}
+}
+
 export async function evaluateOriginCrawlerFiles(params: {
 	provenance: Provenance;
 	pages: CrossPagePageContext[];
 	scannerName: string;
 	targetValidationPolicy: TargetValidationPolicy;
+	sharedCrawlerFileCache?: Map<string, Promise<FetchedCrawlerFile>>;
 }): Promise<void> {
-	const { provenance, pages, scannerName, targetValidationPolicy } = params;
+	const { provenance, pages, scannerName, targetValidationPolicy, sharedCrawlerFileCache } = params;
 	const successfulPages = pages.filter((p) => p.pageResult.success);
 	if (successfulPages.length === 0) {
 		return;
@@ -1961,9 +2005,16 @@ export async function evaluateOriginCrawlerFiles(params: {
 		const anchorRules = (anchor.pageResult.rules ??= []);
 
 		const [robotsFile, defaultSitemapFile, llmsFile] = await Promise.all([
-			fetchBoundedFile(`${origin}/robots.txt`, MAX_TEXT_FILE_BYTES, targetValidationPolicy),
-			fetchBoundedFile(`${origin}/sitemap.xml`, MAX_SITEMAP_BYTES, targetValidationPolicy),
-			fetchBoundedFile(`${origin}/llms.txt`, MAX_TEXT_FILE_BYTES, targetValidationPolicy)
+			fetchBoundedFile(`${origin}/robots.txt`, MAX_TEXT_FILE_BYTES, targetValidationPolicy, {
+				...(sharedCrawlerFileCache ? { sharedCache: sharedCrawlerFileCache } : {})
+			}),
+			fetchBoundedFile(`${origin}/sitemap.xml`, MAX_SITEMAP_BYTES, targetValidationPolicy, {
+				allowGzipDecompress: true,
+				...(sharedCrawlerFileCache ? { sharedCache: sharedCrawlerFileCache } : {})
+			}),
+			fetchBoundedFile(`${origin}/llms.txt`, MAX_TEXT_FILE_BYTES, targetValidationPolicy, {
+				...(sharedCrawlerFileCache ? { sharedCache: sharedCrawlerFileCache } : {})
+			})
 		]);
 
 		const parsedRobots = evaluateRobotsForOrigin({
@@ -1975,6 +2026,7 @@ export async function evaluateOriginCrawlerFiles(params: {
 			scannerName
 		});
 
+		recordCrawlAccess(originPages, parsedRobots, robotsFile, scannerName, isStaticMode);
 		await evaluateSitemapsForOrigin({
 			origin,
 			isStaticMode,
@@ -1984,7 +2036,8 @@ export async function evaluateOriginCrawlerFiles(params: {
 			anchor,
 			anchorRules,
 			scannerName,
-			targetValidationPolicy
+			targetValidationPolicy,
+			...(sharedCrawlerFileCache ? { sharedCrawlerFileCache } : {})
 		});
 
 		evaluateLlmsAndAiCrawlersForOrigin({

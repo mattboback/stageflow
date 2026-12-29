@@ -128,6 +128,63 @@ interface PageFragmentState {
 	crossPageFragments: FragmentLinkInfo[];
 }
 
+function isParameterFragment(raw: string): boolean {
+	return /^#?[a-zA-Z_][\w.-]*=/.test(raw);
+}
+
+function isTextFragment(raw: string): boolean {
+	return /^#?:~:/i.test(raw);
+}
+
+function isSpaHashRoute(raw: string): boolean {
+	return /^#?!?\//.test(raw);
+}
+
+function isUnverifiableClientFragment(raw: string): boolean {
+	return isParameterFragment(raw) || isSpaHashRoute(raw);
+}
+
+interface StoredCookie {
+	name: string;
+	value: string;
+	domain?: string;
+	path?: string;
+	secure?: boolean;
+	expires?: number;
+}
+
+function cookieMatchesUrl(cookie: StoredCookie, parsedUrl: URL, nowMs: number): boolean {
+	if (typeof cookie.expires === 'number' && cookie.expires > 0 && cookie.expires * 1000 <= nowMs) {
+		return false;
+	}
+	if (cookie.secure === true && parsedUrl.protocol !== 'https:') {
+		return false;
+	}
+	if (typeof cookie.domain === 'string' && cookie.domain.length > 0) {
+		const hostname = parsedUrl.hostname.toLowerCase();
+		const domain = cookie.domain.toLowerCase();
+		if (domain.startsWith('.')) {
+			const bare = domain.slice(1);
+			if (hostname !== bare && !hostname.endsWith(domain)) {
+				return false;
+			}
+		} else if (hostname !== domain) {
+			return false;
+		}
+	}
+	if (typeof cookie.path === 'string' && cookie.path.length > 0 && cookie.path !== '/') {
+		const pathname = parsedUrl.pathname || '/';
+		const cookiePath = cookie.path;
+		if (pathname !== cookiePath) {
+			const prefix = cookiePath.endsWith('/') ? cookiePath : `${cookiePath}/`;
+			if (!pathname.startsWith(prefix)) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
 function checkFragmentAgainstAnchors(
 	rawFragment: string,
 	anchorIds: ReadonlySet<string>
@@ -141,6 +198,7 @@ function checkFragmentAgainstAnchors(
 	}
 	const valid =
 		stripped === '' ||
+		isTextFragment(stripped) ||
 		stripped.toLowerCase() === 'top' ||
 		decoded.toLowerCase() === 'top' ||
 		anchorIds.has(stripped) ||
@@ -192,6 +250,8 @@ export class LinkCheckerScanner extends ScannerBase {
 
 	private readonly maxConcurrentRequests = 12;
 	private readonly maxConcurrentPerExternalOrigin = 3;
+	private readonly globalPool = new Semaphore(this.maxConcurrentRequests);
+	private readonly originPools = new Map<string, Semaphore>();
 	private readonly screenshotService = new AxeScreenshotService();
 	private linkCache = new Map<string, Promise<LinkCheckResult>>();
 	private readonly pageFragmentStateById = new Map<string, PageFragmentState>();
@@ -205,6 +265,7 @@ export class LinkCheckerScanner extends ScannerBase {
 
 	resetState(): void {
 		this.pageFragmentStateById.clear();
+		this.originPools.clear();
 		if (!this.externalCacheProvided) {
 			this.linkCache.clear();
 		}
@@ -213,6 +274,7 @@ export class LinkCheckerScanner extends ScannerBase {
 	protected override validateProvenance(provenance: Provenance): void {
 		super.validateProvenance(provenance);
 		this.pageFragmentStateById.clear();
+		this.originPools.clear();
 	}
 
 	async scanPage(
@@ -237,7 +299,14 @@ export class LinkCheckerScanner extends ScannerBase {
 			});
 
 			const anchorSet = new Set(anchorIds);
-			const samePageFragments = fragmentLinks.filter((f) => f.isSamePage);
+			// An application can consume #key=value or #/route as client/router state.
+			// Without a matching id, a DOM lookup cannot confirm success or failure.
+			const samePageFragments = fragmentLinks.filter(
+				(f) =>
+					f.isSamePage &&
+					(!isUnverifiableClientFragment(f.fragment) ||
+						checkFragmentAgainstAnchors(f.fragment, anchorSet).valid)
+			);
 			const crossPageFragments = fragmentLinks.filter((f) => !f.isSamePage);
 			const brokenSamePageFragments: BrokenFragmentOccurrence[] = [];
 
@@ -271,26 +340,26 @@ export class LinkCheckerScanner extends ScannerBase {
 				this.cacheJobId = context.config.jobId;
 			}
 
-			// Cache cookies once per origin on this page rather than per <a href>.
-			const originCookies = new Map<string, Promise<string>>();
-			const cookiesForURL: CookieProvider = (url) => {
+			// Snapshot the browser context cookie jar once per page and match per-URL
+			// (domain + path + secure) so path-scoped cookies (e.g. Path=/admin) are included.
+			let allCookiesPromise: Promise<StoredCookie[]> | null = null;
+			const cookiesForURL: CookieProvider = async (url) => {
 				if (typeof context.context.cookies !== 'function') {
-					return Promise.resolve('');
+					return '';
 				}
-				let originKey: string;
+				let parsedUrl: URL;
 				try {
-					originKey = new URL(url).origin;
+					parsedUrl = new URL(url);
 				} catch {
-					originKey = url;
+					return '';
 				}
-				let pending = originCookies.get(originKey);
-				if (!pending) {
-					pending = context.context
-						.cookies(originKey)
-						.then((cookies) => cookies.map(({ name, value }) => `${name}=${value}`).join('; '));
-					originCookies.set(originKey, pending);
-				}
-				return pending;
+				allCookiesPromise ??= context.context.cookies() as Promise<StoredCookie[]>;
+				const jar = await allCookiesPromise;
+				const nowMs = Date.now();
+				return jar
+					.filter((cookie) => cookieMatchesUrl(cookie, parsedUrl, nowMs))
+					.map(({ name, value }) => `${name}=${value}`)
+					.join('; ');
 			};
 
 			const results = await this.checkLinks(
@@ -588,7 +657,7 @@ export class LinkCheckerScanner extends ScannerBase {
 		const outcome: RuleEvaluation['outcome'] =
 			brokenFragments.length > 0
 				? 'fail'
-				: verifiedCount > 0
+				: verifiedCount > 0 && verifiedCount === totalFragmentLinks
 					? 'pass'
 					: totalFragmentLinks > 0
 						? 'incomplete'
@@ -716,8 +785,11 @@ export class LinkCheckerScanner extends ScannerBase {
 				if (!targetPageState) {
 					continue;
 				}
-				verifiedCrossPageCount += 1;
 				const check = checkFragmentAgainstAnchors(frag.fragment, targetPageState.anchorIds);
+				if (!check.valid && isUnverifiableClientFragment(frag.fragment)) {
+					continue;
+				}
+				verifiedCrossPageCount += 1;
 				if (!check.valid) {
 					brokenCrossPageFragments.push({
 						href: frag.href,
@@ -786,7 +858,7 @@ export class LinkCheckerScanner extends ScannerBase {
 			const cssPath = (el: Element): string => {
 				const parts: string[] = [];
 				let node: Element | null = el;
-				while (node?.nodeType === 1 && node !== document.body && parts.length < 6) {
+				while (node?.nodeType === 1 && node !== document.body && parts.length < 20) {
 					if (node.id) {
 						parts.unshift(`#${CSS.escape(node.id)}`);
 						break;
@@ -983,9 +1055,6 @@ export class LinkCheckerScanner extends ScannerBase {
 			return [];
 		}
 
-		const globalPool = new Semaphore(this.maxConcurrentRequests);
-		const originPools = new Map<string, Semaphore>();
-
 		const getOriginSemaphore = (url: string): Semaphore => {
 			let origin: string;
 			try {
@@ -993,10 +1062,10 @@ export class LinkCheckerScanner extends ScannerBase {
 			} catch {
 				origin = url;
 			}
-			let sem = originPools.get(origin);
+			let sem = this.originPools.get(origin);
 			if (!sem) {
 				sem = new Semaphore(this.maxConcurrentPerExternalOrigin);
-				originPools.set(origin, sem);
+				this.originPools.set(origin, sem);
 			}
 			return sem;
 		};
@@ -1023,11 +1092,11 @@ export class LinkCheckerScanner extends ScannerBase {
 							await originSem.acquire();
 						}
 						try {
-							await globalPool.acquire();
+							await this.globalPool.acquire();
 							try {
 								return await checkSingleLink(normalizedHref, targetValidationPolicy, cookiesForURL);
 							} finally {
-								globalPool.release();
+								this.globalPool.release();
 							}
 						} finally {
 							originSem?.release();

@@ -22,40 +22,15 @@ import type {
 	ScanResults
 } from '../../core/types';
 import type { LinkCheckResult } from '../link-checker/types';
+import { extractLinkHeaderCanonical } from '../seo/checks/head-signals';
+import { hasMetaRobotsNoindex, headerHasGoogleNoindex } from '../seo/checks/indexing';
+import {
+	normalizeNavigationHeaders,
+	type FetchedBoundedResource
+} from '../seo/shared/crawler-http';
 import { SCANNER_VERSION } from '../version';
 import { evaluateSitemapSEOForOrigins } from './origin-audit';
 import type { ScannedPageSitemapRecord, SitemapPageContext } from './types';
-
-function extractHeaderCanonical(linkHeader: string | undefined): string | null {
-	if (!linkHeader) {
-		return null;
-	}
-	for (const entry of linkHeader.split(/,(?=\s*<)/)) {
-		const urlMatch = /<([^>]+)>/.exec(entry);
-		if (!urlMatch?.[1]) {
-			continue;
-		}
-		const paramsPart = entry.slice(urlMatch.index + urlMatch[0].length);
-		const relMatch = /;\s*rel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;]+))/i.exec(paramsPart);
-		const rels = (relMatch?.[1] ?? relMatch?.[2] ?? relMatch?.[3] ?? '')
-			.toLowerCase()
-			.split(/\s+/)
-			.filter(Boolean);
-		if (rels.includes('canonical')) {
-			return urlMatch[1].trim();
-		}
-	}
-	return null;
-}
-
-function hasNoindexDirective(values: string[]): boolean {
-	return values.some((raw) =>
-		raw
-			.toLowerCase()
-			.split(/[,\s;]+/)
-			.some((tok) => tok === 'noindex' || tok === 'none')
-	);
-}
 
 async function extractPageSitemapRecord(
 	page: Page,
@@ -84,35 +59,16 @@ async function extractPageSitemapRecord(
 			}
 		}
 
-		const visibleImages = new Set<string>();
-		for (const img of document.querySelectorAll('img')) {
-			const style = window.getComputedStyle(img);
-			if (style.display === 'none' || style.visibility === 'hidden' || img.hasAttribute('hidden')) {
-				continue;
-			}
-			const src = (img.currentSrc || img.src || '').trim();
-			if (/^https?:\/\//i.test(src)) {
-				visibleImages.add(src);
-			}
-		}
-
 		return {
 			canonicalUrl,
-			metaRobots,
-			visibleImageUrls: Array.from(visibleImages).slice(0, 50)
+			metaRobots
 		};
 	});
 
-	const rawHeaders = navigationResponse?.headers ?? {};
-	const lowerHeaders: Record<string, string> = {};
-	for (const [k, v] of Object.entries(rawHeaders)) {
-		const lower = k.toLowerCase();
-		lowerHeaders[lower] = lower in lowerHeaders ? `${lowerHeaders[lower]}, ${v}` : v;
-	}
+	const lowerHeaders = normalizeNavigationHeaders(navigationResponse?.headers);
 
-	const headerCanonical = extractHeaderCanonical(lowerHeaders.link);
+	const headerCanonical = extractLinkHeaderCanonical(lowerHeaders.link);
 	const xRobotsTag = lowerHeaders['x-robots-tag'];
-	const allRobotSignals = [...dom.metaRobots, ...(xRobotsTag ? [xRobotsTag] : [])];
 
 	const liveUrl = page.url();
 	return {
@@ -122,8 +78,7 @@ async function extractPageSitemapRecord(
 		canonicalUrl: dom.canonicalUrl ?? headerCanonical,
 		...(navigationResponse?.status !== undefined ? { statusCode: navigationResponse.status } : {}),
 		redirectChain: navigationResponse?.redirectChain ?? [],
-		isNoindex: hasNoindexDirective(allRobotSignals),
-		visibleImageUrls: dom.visibleImageUrls
+		isNoindex: hasMetaRobotsNoindex(dom.metaRobots) || headerHasGoogleNoindex(xRobotsTag)
 	};
 }
 
@@ -140,9 +95,14 @@ export class SitemapSEOScanner extends ScannerBase {
 
 	private readonly pageRecordsById = new Map<string, ScannedPageSitemapRecord>();
 	private sharedLinkCache: Map<string, Promise<LinkCheckResult>> | undefined;
+	private sharedCrawlerFileCache: Map<string, Promise<FetchedBoundedResource>> | undefined;
 
 	setSharedLinkCache(cache: Map<string, Promise<LinkCheckResult>>): void {
 		this.sharedLinkCache = cache;
+	}
+
+	setSharedCrawlerFileCache(cache: Map<string, Promise<FetchedBoundedResource>>): void {
+		this.sharedCrawlerFileCache = cache;
 	}
 
 	resetState(): void {
@@ -225,7 +185,10 @@ export class SitemapSEOScanner extends ScannerBase {
 				pages: contexts,
 				scannerName: this.metadata.name,
 				targetValidationPolicy,
-				...(this.sharedLinkCache ? { sharedLinkCache: this.sharedLinkCache } : {})
+				...(this.sharedLinkCache ? { sharedLinkCache: this.sharedLinkCache } : {}),
+				...(this.sharedCrawlerFileCache
+					? { sharedCrawlerFileCache: this.sharedCrawlerFileCache }
+					: {})
 			});
 		}
 

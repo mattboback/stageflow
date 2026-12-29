@@ -92,10 +92,14 @@ const DISALLOWED_IPV4_SUBNETS: readonly { network: string; prefix: number }[] = 
 ];
 
 const DISALLOWED_IPV6_SUBNETS: readonly { network: string; prefix: number }[] = [
-	{ network: '::', prefix: 128 },
-	{ network: '::1', prefix: 128 },
+	{ network: '::', prefix: 96 },
+	{ network: '::ffff:0:0:0', prefix: 96 },
+	{ network: '64:ff9b::', prefix: 96 },
+	{ network: '64:ff9b:1::', prefix: 48 },
 	{ network: '100::', prefix: 64 },
+	{ network: '2001::', prefix: 32 },
 	{ network: '2001:db8::', prefix: 32 },
+	{ network: '2002::', prefix: 16 },
 	{ network: 'fc00::', prefix: 7 },
 	{ network: 'fe80::', prefix: 10 },
 	{ network: 'fec0::', prefix: 10 },
@@ -109,7 +113,8 @@ const ALLOWED_PRIVATE_IPV4_SUBNETS = new Set<string>([
 	'192.168.0.0/16'
 ]);
 
-const ALLOWED_PRIVATE_IPV6_SUBNETS = new Set<string>(['::1/128']);
+const allowedLoopbackV6BlockList = new BlockList();
+allowedLoopbackV6BlockList.addAddress('::1', 'ipv6');
 
 function createDisallowedBlockList(allowPrivateTargets: boolean): BlockList {
 	const blockList = new BlockList();
@@ -126,13 +131,6 @@ function createDisallowedBlockList(allowPrivateTargets: boolean): BlockList {
 	}
 
 	for (const subnet of DISALLOWED_IPV6_SUBNETS) {
-		if (
-			allowPrivateTargets &&
-			ALLOWED_PRIVATE_IPV6_SUBNETS.has(`${subnet.network}/${subnet.prefix}`)
-		) {
-			continue;
-		}
-
 		blockList.addSubnet(subnet.network, subnet.prefix, 'ipv6');
 	}
 
@@ -155,17 +153,17 @@ export class BlockedTargetError extends Error {
 }
 
 function normalizeIPAddress(address: string): string {
-	const trimmed = address.trim();
-	const lower = trimmed.toLowerCase();
+	const withoutZone = address.trim().split('%')[0]?.trim() ?? '';
+	const lower = withoutZone.toLowerCase();
 
 	if (lower.startsWith('::ffff:')) {
-		const mapped = trimmed.slice('::ffff:'.length);
+		const mapped = withoutZone.slice('::ffff:'.length);
 		if (isIP(mapped) === 4) {
 			return mapped;
 		}
 	}
 
-	return trimmed;
+	return withoutZone;
 }
 
 function shouldAllowPrivateTargets(): boolean {
@@ -176,7 +174,11 @@ function runtimeDisallowedBlockList(): BlockList {
 	return shouldAllowPrivateTargets() ? disallowedBlockListPrivate : disallowedBlockListPublic;
 }
 
-function isDisallowedIPAddress(address: string, blockList: BlockList): boolean {
+function isDisallowedIPAddress(
+	address: string,
+	blockList: BlockList,
+	allowPrivateTargets: boolean
+): boolean {
 	const normalized = normalizeIPAddress(address);
 	const ipVersion = isIP(normalized);
 	if (ipVersion === 0) {
@@ -185,6 +187,10 @@ function isDisallowedIPAddress(address: string, blockList: BlockList): boolean {
 
 	if (ipVersion === 4) {
 		return blockList.check(normalized, 'ipv4');
+	}
+
+	if (allowPrivateTargets && allowedLoopbackV6BlockList.check(normalized, 'ipv6')) {
+		return false;
 	}
 
 	return blockList.check(normalized, 'ipv6');
@@ -312,10 +318,11 @@ export async function validateRuntimeTargetURL(
 ): Promise<void> {
 	const target = parseTargetURL(rawURL);
 	const host = target.hostname.replace(/^\[/, '').replace(/\]$/, '');
+	const allowPrivateTargets = shouldAllowPrivateTargets();
 	const blockList = runtimeDisallowedBlockList();
 
 	if (isIP(host) !== 0) {
-		if (isDisallowedIPAddress(host, blockList)) {
+		if (isDisallowedIPAddress(host, blockList, allowPrivateTargets)) {
 			throw new BlockedTargetError(rawURL, `IP ${host} is in a blocked network range`);
 		}
 
@@ -335,7 +342,7 @@ export async function validateRuntimeTargetURL(
 	}
 
 	for (const address of addresses) {
-		if (isDisallowedIPAddress(address, blockList)) {
+		if (isDisallowedIPAddress(address, blockList, allowPrivateTargets)) {
 			throw new BlockedTargetError(
 				rawURL,
 				`hostname "${host}" resolves to blocked address ${address}`
