@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState, useRef } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState, useRef } from 'react';
 import { Check, ChevronLeft, ChevronRight, Copy, X } from 'lucide-react';
 import { useRovingTabList } from '../../lib/hooks/useRovingTabList';
 import { useScrollLock } from '../../lib/hooks/useScrollLock';
 
 import type { IssueDetail, IssueRemediation, PageSummary } from '../../lib/types/unified-report';
 import type { ScreenshotArtifact } from '../../lib/types/scan';
+import { safeHttpUrl } from '../../lib/url';
 import { cycleTabFocus, focusableWithin } from '../../lib/utils/focus-trap';
 import {
 	domainForIssue,
@@ -128,7 +129,10 @@ function getIssueScopeLabel(issue: IssueDetail): string {
 function RemediationPanel({ remediation }: { remediation: IssueRemediation }) {
 	const snippets = remediation.snippets ?? [];
 	const [snippetIdx, setSnippetIdx] = useState(0);
-	const activeSnippet = snippets[snippetIdx] ?? snippets[0] ?? null;
+	const activeIdx = snippetIdx < snippets.length ? snippetIdx : 0;
+	const activeSnippet = snippets[activeIdx] ?? snippets[0] ?? null;
+	const baseId = useId();
+	const moveSnippetTab = useRovingTabList(snippets.length, setSnippetIdx);
 
 	return (
 		<div className="remediation">
@@ -159,20 +163,32 @@ function RemediationPanel({ remediation }: { remediation: IssueRemediation }) {
 			{snippets.length > 0 && activeSnippet && (
 				<div className="remediation__snippets">
 					<div className="remediation__tabs" role="tablist" aria-label="Server configuration">
-						{snippets.map((snippet, index) => (
-							<button
-								key={snippet.label}
-								type="button"
-								role="tab"
-								aria-selected={activeSnippet.label === snippet.label}
-								className={`remediation__tab${activeSnippet.label === snippet.label ? ' remediation__tab--active' : ''}`}
-								onClick={() => setSnippetIdx(index)}
-							>
-								{snippet.label}
-							</button>
-						))}
+						{snippets.map((snippet, index) => {
+							const selected = index === activeIdx;
+							return (
+								<button
+									key={snippet.label}
+									type="button"
+									role="tab"
+									id={`${baseId}-tab-${index}`}
+									aria-selected={selected}
+									aria-controls={`${baseId}-panel-${index}`}
+									tabIndex={selected ? 0 : -1}
+									className={`remediation__tab${selected ? ' remediation__tab--active' : ''}`}
+									onClick={() => setSnippetIdx(index)}
+									onKeyDown={(event) => moveSnippetTab(event, index)}
+								>
+									{snippet.label}
+								</button>
+							);
+						})}
 					</div>
-					<div className="codebox">
+					<div
+						className="codebox"
+						role="tabpanel"
+						id={`${baseId}-panel-${activeIdx}`}
+						aria-labelledby={`${baseId}-tab-${activeIdx}`}
+					>
 						<pre className="code-well">
 							<code>{activeSnippet.code}</code>
 						</pre>
@@ -285,13 +301,16 @@ export function IssueDetailModal({
 			});
 	};
 
-	const navigate = (delta: number) => {
-		if (!onNavigate || currentIndex < 0) return;
-		const next = currentIndex + delta;
-		if (next < 0 || next >= totalCount) return;
-		const target = issues[next];
-		if (target) onNavigate(target.id);
-	};
+	const navigate = useCallback(
+		(delta: number) => {
+			if (!onNavigate || currentIndex < 0) return;
+			const next = currentIndex + delta;
+			if (next < 0 || next >= totalCount) return;
+			const target = issues[next];
+			if (target) onNavigate(target.id);
+		},
+		[onNavigate, currentIndex, totalCount, issues]
+	);
 
 	const modalRef = useRef<HTMLDivElement>(null);
 
@@ -345,7 +364,8 @@ export function IssueDetailModal({
 
 			const target = event.target as HTMLElement | null;
 			const tag = target?.tagName;
-			if (tag === 'INPUT' || tag === 'TEXTAREA' || target?.isContentEditable) return;
+			if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable)
+				return;
 			if (event.metaKey || event.ctrlKey || event.altKey) return;
 
 			if (event.key === 'p' || event.key === 'P') {
@@ -356,12 +376,12 @@ export function IssueDetailModal({
 				modalRef.current?.querySelector<HTMLElement>('[data-shortcut="F"]')?.click();
 				return;
 			}
-			if (event.key === 'j' || event.key === 'ArrowDown' || event.key === 'ArrowRight') {
+			if (event.key === 'j') {
 				if (hasNext) {
 					event.preventDefault();
 					navigate(1);
 				}
-			} else if (event.key === 'k' || event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
+			} else if (event.key === 'k') {
 				if (hasPrev) {
 					event.preventDefault();
 					navigate(-1);
@@ -371,8 +391,9 @@ export function IssueDetailModal({
 
 		window.addEventListener('keydown', handleKeydown);
 		return () => window.removeEventListener('keydown', handleKeydown);
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [hasNext, hasPrev, currentIndex, totalCount]);
+	}, [onClose, hasNext, hasPrev, navigate]);
+
+	const safeHelpUrl = safeHttpUrl(issue.helpUrl);
 
 	const pageLabel = page?.path ?? page?.url ?? null;
 	const severity = normalizeSeverity(issue.severity) ?? 'info';
@@ -540,10 +561,10 @@ export function IssueDetailModal({
 											) : (
 												standardMeta.value
 											)}
-											{issue.helpUrl && (
+											{safeHelpUrl && (
 												<>
 													{' '}
-													<a href={issue.helpUrl} target="_blank" rel="noopener noreferrer">
+													<a href={safeHelpUrl} target="_blank" rel="noopener noreferrer">
 														Docs ↗
 													</a>
 												</>
@@ -630,10 +651,10 @@ export function IssueDetailModal({
 										</div>
 									)}
 								</section>
-								{issue.helpUrl && (
+								{safeHelpUrl && (
 									<a
 										className="imodal__help"
-										href={issue.helpUrl}
+										href={safeHelpUrl}
 										target="_blank"
 										rel="noopener noreferrer"
 									>

@@ -3,6 +3,7 @@ import { useReviewVerdicts } from '../../../lib/hooks/useReviewVerdicts';
 
 import { ScannerText } from '../ScannerText';
 import { formatVerdictTime } from '../../../lib/report/review-verdict';
+import { safeHttpUrl } from '../../../lib/url';
 
 interface Props {
 	issue: IssueDetail;
@@ -12,6 +13,8 @@ interface Props {
 export function ManualReviewTab({ issue, jobId }: Props) {
 	const { getVerdict, setVerdict, clearVerdict } = useReviewVerdicts(jobId);
 	const verdict = getVerdict(issue.id);
+
+	const safeHelpUrl = safeHttpUrl(issue.helpUrl);
 
 	return (
 		<div className="vfy vfy--manual">
@@ -26,8 +29,8 @@ export function ManualReviewTab({ issue, jobId }: Props) {
 				</p>
 			</div>
 
-			{issue.helpUrl && (
-				<a className="imodal__help" href={issue.helpUrl} target="_blank" rel="noopener noreferrer">
+			{safeHelpUrl && (
+				<a className="imodal__help" href={safeHelpUrl} target="_blank" rel="noopener noreferrer">
 					Review the scanner guidance ↗
 				</a>
 			)}

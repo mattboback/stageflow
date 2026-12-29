@@ -46,7 +46,7 @@ export function ConfirmDialog({
 		const handleKeydown = (event: KeyboardEvent) => {
 			if (event.key === 'Escape') {
 				event.preventDefault();
-				onCancel();
+				if (!busy) onCancel();
 				return;
 			}
 			if (event.key === 'Tab' && dialogRef.current) {
@@ -55,7 +55,7 @@ export function ConfirmDialog({
 		};
 		window.addEventListener('keydown', handleKeydown);
 		return () => window.removeEventListener('keydown', handleKeydown);
-	}, [onCancel]);
+	}, [onCancel, busy]);
 
 	return (
 		<div
@@ -63,7 +63,9 @@ export function ConfirmDialog({
 			role="dialog"
 			aria-modal="true"
 			aria-labelledby={titleId}
-			onClick={onCancel}
+			onClick={() => {
+				if (!busy) onCancel();
+			}}
 		>
 			<div className="panel cdialog" ref={dialogRef} onClick={(event) => event.stopPropagation()}>
 				<div className="cdialog__body">
@@ -71,7 +73,13 @@ export function ConfirmDialog({
 					<p>{detail}</p>
 				</div>
 				<div className="cdialog__actions">
-					<button className="btn btn--ghost" type="button" ref={cancelRef} onClick={onCancel}>
+					<button
+						className="btn btn--ghost"
+						type="button"
+						ref={cancelRef}
+						disabled={busy}
+						onClick={onCancel}
+					>
 						{cancelLabel}
 					</button>
 					<button

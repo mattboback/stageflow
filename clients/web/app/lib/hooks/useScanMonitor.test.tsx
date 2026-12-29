@@ -288,4 +288,47 @@ describe('useScanStatus', () => {
 		expect(result.current.elapsed).toBeGreaterThanOrEqual(120);
 		expect(result.current.elapsed).toBeLessThan(130);
 	});
+
+	it('encodes special characters in jobId across API and SSE URLs', async () => {
+		const trickyId = '../scanners?x=1';
+		const encoded = encodeURIComponent(trickyId);
+		const calls: string[] = [];
+		vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+			const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+			calls.push(url);
+			return json({ id: trickyId, state: 'SCANNING', scanners: {} });
+		});
+
+		renderHook(() => useScanStatus(trickyId));
+		await waitFor(() => expect(calls.length).toBeGreaterThan(0));
+		expect(calls[0]).toContain(`/api/v1/jobs/${encoded}`);
+		expect(FakeEventSource.instances[0]?.url).toContain(`/api/v1/jobs/${encoded}/stream`);
+	});
+
+	it('refreshes status when SSE emits done before a terminal status frame', async () => {
+		mockApi([job('SCANNING'), job('DONE')]);
+		const { result } = renderHook(() => useScanStatus(JOB));
+
+		await waitFor(() => expect(result.current.status).toBe('scanning'));
+		act(() => FakeEventSource.instances[0]?.emit('done', {}));
+		await waitFor(() => expect(result.current.status).toBe('complete'));
+	});
+
+	it('exposes retryStatus on useScanReport to recover from status errors', async () => {
+		let failFirst = true;
+		vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+			const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+			if (url.endsWith('/results')) return json(REPORT, 200);
+			if (failFirst) {
+				failFirst = false;
+				return Promise.resolve(new Response('down', { status: 500 }));
+			}
+			return json(job('DONE'));
+		});
+
+		const { result } = renderHook(() => useScanReport(JOB));
+		await waitFor(() => expect(result.current.status).toBe('error'));
+		act(() => result.current.retryStatus());
+		await waitFor(() => expect(result.current.report).toEqual(REPORT));
+	});
 });

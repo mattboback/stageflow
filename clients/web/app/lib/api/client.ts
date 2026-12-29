@@ -102,6 +102,8 @@ interface SubmitJobParams {
 	signal?: AbortSignal;
 }
 
+export class ScanUnavailableError extends Error {}
+
 interface SubmitJobResponse {
 	job_id: string;
 	message?: string;
@@ -243,7 +245,9 @@ export async function submitScanJob({
 			throw new Error(serverMessage ?? 'Invalid scanner selection or URL format.');
 		}
 		if (response.status === 503) {
-			throw new Error(serverMessage ?? 'StageFlow is busy. Try again in 30 seconds.');
+			throw new ScanUnavailableError(
+				serverMessage ?? 'Scan submission is unavailable. Try again later.'
+			);
 		}
 		if (response.status >= 500) {
 			throw new Error(serverMessage ?? 'Server error. Please try again in a moment.');
@@ -268,14 +272,18 @@ export interface DiscoverPagesResponse {
 }
 
 /** Discovers verified public HTML pages from sitemaps and same-origin links. */
-export async function discoverPages(url: string): Promise<DiscoverPagesResponse> {
+export async function discoverPages(
+	url: string,
+	signal?: AbortSignal
+): Promise<DiscoverPagesResponse> {
 	// The server spends up to 45s crawling a site that has no sitemap.
 	const response = await fetchWithTimeout(
 		buildApiUrl('/api/v1/discover'),
 		{
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ url })
+			body: JSON.stringify({ url }),
+			signal: signal ?? null
 		},
 		60000
 	);

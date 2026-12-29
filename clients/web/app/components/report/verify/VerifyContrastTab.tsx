@@ -18,6 +18,7 @@ import {
 } from '../../../lib/utils/contrast';
 import { useReviewVerdicts } from '../../../lib/hooks/useReviewVerdicts';
 
+import { ConfirmDialog } from '../../ConfirmDialog';
 import { ContrastResult } from './ContrastResult';
 import { ContrastSampler } from './ContrastSampler';
 import { formatVerdictTime } from '../../../lib/report/review-verdict';
@@ -45,6 +46,10 @@ export function VerifyContrastTab({ issue, page, pageOverviewUrl, jobId }: Props
 	// Draft edits are keyed to the issue; navigating to another issue falls
 	// back to that issue's axe prefill instead of resetting in an effect.
 	const [draft, setDraft] = useState<Draft | null>(null);
+	const [pendingConfirm, setPendingConfirm] = useState<{
+		verdict: 'pass' | 'fail';
+		detail: string;
+	} | null>(null);
 	const state: Draft =
 		draft?.issueId === issue.id
 			? draft
@@ -191,16 +196,11 @@ export function VerifyContrastTab({ issue, page, pageOverviewUrl, jobId }: Props
 							title={measuredPasses === false ? 'Pass anyway (P)' : 'Mark pass (P)'}
 							onClick={() => {
 								/* Marking against the measurement deserves a pause. */
-								// Narrow on `ratio` rather than asserting: measuredPasses is only
-								// false when a ratio was measured, but that is not visible to the
-								// compiler through the boolean.
-								if (
-									ratio !== null &&
-									measuredPasses === false &&
-									!window.confirm(
-										`Measured ${formatRatio(ratio)}:1 fails ${required}. Mark it as passing anyway?`
-									)
-								) {
+								if (ratio !== null && measuredPasses === false) {
+									setPendingConfirm({
+										verdict: 'pass',
+										detail: `Measured ${formatRatio(ratio)}:1 fails ${required}. Mark it as passing anyway?`
+									});
 									return;
 								}
 								setVerdict(issue.id, {
@@ -217,13 +217,11 @@ export function VerifyContrastTab({ issue, page, pageOverviewUrl, jobId }: Props
 							data-shortcut="F"
 							title="Mark fail (F)"
 							onClick={() => {
-								if (
-									ratio !== null &&
-									measuredPasses === true &&
-									!window.confirm(
-										`Measured ${formatRatio(ratio)}:1 passes ${required}. Mark it as failing anyway?`
-									)
-								) {
+								if (ratio !== null && measuredPasses === true) {
+									setPendingConfirm({
+										verdict: 'fail',
+										detail: `Measured ${formatRatio(ratio)}:1 passes ${required}. Mark it as failing anyway?`
+									});
 									return;
 								}
 								setVerdict(issue.id, {
@@ -237,6 +235,25 @@ export function VerifyContrastTab({ issue, page, pageOverviewUrl, jobId }: Props
 					</>
 				)}
 			</div>
+			{pendingConfirm && (
+				<ConfirmDialog
+					title={
+						pendingConfirm.verdict === 'pass'
+							? 'Mark as passing anyway?'
+							: 'Mark as failing anyway?'
+					}
+					detail={pendingConfirm.detail}
+					confirmLabel={pendingConfirm.verdict === 'pass' ? 'Mark pass' : 'Mark fail'}
+					onConfirm={() => {
+						setVerdict(issue.id, {
+							verdict: pendingConfirm.verdict,
+							measurement
+						});
+						setPendingConfirm(null);
+					}}
+					onCancel={() => setPendingConfirm(null)}
+				/>
+			)}
 		</div>
 	);
 }

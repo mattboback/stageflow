@@ -3,6 +3,7 @@ import {
 	createElement,
 	useContext,
 	useCallback,
+	useMemo,
 	useSyncExternalStore,
 	type ReactNode
 } from 'react';
@@ -39,11 +40,8 @@ export function ReviewVerdictProvider({
 	context?: ReviewContext;
 	children: ReactNode;
 }) {
-	return createElement(
-		ProviderContext.Provider,
-		{ value: { store, ...(context ? { context } : {}) } },
-		children
-	);
+	const value = useMemo(() => ({ store, ...(context ? { context } : {}) }), [store, context]);
+	return createElement(ProviderContext.Provider, { value }, children);
 }
 let activeSubscriptions = 0;
 
@@ -92,19 +90,20 @@ export function useReviewVerdicts(jobId: string) {
 
 	const setVerdict = useCallback(
 		(issueId: string, verdict: Omit<ReviewVerdict, 'at'>) => {
+			const existing = activeStore.getSnapshot()[jobId]?.[issueId];
 			activeStore.setVerdict(jobId, issueId, {
-				...verdicts[jobId]?.[issueId],
+				...existing,
 				...verdict,
 				...context?.subjects[issueId],
 				sourceJobId: jobId
 			});
 		},
-		[jobId, activeStore, context, verdicts]
+		[jobId, activeStore, context]
 	);
 
 	const clearVerdict = useCallback(
 		(issueId: string) => {
-			const current = verdicts[jobId]?.[issueId];
+			const current = activeStore.getSnapshot()[jobId]?.[issueId];
 			if (current?.note) {
 				const record = { ...current };
 				delete record.verdict;
@@ -112,26 +111,35 @@ export function useReviewVerdicts(jobId: string) {
 				activeStore.setVerdict(jobId, issueId, record);
 			} else activeStore.clearVerdict(jobId, issueId);
 		},
-		[jobId, activeStore, verdicts]
+		[jobId, activeStore]
 	);
 
-	const getPriorReview = (issueId: string) =>
-		context?.projectId
-			? findPriorReview(verdicts, jobId, issueId, context.subjects[issueId])
-			: null;
-	const confirmPriorReview = (issueId: string) => {
-		const prior = getPriorReview(issueId);
-		if (!prior || prior.stale) return;
-		setVerdict(issueId, { ...prior.review, carriedFrom: prior.jobId });
-	};
-	const setNote = (issueId: string, note: string) => {
-		const previous = getVerdict(issueId);
-		if (!note.trim() && !previous?.verdict) {
-			activeStore.clearVerdict(jobId, issueId);
-			return;
-		}
-		setVerdict(issueId, { ...previous, note: note.slice(0, 4000) });
-	};
+	const getPriorReview = useCallback(
+		(issueId: string) =>
+			context?.projectId
+				? findPriorReview(verdicts, jobId, issueId, context.subjects[issueId])
+				: null,
+		[verdicts, jobId, context]
+	);
+	const confirmPriorReview = useCallback(
+		(issueId: string) => {
+			const prior = getPriorReview(issueId);
+			if (!prior || prior.stale) return;
+			setVerdict(issueId, { ...prior.review, carriedFrom: prior.jobId });
+		},
+		[getPriorReview, setVerdict]
+	);
+	const setNote = useCallback(
+		(issueId: string, note: string) => {
+			const previous = activeStore.getSnapshot()[jobId]?.[issueId] ?? null;
+			if (!note.trim() && !previous?.verdict) {
+				activeStore.clearVerdict(jobId, issueId);
+				return;
+			}
+			setVerdict(issueId, { ...previous, note: note.slice(0, 4000) });
+		},
+		[jobId, activeStore, setVerdict]
+	);
 	return { getVerdict, setVerdict, clearVerdict, getPriorReview, confirmPriorReview, setNote };
 }
 

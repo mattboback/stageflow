@@ -74,7 +74,7 @@ describe('ReportJobActions', () => {
 
 		fireEvent.click(screen.getByRole('button', { name: 'Delete this scan' }));
 		expect(screen.getByRole('heading', { name: 'Delete this scan?' })).toBeTruthy();
-		expect(screen.getByText(/durable job record is not erased/)).toBeTruthy();
+		expect(screen.getByText(/job record and hosted files at once/)).toBeTruthy();
 
 		fireEvent.click(screen.getByRole('button', { name: 'Delete scan' }));
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, type MetaFunction } from 'react-router';
 import { SiteHeader } from '../components/SiteHeader';
 import { SiteFooter } from '../components/SiteFooter';
@@ -21,6 +21,7 @@ import {
 import { pageTitle } from '../lib/site-metadata';
 import { MAX_AUDIT_BYTES } from '../lib/portable-audit';
 import { shownSiteScore } from '../lib/report';
+import { safeHttpUrl } from '../lib/url';
 import projectsStyles from './projects.css?url';
 import reportStyles from './scan-report.css?url';
 
@@ -142,10 +143,13 @@ function ProjectSession({ projectId }: { projectId: string }) {
 		(baseline.configFingerprint === latest.configFingerprint ||
 			Boolean(baseline.report.meta.scanContext && report.meta.scanContext)) &&
 		hasStableReportIdentity(baseline.report) === hasStableReportIdentity(report);
-	const diff =
-		compatible && baseline && latest && report
-			? computeProjectDiff(baseline.jobId, baseline.report, latest.jobId, report)
-			: null;
+	const diff = useMemo(
+		() =>
+			compatible && baseline && latest && report
+				? computeProjectDiff(baseline.jobId, baseline.report, latest.jobId, report)
+				: null,
+		[compatible, baseline, latest, report]
+	);
 	const scoreHistory = (workspace?.runs ?? [])
 		.flatMap((run) => {
 			if (run.verification || run.report?.meta.scanContext?.purpose === 'verification') return [];
@@ -270,13 +274,20 @@ function ProjectSession({ projectId }: { projectId: string }) {
 											{project.configuration.urls.length === 1 ? '' : 's'}
 										</h3>
 										<ul className="workspace-pages">
-											{project.configuration.urls.map((url) => (
-												<li key={url}>
-													<a href={url} target="_blank" rel="noreferrer">
-														{url}
-													</a>
-												</li>
-											))}
+											{project.configuration.urls.map((url) => {
+												const safeUrl = safeHttpUrl(url);
+												return (
+													<li key={url}>
+														{safeUrl ? (
+															<a href={safeUrl} target="_blank" rel="noopener noreferrer">
+																{url}
+															</a>
+														) : (
+															<span>{url}</span>
+														)}
+													</li>
+												);
+											})}
 										</ul>
 										<p className="muted">
 											Repeat scans use these pages. Review and save any discovered pages in scan

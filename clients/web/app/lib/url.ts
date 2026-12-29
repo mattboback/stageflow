@@ -66,6 +66,44 @@ export function validateHttpUrls(urls: string[]): {
 	return { valid, invalid };
 }
 
+function hasControlChar(value: string): boolean {
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code <= 0x1f || code === 0x7f) return true;
+	}
+	return false;
+}
+
+/**
+ * Validates an untrusted URL for safe use in navigation or image sinks.
+ * Allows only explicit http(s) URLs with a non-empty host and no control chars.
+ */
+export function safeHttpUrl(raw: string | null | undefined): string | null {
+	if (typeof raw !== 'string') return null;
+	const trimmed = raw.trim();
+	if (!trimmed || hasControlChar(trimmed)) return null;
+	try {
+		const parsed = new URL(trimmed);
+		if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+			return null;
+		}
+		return trimmed;
+	} catch {
+		return null;
+	}
+}
+
+/** Validates an untrusted URL strictly for HTTPS-only contexts (e.g. opt-in media preview). */
+export function safeHttpsUrl(raw: string | null | undefined): string | null {
+	const safe = safeHttpUrl(raw);
+	if (!safe) return null;
+	try {
+		return new URL(safe).protocol === 'https:' ? safe : null;
+	} catch {
+		return null;
+	}
+}
+
 export type HttpUrlCheck = { ok: true; url: string } | { ok: false; reason: string };
 
 /**

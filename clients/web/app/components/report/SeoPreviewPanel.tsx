@@ -15,6 +15,13 @@ import {
 	isSeoScanner,
 	scannerLabel
 } from '../../lib/report';
+import {
+	googlebotNoindexState,
+	hasSeoContentSnapshot,
+	resolveCanonicalSummary,
+	seoOrigin
+} from '../../lib/report/seo-dashboard';
+import { safeHttpsUrl } from '../../lib/url';
 import { CoreWebVitalsStrip } from './CoreWebVitalsStrip';
 
 interface Props {
@@ -81,15 +88,10 @@ function fallbackTitleFromPage(page: PageSummary): string {
 	}
 }
 
-function isRenderableSocialImage(
-	url: string | undefined,
-	sourceUrlMode: 'link' | 'label'
-): boolean {
+function isLocalSocialImage(url: string | undefined): boolean {
 	if (!url) return false;
 	const trimmed = url.trim();
-	if (/^data:image\//i.test(trimmed) || /^blob:/i.test(trimmed)) return true;
-	if (sourceUrlMode === 'label') return false;
-	return /^https?:\/\//i.test(trimmed);
+	return /^data:image\//i.test(trimmed) || /^blob:/i.test(trimmed);
 }
 
 function isRelativeOrInvalidUrl(url: string | undefined): boolean {
@@ -128,6 +130,7 @@ export function SeoPreviewPanel({
 }: Props) {
 	const [serpDevice, setSerpDevice] = useState<'desktop' | 'mobile'>('desktop');
 	const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null);
+	const [approvedImageUrls, setApprovedImageUrls] = useState<ReadonlySet<string>>(() => new Set());
 
 	const selectedPage =
 		report.pages.find((page) => page.id === activePage) ?? report.pages[0] ?? null;
@@ -142,6 +145,7 @@ export function SeoPreviewPanel({
 		const list: IssueDetail[] = [];
 		const seenIds = new Set<string>();
 		const seenOriginRules = new Set<string>();
+		const origin = seoOrigin(selectedPage.url);
 
 		for (const issue of pageIssues) {
 			if (
@@ -160,7 +164,11 @@ export function SeoPreviewPanel({
 
 		for (const issue of report.issues) {
 			if (seenIds.has(issue.id)) continue;
-			if (isSeoScanner(issue.scanner) && isOriginScopedIssue(issue)) {
+			if (
+				isSeoScanner(issue.scanner) &&
+				isOriginScopedIssue(issue) &&
+				seoOrigin(issue.pageUrl) === origin
+			) {
 				const ruleKey = `${issue.scanner}|${issue.ruleId}`;
 				if (seenOriginRules.has(ruleKey)) continue;
 				seenOriginRules.add(ruleKey);
@@ -186,7 +194,7 @@ export function SeoPreviewPanel({
 	}
 
 	const snapshot: PageSEOSnapshot | undefined = selectedPage.seo;
-	const hasSnapshot = Boolean(snapshot);
+	const hasSnapshot = hasSeoContentSnapshot(snapshot);
 
 	const missingTitleIssue = seoIssues.find(
 		(issue) => issue.ruleId === 'seo-missing-title' || issue.ruleId === 'document-title'
@@ -233,12 +241,12 @@ export function SeoPreviewPanel({
 			rule.includes('twitter')
 		);
 	});
-	const robotsTxtIssue = report.issues.find(
+	const robotsTxtIssue = seoIssues.find(
 		(issue) => issue.ruleId === 'robots-txt' || issue.ruleId.startsWith('seo-robots-')
 	);
 	const sitemapIssues = (() => {
 		const seen = new Set<string>();
-		return report.issues.filter((issue) => {
+		return seoIssues.filter((issue) => {
 			if (
 				issue.ruleId.startsWith('seo-robots-') ||
 				(issue.scanner !== 'sitemap-seo' && !issue.ruleId.toLowerCase().includes('sitemap'))
@@ -251,12 +259,9 @@ export function SeoPreviewPanel({
 			return true;
 		});
 	})();
-	const llmsIssues = report.issues.filter((issue) => issue.ruleId.toLowerCase().includes('llms'));
+	const llmsIssues = seoIssues.filter((issue) => issue.ruleId.toLowerCase().includes('llms'));
 	const schemaScannerSucceeded = report.scanners.some(
 		(scanner) => scanner.id === 'schema-seo' && scanner.status === 'success'
-	);
-	const sitemapScannerSucceeded = report.scanners.some(
-		(scanner) => scanner.id === 'sitemap-seo' && scanner.status === 'success'
 	);
 	const detectedSchemaTypes = (() => {
 		const types = new Set<string>(snapshot?.structuredDataTypes ?? []);
@@ -285,10 +290,9 @@ export function SeoPreviewPanel({
 	const serpDescLimit = serpDevice === 'mobile' ? 120 : 158;
 	const { host, crumb } = formatSerpBreadcrumb(selectedPage.url);
 
-	const canonicalUrl = snapshot?.canonical?.trim() || null;
-	const robotsDirective = snapshot?.robots?.trim() || null;
-	const isNoindex =
-		Boolean(crawlableIssue) || (robotsDirective ? /\bnoindex\b/i.test(robotsDirective) : false);
+	const canonicalState = resolveCanonicalSummary(snapshot, Boolean(missingCanonicalIssue));
+	const canonicalUrl = canonicalState.kind === 'url' ? canonicalState.url : null;
+	const isNoindex = googlebotNoindexState(snapshot);
 
 	// Social preview tags
 	const ogTags = snapshot?.ogTags ?? {};
@@ -304,8 +308,16 @@ export function SeoPreviewPanel({
 			: 'Open Graph description preview.');
 	const socialImage = ogTags['og:image'] || twitterTags['twitter:image'];
 	const socialImageRelative = isRelativeOrInvalidUrl(socialImage);
+	const localSocialImage = isLocalSocialImage(socialImage) ? (socialImage?.trim() ?? null) : null;
+	const remoteHttpsSocialImage =
+		sourceUrlMode === 'link' && !localSocialImage ? safeHttpsUrl(socialImage) : null;
+	const renderableSocialImageSrc =
+		localSocialImage ??
+		(remoteHttpsSocialImage && approvedImageUrls.has(remoteHttpsSocialImage)
+			? remoteHttpsSocialImage
+			: null);
 	const canRenderSocialImage =
-		isRenderableSocialImage(socialImage, sourceUrlMode) && failedImageUrl !== socialImage;
+		Boolean(renderableSocialImageSrc) && failedImageUrl !== renderableSocialImageSrc;
 
 	const socialWarnings: string[] = [];
 	if (hasSnapshot) {
@@ -365,7 +377,9 @@ export function SeoPreviewPanel({
 		<div className="seopanel">
 			<div className="seopanel__toolbar">
 				<div className="seopanel__intro">
-					<h2>Search, Social &amp; Header Previews</h2>
+					<h2 tabIndex={-1} id="seo-preview-heading">
+						Search, Social &amp; Header Previews
+					</h2>
 					<p>
 						Inspect how search engines, social platforms, and browsers interpret metadata and
 						response headers on each scanned page.
@@ -455,13 +469,23 @@ export function SeoPreviewPanel({
 								? truncateSerp(rawDescription, serpDescLimit)
 								: missingDescIssue
 									? 'No <meta name="description"> tag found. Search engines will extract body text snippets automatically.'
-									: 'Meta description passed automated checks (upgrade to v2.3+ scan for live text capture).'}
+									: 'No description available for this preview.'}
 						</p>
 					</div>
 
 					<div className="seocard__pills">
-						<span className={`seopill ${isNoindex ? 'seopill--warn' : 'seopill--ok'}`}>
-							{isNoindex ? 'Indexing blocked (noindex)' : 'Indexable'}
+						<span
+							className={`seopill ${isNoindex || snapshot?.googlebotAllowed === false || crawlableIssue ? 'seopill--warn' : ''}`}
+						>
+							{isNoindex
+								? 'Googlebot noindex'
+								: snapshot?.googlebotAllowed === false
+									? 'Googlebot blocked by robots.txt'
+									: crawlableIssue
+										? 'Check crawlability'
+										: isNoindex === false
+											? 'No Googlebot exclusion detected'
+											: 'Indexing directives unknown'}
 						</span>
 						{canonicalUrl ? (
 							<span className="seopill seopill--ok" title={canonicalUrl}>
@@ -477,7 +501,7 @@ export function SeoPreviewPanel({
 							</button>
 						) : (
 							<span className="seopill">
-								{hasSnapshot ? 'No canonical tag' : 'Canonical check passed'}
+								{canonicalState.kind === 'none' ? 'No canonical tag' : 'Canonical unknown'}
 							</span>
 						)}
 						{rawTitle && (
@@ -535,12 +559,13 @@ export function SeoPreviewPanel({
 
 					<div className="og-card">
 						<div className="og-card__media">
-							{canRenderSocialImage && socialImage ? (
+							{canRenderSocialImage && renderableSocialImageSrc ? (
 								<img
-									src={socialImage}
+									src={renderableSocialImageSrc}
 									alt=""
 									loading="lazy"
-									onError={() => setFailedImageUrl(socialImage)}
+									referrerPolicy="no-referrer"
+									onError={() => setFailedImageUrl(renderableSocialImageSrc)}
 								/>
 							) : (
 								<div className="og-card__placeholder">
@@ -554,6 +579,21 @@ export function SeoPreviewPanel({
 													: 'Social image preview'}
 									</span>
 									{socialImage && <code className="mono">{truncateSerp(socialImage, 56)}</code>}
+									{remoteHttpsSocialImage && failedImageUrl !== remoteHttpsSocialImage && (
+										<button
+											type="button"
+											className="btn btn--ghost btn--sm"
+											onClick={() =>
+												setApprovedImageUrls((prev) => {
+													const next = new Set(prev);
+													next.add(remoteHttpsSocialImage);
+													return next;
+												})
+											}
+										>
+											Load external preview
+										</button>
+									)}
 								</div>
 							)}
 						</div>
@@ -735,7 +775,13 @@ export function SeoPreviewPanel({
 										robots.txt issue ↗
 									</button>
 								) : (
-									<span className="seopill seopill--ok">robots.txt OK</span>
+									<span className="seopill">
+										{snapshot?.googlebotAllowed === undefined
+											? 'Crawl access unknown'
+											: snapshot.googlebotAllowed
+												? 'Googlebot allowed'
+												: 'Googlebot blocked'}
+									</span>
 								)}
 								{sitemapIssues[0] ? (
 									<button
@@ -747,10 +793,14 @@ export function SeoPreviewPanel({
 									>
 										sitemap.xml ({sitemapIssues.length}) ↗
 									</button>
-								) : sitemapScannerSucceeded ? (
-									<span className="seopill seopill--ok">Sitemap &amp; Image SEO OK</span>
 								) : (
-									<span className="seopill">sitemap.xml checked</span>
+									<span className="seopill">
+										{snapshot?.inSitemap === undefined
+											? 'Sitemap coverage unknown'
+											: snapshot.inSitemap
+												? 'Listed in sitemap'
+												: 'Not listed in sitemap'}
+									</span>
 								)}
 								{llmsIssues[0] && (
 									<button

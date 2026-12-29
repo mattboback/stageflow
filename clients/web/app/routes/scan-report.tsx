@@ -13,7 +13,7 @@ import { fetchWithTimeout } from '../lib/api/client';
 import { buildApiUrl } from '../lib/api/utils';
 import { preparePortableAudit, portableScreenshotDigests } from '../lib/portable-audit';
 import type { ScanResult } from '../lib/types/scan';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
 	Link,
 	isRouteErrorResponse,
@@ -114,7 +114,8 @@ function ScanReportSession({ id, requestedProjectId }: ScanReportSessionProps) {
 		error,
 		screenshots,
 		reportError,
-		retryReport
+		retryReport,
+		retryStatus
 		// Resolve local ownership before opening a live connection. Imported reports
 		// may belong to another server and must remain usable entirely offline.
 	} = useScanReport(projectContextLoaded && !localRun?.archived ? id : '');
@@ -131,6 +132,20 @@ function ScanReportSession({ id, requestedProjectId }: ScanReportSessionProps) {
 		const reportForContext = report;
 		async function loadReviews() {
 			try {
+				const [store, initialContext] = await Promise.all([
+					localProject
+						? loadProjectReviewStore(localProject.id, (error) =>
+								setProjectMessage(error instanceof Error ? error.message : String(error))
+							)
+						: Promise.resolve(getBrowserReviewStore()),
+					createReviewContext(reportForContext, localProject?.id, localRun?.configFingerprint, {})
+				]);
+				if (cancelled) return;
+				setReviewLoadError(null);
+				setReviewSession({ store, context: initialContext });
+
+				// Hash contrast-evidence screenshots asynchronously so network image
+				// downloads never block rendering the report UI.
 				const contrastPages = new Set(
 					reportForContext.issues
 						.filter(
@@ -142,33 +157,30 @@ function ScanReportSession({ id, requestedProjectId }: ScanReportSessionProps) {
 				const evidenceShots = (
 					viewingArchived ? (localRun?.screenshots ?? []) : screenshots
 				).filter((shot) => contrastPages.has(shot.page_id) && shot.scanner_id === 'axe');
-				const screenshotDigests = evidenceShots.length
-					? await portableScreenshotDigests(
-							(
-								await preparePortableAudit({
-									jobId: id,
-									report: reportForContext,
-									screenshots: evidenceShots
-								})
-							).screenshots
-						)
-					: {};
-				const [store, context] = await Promise.all([
-					localProject
-						? loadProjectReviewStore(localProject.id, (error) =>
-								setProjectMessage(error instanceof Error ? error.message : String(error))
-							)
-						: Promise.resolve(getBrowserReviewStore()),
-					createReviewContext(
+				if (evidenceShots.length === 0) return;
+
+				try {
+					const screenshotDigests = await portableScreenshotDigests(
+						(
+							await preparePortableAudit({
+								jobId: id,
+								report: reportForContext,
+								screenshots: evidenceShots
+							})
+						).screenshots
+					);
+					if (cancelled || Object.keys(screenshotDigests).length === 0) return;
+					const enrichedContext = await createReviewContext(
 						reportForContext,
 						localProject?.id,
 						localRun?.configFingerprint,
 						screenshotDigests
-					)
-				]);
-				if (!cancelled) {
-					setReviewLoadError(null);
-					setReviewSession({ store, context });
+					);
+					if (!cancelled) {
+						setReviewSession({ store, context: enrichedContext });
+					}
+				} catch {
+					// Keep the report and initial review session usable even if screenshot hashing fails.
 				}
 			} catch (error) {
 				if (!cancelled)
@@ -344,14 +356,17 @@ function ScanReportSession({ id, requestedProjectId }: ScanReportSessionProps) {
 		);
 	}
 
-	const comparison =
-		report &&
-		localRun &&
-		localBaseline &&
-		(localBaseline.configFingerprint === localRun.configFingerprint ||
-			Boolean(localBaseline.report.meta.scanContext && report.meta.scanContext))
-			? computeProjectDiff(localBaseline.jobId, localBaseline.report, id, report)
-			: null;
+	const comparison = useMemo(
+		() =>
+			report &&
+			localRun &&
+			localBaseline &&
+			(localBaseline.configFingerprint === localRun.configFingerprint ||
+				Boolean(localBaseline.report.meta.scanContext && report.meta.scanContext))
+				? computeProjectDiff(localBaseline.jobId, localBaseline.report, id, report)
+				: null,
+		[report, localRun, localBaseline, id]
+	);
 
 	/* Raw, not occurrence-expanded: LocalBaselineComparison and saveLocalBaseline
 	   both persist and diff the report exactly as it arrived from the API. */
@@ -395,6 +410,7 @@ function ScanReportSession({ id, requestedProjectId }: ScanReportSessionProps) {
 				run={localRun}
 				baseline={localBaseline}
 				report={report}
+				comparison={comparison}
 				promoting={promotingBaseline}
 				message={projectMessage}
 				onPromote={() => void promoteAsBaseline()}
@@ -409,7 +425,7 @@ function ScanReportSession({ id, requestedProjectId }: ScanReportSessionProps) {
 					backTo:
 						archivedWithoutReport && localProject
 							? `/projects/${encodeURIComponent(localProject.id)}`
-							: `/scan/${id}${localProject ? `?project=${encodeURIComponent(localProject.id)}` : ''}`,
+							: `/scan/${encodeURIComponent(id)}${localProject ? `?project=${encodeURIComponent(localProject.id)}` : ''}`,
 					backLabel: archivedWithoutReport ? 'Project' : 'Scan status',
 					section: 'Report'
 				}}
@@ -465,6 +481,7 @@ function ScanReportSession({ id, requestedProjectId }: ScanReportSessionProps) {
 						error={error || job?.error || null}
 						reportError={reportError}
 						onRetryReport={retryReport}
+						onRetryStatus={retryStatus}
 						toolbar={toolbar}
 						comparisonPanel={comparisonPanel}
 						artifactsPanel={
@@ -472,25 +489,29 @@ function ScanReportSession({ id, requestedProjectId }: ScanReportSessionProps) {
 						}
 					/>
 				) : (
-					<div>
-						{reviewLoadError ? (
-							<>
-								<p role="alert">{reviewLoadError}</p>
-								<button
-									className="btn btn--ghost btn--sm"
-									type="button"
-									onClick={() => {
-										setReviewLoadError(null);
-										setReviewLoadAttempt((value) => value + 1);
-									}}
-								>
-									Retry loading reviews
-								</button>
-							</>
-						) : (
-							<p role="status">Loading saved reviews…</p>
-						)}
-					</div>
+					<main id="main" className="report">
+						<div className="wrap wrap--app">
+							<section className="blankslate blankslate--framed rsection-placeholder">
+								{reviewLoadError ? (
+									<>
+										<p role="alert">{reviewLoadError}</p>
+										<button
+											className="btn btn--ghost btn--sm"
+											type="button"
+											onClick={() => {
+												setReviewLoadError(null);
+												setReviewLoadAttempt((value) => value + 1);
+											}}
+										>
+											Retry loading reviews
+										</button>
+									</>
+								) : (
+									<p role="status">Loading saved reviews…</p>
+								)}
+							</section>
+						</div>
+					</main>
 				)}
 			</ReviewVerdictProvider>
 			{report && verificationIssue && (

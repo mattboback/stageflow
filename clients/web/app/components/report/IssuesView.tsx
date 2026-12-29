@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 
 import type { IssueDetail, PageSummary, UnifiedReport } from '../../lib/types/unified-report';
+import { useScrollLock } from '../../lib/hooks/useScrollLock';
+import { cycleTabFocus, focusableWithin } from '../../lib/utils/focus-trap';
 import {
 	ISSUE_SORTS,
 	ISSUE_SORT_LABELS,
@@ -159,8 +161,39 @@ export function IssuesView({
 	const groupingUseful = distinctRules < filteredCount;
 
 	const [filtersOpen, setFiltersOpen] = useState(false);
+	const filtersBtnRef = useRef<HTMLButtonElement | null>(null);
+	const sheetRef = useRef<HTMLDivElement | null>(null);
+
+	useScrollLock(filtersOpen);
+
+	useEffect(() => {
+		if (!filtersOpen) return;
+		const sheet = sheetRef.current;
+		if (sheet) {
+			focusableWithin(sheet)[0]?.focus();
+		}
+		const handleKeydown = (event: KeyboardEvent) => {
+			if (event.key === 'Escape') {
+				event.preventDefault();
+				setFiltersOpen(false);
+				filtersBtnRef.current?.focus();
+				return;
+			}
+			if (event.key === 'Tab' && sheetRef.current) {
+				cycleTabFocus(focusableWithin(sheetRef.current), event);
+			}
+		};
+		window.addEventListener('keydown', handleKeydown);
+		return () => window.removeEventListener('keydown', handleKeydown);
+	}, [filtersOpen]);
 
 	const activeChips: { key: string; label: string; onClear: () => void }[] = [];
+	if (newOnly && newIssueIds && onNewOnlyChange)
+		activeChips.push({
+			key: 'new',
+			label: 'New in this deploy',
+			onClear: () => onNewOnlyChange(false)
+		});
 	if (activeSeverity)
 		activeChips.push({
 			key: 'severity',
@@ -246,6 +279,7 @@ export function IssuesView({
 					aria-label="Search findings"
 				/>
 				<button
+					ref={filtersBtnRef}
 					type="button"
 					className="btn btn--ghost iview__filters-btn"
 					onClick={() => setFiltersOpen(true)}
@@ -269,15 +303,27 @@ export function IssuesView({
 					type="button"
 					className="iview__backdrop"
 					aria-label="Close filters"
-					onClick={() => setFiltersOpen(false)}
+					onClick={() => {
+						setFiltersOpen(false);
+						filtersBtnRef.current?.focus();
+					}}
 				/>
 			)}
-			<div className={`iview__side${filtersOpen ? ' iview__side--open' : ''}`}>
+			<div
+				ref={sheetRef}
+				className={`iview__side${filtersOpen ? ' iview__side--open' : ''}`}
+				role={filtersOpen ? 'dialog' : undefined}
+				aria-modal={filtersOpen ? 'true' : undefined}
+				aria-label={filtersOpen ? 'Filter findings sheet' : undefined}
+			>
 				{sidebar}
 				<button
 					type="button"
 					className="btn btn--primary iview__sheet-done"
-					onClick={() => setFiltersOpen(false)}
+					onClick={() => {
+						setFiltersOpen(false);
+						filtersBtnRef.current?.focus();
+					}}
 				>
 					Show {filteredCount} finding{filteredCount === 1 ? '' : 's'}
 				</button>

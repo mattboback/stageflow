@@ -74,11 +74,12 @@ export default function Scan() {
 	const isRunning = RUNNING_STATES.has(status);
 	const isComplete = status === 'complete';
 	const isFailed = status === 'failed' || status === 'error';
+	const isCancelled = status === 'cancelled';
 
 	// On completion, hand off to the report surface.
 	useEffect(() => {
 		if (isComplete) {
-			void navigate(`/scan/${id}/report${projectQuery}`, { replace: true });
+			void navigate(`/scan/${encodeURIComponent(id)}/report${projectQuery}`, { replace: true });
 		}
 	}, [isComplete, id, navigate, projectQuery]);
 
@@ -146,7 +147,7 @@ export default function Scan() {
 			totalMs: scanner?.total_ms
 		};
 	});
-	const doneCount = completed.size;
+	const doneCount = channels.filter((ch) => ch.state === 'done').length;
 	const failedCount = channels.filter((ch) => ch.state === 'err').length;
 	const settledCount = doneCount + failedCount;
 	const totalCount = expected.length;
@@ -171,6 +172,8 @@ export default function Scan() {
 		<Pill variant="done">Complete</Pill>
 	) : isFailed ? (
 		<Pill variant="error">Failed</Pill>
+	) : isCancelled ? (
+		<Pill variant="queued">Cancelled</Pill>
 	) : status === 'loading' ? (
 		<Pill variant="queued">Connecting</Pill>
 	) : queuePosition !== undefined ? (
@@ -190,13 +193,15 @@ export default function Scan() {
 
 	const heading = isFailed
 		? 'Scan failed'
-		: isComplete
-			? 'Scan complete'
-			: status === 'completing' || (totalCount > 0 && settledCount === totalCount)
-				? 'Finalizing report'
-				: queuePosition !== undefined
-					? 'Waiting in the queue'
-					: 'Scan in progress';
+		: isCancelled
+			? 'Scan cancelled'
+			: isComplete
+				? 'Scan complete'
+				: status === 'completing' || (totalCount > 0 && settledCount === totalCount)
+					? 'Finalizing report'
+					: queuePosition !== undefined
+						? 'Waiting in the queue'
+						: 'Scan in progress';
 
 	return (
 		<>
@@ -258,7 +263,10 @@ export default function Scan() {
 								<small>elapsed</small>
 							</div>
 							{isComplete && (
-								<Link className="btn btn--primary" to={`/scan/${id}/report${projectQuery}`}>
+								<Link
+									className="btn btn--primary"
+									to={`/scan/${encodeURIComponent(id)}/report${projectQuery}`}
+								>
 									View report{' '}
 									<span className="ar" aria-hidden="true">
 										→
@@ -284,6 +292,22 @@ export default function Scan() {
 											Retry connection
 										</button>
 									)}
+								</div>
+							</div>
+						</div>
+					)}
+
+					{isCancelled && (
+						<div className="note" role="status">
+							<span className="note__ic" aria-hidden="true">
+								i
+							</span>
+							<div>
+								<span>This scan was cancelled before completion.</span>
+								<div className="note__actions">
+									<Link className="btn btn--ghost btn--sm" to={playgroundPath}>
+										Back to playground
+									</Link>
 								</div>
 							</div>
 						</div>

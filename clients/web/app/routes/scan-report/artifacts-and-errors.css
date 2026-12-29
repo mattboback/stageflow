@@ -1,0 +1,235 @@
+/* ---- artifacts view ---- */
+.artifacts {
+	display: grid;
+	gap: var(--sp-5);
+	margin-top: var(--sp-5);
+}
+/* Manual checks: the Lighthouse checklist, kept out of the findings list. */
+.mchecks {
+	margin-top: var(--sp-5);
+	background: var(--surface);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	box-shadow: var(--shadow-sm);
+}
+.mchecks__head {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	padding: var(--sp-4);
+	cursor: pointer;
+}
+.mchecks__head h3 {
+	font-size: var(--fs-6);
+	margin: 0;
+}
+.mchecks__count,
+.mchecks__meta {
+	color: var(--ink-muted);
+	font-size: var(--fs-3);
+}
+.mchecks__lede {
+	margin: 0;
+	padding: 0 var(--sp-4) var(--sp-4);
+	color: var(--ink-muted);
+	font-size: var(--fs-4);
+	max-width: 72ch;
+}
+.mchecks__list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+.mchecks__row {
+	padding: var(--sp-4);
+	border-top: 1px solid var(--line);
+	font-size: var(--fs-4);
+}
+.mchecks__title {
+	margin: 0;
+	font-weight: 600;
+	color: var(--ink-strong);
+}
+.mchecks__desc,
+.mchecks__meta {
+	margin: var(--sp-1) 0 0;
+}
+.rsection-artifacts {
+	display: grid;
+	gap: var(--sp-5);
+	margin-top: var(--sp-5);
+}
+.artifacts__card,
+.errview__card {
+	background: var(--surface);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	overflow: hidden;
+	box-shadow: var(--shadow-sm);
+}
+.artifacts__head,
+.errview__head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: var(--sp-4);
+	border-bottom: 1px solid var(--line);
+}
+.artifacts__head h3,
+.errview__head h3 {
+	font-size: var(--fs-6);
+	margin: 0;
+}
+.artifacts__body {
+	padding: var(--sp-4);
+}
+.artifacts__links {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	gap: var(--sp-2);
+}
+.artifacts__links--inline {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--sp-2) var(--sp-5);
+}
+.artifacts__links a {
+	color: var(--signal-ink);
+	font-size: var(--fs-4);
+	font-weight: 500;
+	text-decoration: none;
+}
+.artifacts__links a:hover {
+	text-decoration: underline;
+}
+.artifacts__note {
+	color: var(--ink-muted);
+	font-size: var(--fs-3);
+	margin: var(--sp-4) 0 0;
+	line-height: 1.5;
+}
+.artifacts__matrix-wrap {
+	overflow-x: auto;
+	-webkit-overflow-scrolling: touch;
+}
+.artifacts__matrix {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: var(--fs-4);
+	text-align: left;
+}
+.artifacts__matrix th,
+.artifacts__matrix td {
+	padding: var(--sp-3) var(--sp-4);
+	border-bottom: 1px solid var(--line);
+	white-space: nowrap;
+}
+.artifacts__matrix thead th {
+	font-size: var(--fs-3);
+	font-weight: 600;
+	color: var(--ink-muted);
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	background: var(--surface-sunk);
+}
+.artifacts__matrix tbody tr:last-child th,
+.artifacts__matrix tbody tr:last-child td {
+	border-bottom: 0;
+}
+.artifacts__matrix-scanner {
+	font-weight: 600;
+	color: var(--ink-strong);
+}
+.artifacts__matrix a {
+	color: var(--signal-ink);
+	font-weight: 500;
+	text-decoration: none;
+}
+.artifacts__matrix a:hover {
+	text-decoration: underline;
+}
+
+/* ---- errors view ---- */
+.errview--compact {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	padding: var(--sp-3) var(--sp-4);
+	background: var(--surface);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	font-size: var(--fs-4);
+	box-shadow: var(--shadow-sm);
+}
+.errview__check {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 1.2rem;
+	height: 1.2rem;
+	border-radius: 50%;
+	background: var(--sev-pass-ink);
+	color: var(--on-severity);
+	font-size: var(--fs-1);
+	font-weight: 700;
+	flex-shrink: 0;
+}
+.errview__ok-label {
+	color: var(--ink-strong);
+	font-weight: 600;
+}
+.errview__ok-sub {
+	color: var(--ink-muted);
+	font-size: var(--fs-3);
+}
+.errview__zero {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	padding: var(--sp-4);
+	color: var(--ink-muted);
+	font-size: var(--fs-4);
+}
+.errview__list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+.errview__row {
+	padding: var(--sp-4);
+	border-top: 1px solid var(--line);
+	font-size: var(--fs-4);
+}
+.errview__row:first-child {
+	border-top: 0;
+}
+.errview__msg {
+	margin: 0;
+	font-weight: 600;
+	color: var(--ink-strong);
+}
+.errview__meta {
+	margin: var(--sp-1) 0 0;
+	color: var(--ink-muted);
+	font-size: var(--fs-3);
+}
+.errview__retry {
+	margin: var(--sp-2) 0 0;
+	font-size: var(--fs-3);
+	color: var(--ink-muted);
+}
+
+/* ---- placeholder sections: .blankslate--framed standing in for the whole
+   report body, so it sits on a card surface at the panel radius ---- */
+.rsection-placeholder {
+	margin-top: var(--sp-5);
+	padding: 3rem 1.5rem;
+	border-radius: var(--r-lg);
+	background: var(--surface);
+}
+.rsection-placeholder h2 {
+	font-size: var(--fs-7);
+	margin: 0 0 var(--sp-2);
+}

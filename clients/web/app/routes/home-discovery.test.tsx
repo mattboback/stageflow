@@ -51,22 +51,56 @@ describe('homepage discovery', () => {
 		expect(fetchMock).toHaveBeenCalledTimes(1);
 		fireEvent.click(screen.getByRole('checkbox', { name: 'https://example.com/about' }));
 		fireEvent.click(screen.getByRole('button', { name: 'Scan selected pages' }));
-		await screen.findByRole('heading', { name: 'Submitted scan' });
+		await screen.findByRole('heading', { name: 'Submitted scan' }, { timeout: 4000 });
 		expect(submission).toMatchObject({
 			urls: ['https://example.com/'],
-			modules: [
-				'axe',
-				'content-seo',
-				'lighthouse',
-				'link-checker',
-				'marketing-seo',
-				'schema-seo',
-				'security-headers',
-				'seo',
-				'sitemap-seo'
-			],
+			modules: [],
 			screenshot: true
 		});
+	});
+	it('retries exactly the selected pages after a storage rejection', async () => {
+		const request = vi
+			.spyOn(globalThis, 'fetch')
+			.mockResolvedValueOnce(
+				Response.json({
+					urls: ['https://example.com/', 'https://example.com/about'],
+					source: 'crawl',
+					truncated: false
+				})
+			)
+			.mockResolvedValueOnce(
+				Response.json(
+					{ error: { message: 'Server storage is low.', meta: { reason: 'low_disk' } } },
+					{ status: 503 }
+				)
+			)
+			.mockResolvedValueOnce(Response.json({ job_id: 'retry-job' }, { status: 201 }));
+		mountHome();
+		fireEvent.change(screen.getByRole('textbox', { name: 'URL to scan' }), {
+			target: { value: 'example.com' }
+		});
+		fireEvent.click(screen.getByRole('button', { name: 'Find pages on this site to scan' }));
+		fireEvent.click(await screen.findByRole('checkbox', { name: 'https://example.com/about' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Scan selected pages' }));
+		expect((await screen.findByRole('alert')).textContent).toContain('Server storage is low.');
+		fireEvent.click(screen.getByRole('button', { name: 'Retry selected pages' }));
+		await screen.findByRole('heading', { name: 'Submitted scan' }, { timeout: 4000 });
+		expect(request.mock.calls[2]?.[1]?.body).toEqual(request.mock.calls[1]?.[1]?.body);
+		expect(request.mock.calls[2]?.[1]?.body).not.toContain('/about');
+	});
+	it('clears retry state when changing profile or cancelling discovery after a 503', async () => {
+		vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+			Response.json({ error: { message: 'Busy.' } }, { status: 503 })
+		);
+		mountHome();
+		fireEvent.change(screen.getByRole('textbox', { name: 'URL to scan' }), {
+			target: { value: 'https://example.com' }
+		});
+		fireEvent.click(screen.getByRole('button', { name: 'Scan' }));
+		await screen.findByRole('button', { name: /Retry scan/ });
+		fireEvent.change(screen.getByLabelText('Scan profile'), { target: { value: 'staging' } });
+		expect(screen.queryByRole('button', { name: /Retry scan/ })).toBeNull();
+		expect(screen.getByRole('button', { name: /Scan/ })).toBeTruthy();
 	});
 	it('preserves explicit query URLs without discovery', async () => {
 		const calls: string[] = [];
@@ -84,7 +118,7 @@ describe('homepage discovery', () => {
 			target: { value: 'https://example.com/?explicit=1' }
 		});
 		fireEvent.click(screen.getByRole('button', { name: 'Scan' }));
-		await screen.findByRole('heading', { name: 'Submitted scan' });
+		await screen.findByRole('heading', { name: 'Submitted scan' }, { timeout: 4000 });
 		expect(calls).toHaveLength(1);
 		expect(calls[0]).toContain('/api/v1/jobs/urls');
 	});

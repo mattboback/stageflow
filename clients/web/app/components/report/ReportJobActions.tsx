@@ -143,7 +143,7 @@ export function ReportJobActions({
 			{confirmDelete && (
 				<ConfirmDialog
 					title="Delete this scan?"
-					detail="Removes hosted artifacts and hides this report URL. The durable job record is not erased. A copy kept in a local project stays in this browser."
+					detail="Removes this scan's job record and hosted files at once. It does not reach backups already taken. A copy kept in a local project stays in this browser."
 					confirmLabel={deleting ? 'Deleting…' : 'Delete scan'}
 					destructive
 					busy={deleting}

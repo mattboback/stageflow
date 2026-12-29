@@ -73,14 +73,7 @@ function ManualPageReview({
 				{review?.verdict ? ` · ${review.verdict}` : ' · needs review'}
 			</summary>
 			{review?.verdict ? (
-				<button
-					type="button"
-					className="btn btn--quiet"
-					onClick={() => {
-						if (review.note) setVerdict(subject, { note: review.note });
-						else clearVerdict(subject);
-					}}
-				>
+				<button type="button" className="btn btn--quiet" onClick={() => clearVerdict(subject)}>
 					Clear verdict
 				</button>
 			) : (

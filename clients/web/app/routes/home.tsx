@@ -1,6 +1,6 @@
 import { MAX_SCAN_PAGES } from '../lib/scan-policy';
 import { ScanProfileSelector } from '../components/ScanProfileSelector';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, type MetaFunction } from 'react-router';
 
 import { DiscoveryPreview } from '../components/DiscoveryPreview';
@@ -11,7 +11,12 @@ import { DEMO_CROP } from '../lib/demo/demo-crop';
 import { clamp, type Rect, type ViewBox } from '../lib/report/screenshot-crop';
 import { DEMO_SUMMARY } from '../lib/demo/demo-summary';
 import DEMO_TERMINAL from '../lib/demo/demo-terminal.json';
-import { discoverPages, submitScanJob, type DiscoverPagesResponse } from '../lib/api/client';
+import {
+	ScanUnavailableError,
+	discoverPages,
+	submitScanJob,
+	type DiscoverPagesResponse
+} from '../lib/api/client';
 import { SCANNER_META } from '../lib/report/scanner-identity';
 import { normalizeUrlInput, validateHttpUrl } from '../lib/url';
 import {
@@ -87,9 +92,25 @@ export default function Home() {
 	const [url, setUrl] = useState('');
 	const [profile, setProfile] = useState<'production' | 'staging'>('production');
 	const [submitting, setSubmitting] = useState(false);
+	const submittingRef = useRef(false);
+	const discoverAbortRef = useRef<AbortController | null>(null);
+	const [retry, setRetry] = useState<'single' | 'selection' | null>(null);
 	const [urlError, setUrlError] = useState<string | null>(null);
 	const [discovering, setDiscovering] = useState(false);
 	const [discoveryPreview, setDiscoveryPreview] = useState<DiscoverPagesResponse | null>(null);
+
+	useEffect(() => {
+		return () => {
+			discoverAbortRef.current?.abort();
+		};
+	}, []);
+
+	function abortDiscovery() {
+		if (discoverAbortRef.current) {
+			discoverAbortRef.current.abort();
+			discoverAbortRef.current = null;
+		}
+	}
 
 	function checkedSeed(): string | null {
 		const normalized = normalizeUrlInput(url);
@@ -105,11 +126,15 @@ export default function Home() {
 		setUrlError(null);
 		return checked.url;
 	}
-	async function submitURLs(targets: string[]) {
+	async function submitURLs(targets: string[], selection = false) {
+		if (submittingRef.current) return;
+		abortDiscovery();
+		setRetry(null);
 		if (targets.length > MAX_SCAN_PAGES) {
 			setUrlError(`A scan can contain at most ${MAX_SCAN_PAGES} URLs. Select fewer pages.`);
 			return;
 		}
+		submittingRef.current = true;
 		setSubmitting(true);
 		setUrlError(null);
 		try {
@@ -118,13 +143,16 @@ export default function Home() {
 				file: null,
 				urls: targets,
 				profile,
-				scanners: Object.keys(SCANNER_META).map((id) => ({ id, enabled: true })),
+				// Empty selection lets the server run all scanners enabled in its /api/v1/scanners catalog.
+				scanners: [],
 				screenshot: true
 			});
 			await navigate(`/scan/${encodeURIComponent(job.job_id)}`);
 		} catch (error) {
+			if (error instanceof ScanUnavailableError) setRetry(selection ? 'selection' : 'single');
 			setUrlError(error instanceof Error ? error.message : 'Could not submit the scan.');
 		} finally {
+			submittingRef.current = false;
 			setSubmitting(false);
 		}
 	}
@@ -136,14 +164,24 @@ export default function Home() {
 	async function onScanWebsite() {
 		const seed = checkedSeed();
 		if (!seed) return;
+		abortDiscovery();
+		const controller = new AbortController();
+		discoverAbortRef.current = controller;
+		setRetry(null);
 		setDiscovering(true);
 		setDiscoveryPreview(null);
 		try {
-			setDiscoveryPreview(await discoverPages(seed));
+			const result = await discoverPages(seed, controller.signal);
+			if (controller.signal.aborted) return;
+			setDiscoveryPreview(result);
 		} catch (error) {
+			if (controller.signal.aborted) return;
 			setUrlError(error instanceof Error ? error.message : 'Could not discover website pages.');
 		} finally {
-			setDiscovering(false);
+			if (discoverAbortRef.current === controller) {
+				discoverAbortRef.current = null;
+				setDiscovering(false);
+			}
 		}
 	}
 
@@ -177,10 +215,13 @@ export default function Home() {
 										placeholder="https://example.com"
 										value={url}
 										disabled={submitting || discovering}
-										aria-invalid={urlError ? true : undefined}
+										aria-invalid={urlError && !retry ? true : undefined}
 										aria-describedby={urlError ? 'url-error' : undefined}
 										onChange={(e) => {
+											abortDiscovery();
 											setUrl(e.target.value);
+											setRetry(null);
+											setDiscoveryPreview(null);
 											if (urlError) setUrlError(null);
 										}}
 									/>
@@ -195,7 +236,7 @@ export default function Home() {
 									type="submit"
 									disabled={submitting || discovering}
 								>
-									{submitting ? 'Starting…' : 'Scan'}{' '}
+									{submitting ? 'Starting…' : retry === 'single' ? 'Retry scan' : 'Scan'}{' '}
 									<span className="ar" aria-hidden="true">
 										→
 									</span>
@@ -217,16 +258,28 @@ export default function Home() {
 									</button>
 									<p id="discover-hint">Then pick up to {MAX_SCAN_PAGES} to scan.</p>
 								</div>
-								<ScanProfileSelector profile={profile} onChange={setProfile} />
+								<ScanProfileSelector
+									profile={profile}
+									onChange={(next) => {
+										setProfile(next);
+										setRetry(null);
+									}}
+								/>
 							</div>
 							{discoveryPreview && (
 								<DiscoveryPreview
 									key={JSON.stringify(discoveryPreview)}
 									result={discoveryPreview}
-									confirmLabel="Scan selected pages"
+									confirmLabel={
+										retry === 'selection' ? 'Retry selected pages' : 'Scan selected pages'
+									}
 									busy={submitting}
-									onConfirm={(selected) => void submitURLs(selected)}
-									onCancel={() => setDiscoveryPreview(null)}
+									onConfirm={(selected) => void submitURLs(selected, true)}
+									onCancel={() => {
+										abortDiscovery();
+										setDiscoveryPreview(null);
+										setRetry(null);
+									}}
 								/>
 							)}
 							<p className="hero__note muted">

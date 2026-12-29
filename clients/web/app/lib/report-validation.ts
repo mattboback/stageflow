@@ -1,9 +1,16 @@
 import type { UnifiedReport } from './types/unified-report';
 import type { LocalProjectConfiguration } from './projects';
+import { safeHttpUrl } from './url';
 
 type Guard = (value: unknown) => boolean;
 const string: Guard = (value) => typeof value === 'string';
 const number: Guard = (value) => typeof value === 'number' && Number.isFinite(value);
+const nonNegativeNumber: Guard = (value) => number(value) && (value as number) >= 0;
+const nonNegativeInt: Guard = (value) =>
+	typeof value === 'number' && Number.isInteger(value) && value >= 0;
+const httpUrl: Guard = (value) => typeof value === 'string' && safeHttpUrl(value) !== null;
+const optionalHttpUrl: Guard = (value) =>
+	typeof value === 'string' && (value === '' || safeHttpUrl(value) !== null);
 const boolean: Guard = (value) => typeof value === 'boolean';
 const record: Guard = (value) =>
 	value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -37,6 +44,55 @@ const strings = (...keys: string[]) => Object.fromEntries(keys.map((key) => [key
 const numbers = (...keys: string[]) => Object.fromEntries(keys.map((key) => [key, number]));
 const severity = oneOf('critical', 'serious', 'moderate', 'minor', 'info');
 const profile = oneOf('production', 'staging');
+const domainCategory = oneOf(
+	'accessibility',
+	'seo',
+	'security',
+	'links',
+	'best-practices',
+	'performance'
+);
+const lighthouseCategory = object({
+	id: oneOf('performance', 'accessibility', 'best-practices', 'seo', 'pwa'),
+	title: string,
+	avgScore: number
+});
+const categoryScore = object(
+	{
+		category: domainCategory,
+		label: string,
+		score: number,
+		scoreGrade: string,
+		issueCount: nonNegativeInt
+	},
+	{ passCount: nonNegativeInt }
+);
+const issueRemediation = object(
+	{},
+	{
+		...strings('summary', 'beforeCode', 'afterCode', 'language'),
+		snippets: array(object(strings('label', 'language', 'code')))
+	}
+);
+const pageSecurityHeaders = object(
+	{},
+	{
+		statusCode: nonNegativeInt,
+		presentHeaders: dictionary(string),
+		missingHeaders: array(string)
+	}
+);
+const pageCoreWebVitals = object(
+	{},
+	{
+		lcpMs: nonNegativeNumber,
+		cls: nonNegativeNumber,
+		tbtMs: nonNegativeNumber,
+		fcpMs: nonNegativeNumber,
+		speedIndexMs: nonNegativeNumber,
+		ttfbMs: nonNegativeNumber
+	}
+);
 const severityCounts = object(numbers('critical', 'serious', 'moderate', 'minor'), {
 	info: number
 });
@@ -67,7 +123,10 @@ const issue = object(
 		elementCount: number
 	},
 	{
-		...strings('severityRaw', 'helpUrl', 'category', 'howToFix'),
+		...strings('severityRaw', 'category', 'howToFix'),
+		helpUrl: optionalHttpUrl,
+		scope: oneOf('element', 'page', 'origin'),
+		remediation: issueRemediation,
 		wcagTags: array(string),
 		elementsTruncated: boolean,
 		occurrences: array(occurrence),
@@ -131,6 +190,36 @@ const page = object(
 	{
 		...strings('path', 'startedAt', 'finishedAt'),
 		bySeverity: severityCounts,
+		seo: object(
+			{},
+			{
+				...strings('title', 'canonical', 'description', 'robots', 'language'),
+				statusCode: (value) =>
+					typeof value === 'number' && Number.isInteger(value) && value >= 100 && value <= 599,
+				googlebotAllowed: boolean,
+				googlebotNoindex: boolean,
+				bingbotNoindex: boolean,
+				inSitemap: boolean,
+				sitemapGap: boolean,
+				coverageNotes: array(string),
+				wordCount: nonNegativeInt,
+				internalLinks: nonNegativeInt,
+				externalLinks: nonNegativeInt,
+				ogTags: dictionary(string),
+				twitterTags: dictionary(string),
+				headings: array(
+					object({
+						level: (value) =>
+							typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 6,
+						text: string
+					})
+				),
+				structuredDataTypes: array(string)
+			}
+		),
+		securityHeaders: pageSecurityHeaders,
+		lighthouseCategories: array(lighthouseCategory),
+		coreWebVitals: pageCoreWebVitals,
 		pageOverview
 	}
 );
@@ -173,7 +262,8 @@ const report = object(
 		meta: object(
 			{ jobId: string },
 			{
-				...strings('baseUrl', 'scannedAt', 'completedAt', 'policyVersion'),
+				...strings('scannedAt', 'completedAt', 'policyVersion'),
+				baseUrl: optionalHttpUrl,
 				durationMs: number,
 				profile,
 				scanContext
@@ -185,13 +275,9 @@ const report = object(
 				score: number,
 				scoreGrade: string,
 				byScanner: dictionary(number),
-				lighthouseCategories: array(
-					object({
-						id: oneOf('performance', 'accessibility', 'best-practices', 'seo', 'pwa'),
-						title: string,
-						avgScore: number
-					})
-				)
+				lighthouseCategories: array(lighthouseCategory),
+				categoryScores: array(categoryScore),
+				passedRulesCount: nonNegativeInt
 			}
 		),
 		scanners: array(scanner),
@@ -213,7 +299,7 @@ const report = object(
 		manualChecks: array(
 			object(
 				{ ...strings('scanner', 'ruleId', 'title'), pageCount: number },
-				{ ...strings('description', 'helpUrl'), pageIds: array(string) }
+				{ description: string, helpUrl: optionalHttpUrl, pageIds: array(string) }
 			)
 		),
 		assessment: object(
@@ -223,7 +309,7 @@ const report = object(
 				...numbers('actionable', 'expected', 'needsReview'),
 				dispositionByIssue: dictionary(oneOf('actionable', 'expected', 'needs-review'))
 			},
-			{ score: number, scoreGrade: string }
+			{ score: number, scoreGrade: string, categoryScores: array(categoryScore) }
 		)
 	}
 );
@@ -237,7 +323,7 @@ export function isUnifiedReport(value: unknown): value is UnifiedReport {
 export function isProjectConfiguration(value: unknown): value is LocalProjectConfiguration {
 	return object(
 		{
-			urls: array(string),
+			urls: array(httpUrl),
 			scanners: array(object({ id: string, enabled: boolean }, { config: record }))
 		},
 		{

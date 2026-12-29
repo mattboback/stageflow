@@ -364,6 +364,19 @@ export function saveVerificationRequest(
 	}
 }
 
+export function removeVerificationRequest(jobId: string, storage?: VerificationStorage): void {
+	try {
+		const activeStorage = storage ?? window.localStorage;
+		const existing = readRequests(activeStorage);
+		const filtered = existing.filter((request) => request.jobId !== jobId);
+		if (filtered.length !== existing.length) {
+			activeStorage.setItem(VERIFICATION_STORAGE_KEY, JSON.stringify(filtered));
+		}
+	} catch {
+		// Best-effort cleanup of stale pending entries.
+	}
+}
+
 export function loadVerificationRequest(
 	jobId: string,
 	storage?: VerificationStorage

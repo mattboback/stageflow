@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import Playground from './playground';
@@ -13,12 +13,13 @@ vi.mock('../lib/api/client', async (original) => ({
 }));
 afterEach(cleanup);
 
-it('hides ZIP upload from hosted configuration', () => {
+it('hides ZIP upload from hosted configuration', async () => {
 	render(
 		<MemoryRouter>
 			<Playground />
 		</MemoryRouter>
 	);
+	await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
 	expect(screen.queryByRole('button', { name: 'ZIP upload' })).toBeNull();
 	// With URL the only target type, there is no toggle to show.
 	expect(screen.queryByRole('group', { name: 'Target type' })).toBeNull();

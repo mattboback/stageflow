@@ -10,14 +10,18 @@ import type { ProjectDiff } from '../../lib/projects';
 import type { UnifiedReport } from '../../lib/types/unified-report';
 
 import { AllClearBanner } from './AllClearBanner';
+import { IssueDetailModal } from './IssueDetailModal';
 import { IssueRowCard } from './IssueRowCard';
 import { LighthouseSummary } from './LighthouseSummary';
+import { ManualChecksPanel } from './ManualChecksPanel';
 import { ReportHeader } from './ReportHeader';
 import { ScannerText } from './ScannerText';
 import { SeverityBar, SeverityLegend } from './SeverityBar';
 import { VisualReviewPanel } from './VisualReviewPanel';
 import { ManualReviewTab } from './verify/ManualReviewTab';
 import { VerifyContrastTab } from './verify/VerifyContrastTab';
+import { ReviewVerdictProvider } from '../../lib/hooks/useReviewVerdicts';
+import { createReviewVerdictStore } from '../../lib/report/review-verdict-store';
 
 const report = loadAllScansFixture();
 const zeroSeverity: UnifiedReport['summary']['bySeverity'] = {
@@ -479,5 +483,166 @@ describe('VerifyContrastTab', () => {
 
 		expect(screen.getByText('Verified · pass')).toBeTruthy();
 		expect(screen.getByText(/large text/).textContent).toContain('3.0:1 required');
+	});
+
+	it('uses ConfirmDialog instead of window.confirm when overriding a failing measurement', () => {
+		const confirmSpy = vi.spyOn(window, 'confirm');
+		const issue = {
+			...report.issues[0]!,
+			id: 'contrast-override-test',
+			scanner: 'axe',
+			ruleId: 'color-contrast',
+			description: 'Verify rendered contrast.',
+			scannerData: {
+				axeIncomplete: true,
+				contrastData: {
+					fgColor: '#999999',
+					bgColor: '#ffffff',
+					fontSize: '16px',
+					fontWeight: '400'
+				}
+			}
+		};
+
+		render(
+			<VerifyContrastTab
+				issue={issue}
+				page={null}
+				pageOverviewUrl={null}
+				jobId="contrast-override-job"
+			/>
+		);
+		fireEvent.click(screen.getByRole('button', { name: 'Pass anyway' }));
+		expect(confirmSpy).not.toHaveBeenCalled();
+		const dialog = screen.getByRole('dialog', { name: 'Mark as passing anyway?' });
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Mark pass' }));
+		expect(screen.getByText('Verified · pass')).toBeTruthy();
+		confirmSpy.mockRestore();
+	});
+});
+
+describe('ManualChecksPanel verdict clearing', () => {
+	it('clears verdict while preserving an existing review note', () => {
+		const store = createReviewVerdictStore(null, () => '2026-10-01T00:00:00Z', {
+			'manual-job': {
+				'manual:logical-tab-order:p1': {
+					verdict: 'pass',
+					note: 'Checked keyboard order',
+					at: '2026-10-01T00:00:00Z'
+				}
+			}
+		});
+		render(
+			<ReviewVerdictProvider
+				store={store}
+				context={{
+					jobId: 'manual-job',
+					pageLabels: { p1: '/' },
+					subjects: {}
+				}}
+			>
+				<ManualChecksPanel
+					checks={[
+						{
+							ruleId: 'logical-tab-order',
+							title: 'The page has a logical tab order',
+							description: 'Tab through interactive controls.',
+							pageCount: 1,
+							pageIds: ['p1']
+						}
+					]}
+					pagesScanned={1}
+				/>
+			</ReviewVerdictProvider>
+		);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Clear verdict' }));
+		expect(
+			store.getSnapshot()['manual-job']?.['manual:logical-tab-order:p1']?.verdict
+		).toBeUndefined();
+		expect(store.getSnapshot()['manual-job']?.['manual:logical-tab-order:p1']?.note).toBe(
+			'Checked keyboard order'
+		);
+		expect(screen.getByRole('button', { name: 'Mark pass' })).toBeTruthy();
+	});
+});
+
+describe('XSS URL guards in report links', () => {
+	it('refuses to render javascript: links in ReportHeader, IssueDetailModal, and ManualReviewTab', () => {
+		const badReport: UnifiedReport = {
+			...report,
+			meta: { ...report.meta, baseUrl: 'javascript:alert(1)' }
+		};
+		const { unmount } = render(<ReportHeader report={badReport} />);
+		expect(screen.queryByRole('link', { name: /javascript:/i })).toBeNull();
+		expect(screen.getByText('javascript:alert(1)')).toBeTruthy();
+		unmount();
+
+		const badIssue = {
+			...report.issues[0]!,
+			id: 'bad-url-issue',
+			helpUrl: 'javascript:alert(2)'
+		};
+		const modal = render(
+			<IssueDetailModal
+				issue={badIssue}
+				page={null}
+				issues={[badIssue]}
+				screenshots={[]}
+				onClose={vi.fn()}
+			/>
+		);
+		expect(screen.queryByRole('link', { name: /Docs/ })).toBeNull();
+		expect(screen.queryByRole('link', { name: /Learn more about this rule/ })).toBeNull();
+		modal.unmount();
+
+		render(<ManualReviewTab issue={badIssue} jobId="bad-url-job" />);
+		expect(screen.queryByRole('link', { name: /Review the scanner guidance/ })).toBeNull();
+	});
+});
+
+describe('IssueDetailModal & VisualReviewPanel keyboard accessibility', () => {
+	it('uses j/k for issue navigation without hijacking ArrowDown/ArrowRight', () => {
+		const onNavigate = vi.fn();
+		const first = { ...report.issues[0]!, id: 'nav-1' };
+		const second = { ...report.issues[0]!, id: 'nav-2' };
+		render(
+			<IssueDetailModal
+				issue={first}
+				page={null}
+				issues={[first, second]}
+				screenshots={[]}
+				onClose={vi.fn()}
+				onNavigate={onNavigate}
+			/>
+		);
+
+		fireEvent.keyDown(window, { key: 'ArrowDown' });
+		fireEvent.keyDown(window, { key: 'ArrowRight' });
+		expect(onNavigate).not.toHaveBeenCalled();
+
+		fireEvent.keyDown(window, { key: 'j' });
+		expect(onNavigate).toHaveBeenCalledWith('nav-2');
+	});
+
+	it('supports roving arrow-key navigation on VisualReviewPanel location tabs', () => {
+		const page = report.pages[0]!;
+		render(
+			<VisualReviewPanel
+				report={{ ...report, pages: [page], issues: [report.issues[0]!] }}
+				screenshots={[]}
+				activeScanner={null}
+				activePage={page.id}
+				getReviewVerdict={() => null}
+				onSelectPage={vi.fn()}
+				onIssueSelect={vi.fn()}
+			/>
+		);
+
+		const pageLevelTab = screen.getByRole('tab', { name: /^Page-level/ });
+		const pinnedTab = screen.getByRole('tab', { name: /^Pinned on page/ });
+		fireEvent.keyDown(pageLevelTab, { key: 'ArrowRight' });
+		expect(pinnedTab.getAttribute('aria-selected')).toBe('true');
+		expect(screen.getByRole('tabpanel')).toBeTruthy();
 	});
 });

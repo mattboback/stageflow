@@ -55,8 +55,19 @@ function makeIssue(overrides: Partial<IssueDetail> = {}): IssueDetail {
 }
 
 describe('Domain Sub-Scores & Passed Rules', () => {
-	it('computes v2.2.0 fallback domain sub-scores on /demo and deduplicates security-headers per origin', () => {
-		const scores = computeCategoryScores(demoReport);
+	it('computes v2.2.0 fallback domain sub-scores and deduplicates security-headers per origin', () => {
+		const legacySummary = { ...demoReport.summary };
+		delete legacySummary.categoryScores;
+		delete legacySummary.passedRulesCount;
+		const legacyAssessment = { ...demoReport.assessment! };
+		delete legacyAssessment.categoryScores;
+		const legacyReport: UnifiedReport = {
+			...demoReport,
+			version: '2.2.0',
+			summary: legacySummary,
+			assessment: legacyAssessment
+		};
+		const scores = computeCategoryScores(legacyReport);
 		expect(scores.map((item) => item.category)).toEqual([
 			'accessibility',
 			'seo',
@@ -71,14 +82,17 @@ describe('Domain Sub-Scores & Passed Rules', () => {
 		expect(security?.score).toBeLessThan(100);
 		expect(security?.scoreGrade).toBeTruthy();
 
-		const passed = getPassedRulesCount(demoReport);
+		const passed = getPassedRulesCount(legacyReport);
 		expect(passed).toBeGreaterThan(200);
 	});
 
 	it('prefers explicit v2.3.0 categoryScores and passedRulesCount when present', () => {
+		const assessmentWithoutCategoryScores = { ...demoReport.assessment! };
+		delete assessmentWithoutCategoryScores.categoryScores;
 		const v23: UnifiedReport = {
 			...demoReport,
 			version: '2.3.0',
+			assessment: assessmentWithoutCategoryScores,
 			summary: {
 				...demoReport.summary,
 				passedRulesCount: 412,
@@ -194,18 +208,42 @@ describe('SeoPreviewPanel', () => {
 		expect(onIssueSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'sec-csp' }));
 	});
 
-	it('gracefully renders v2.2.0 /demo reports without page.seo snapshots', () => {
-		render(
+	it('gracefully renders v2.2.0 reports without page.seo snapshots and renders rich v2.3.0 /demo snapshots', () => {
+		const legacyReport: UnifiedReport = {
+			...demoReport,
+			version: '2.2.0',
+			pages: demoReport.pages.map((page) => {
+				const copy = { ...page };
+				delete copy.seo;
+				delete copy.securityHeaders;
+				return copy;
+			})
+		};
+		const { rerender } = render(
 			<SeoPreviewPanel
-				report={demoReport}
+				report={legacyReport}
 				sourceUrlMode="label"
-				activePage={demoReport.pages[0]?.id ?? null}
+				activePage={legacyReport.pages[0]?.id ?? null}
 				onSelectPage={vi.fn()}
 				onIssueSelect={vi.fn()}
 			/>
 		);
 		expect(screen.getByRole('heading', { name: /Google Search Snippet/ })).toBeTruthy();
 		expect(screen.getByRole('heading', { name: /Social Share Card/ })).toBeTruthy();
+		expect(screen.getByText('Derived from URL (v2.2 report)')).toBeTruthy();
+
+		rerender(
+			<SeoPreviewPanel
+				report={demoReport}
+				sourceUrlMode="label"
+				activePage={demoReport.pages[1]?.id ?? null}
+				onSelectPage={vi.fn()}
+				onIssueSelect={vi.fn()}
+			/>
+		);
+		expect(screen.queryByText('Derived from URL (v2.2 report)')).toBeNull();
+		expect(screen.getByText('No Googlebot exclusion detected')).toBeTruthy();
+		expect(screen.getByText('SoftwareApplication')).toBeTruthy();
 	});
 });
 

@@ -64,7 +64,16 @@ export function PlaygroundAuthConfig({ config, isValid, onConfigChange }: Props)
 						<button
 							type="button"
 							className="pauth__remove"
-							onClick={() => update({ enabled: false })}
+							onClick={() => {
+								setShowPassword(false);
+								setThrowawayAcknowledged(false);
+								update({
+									enabled: false,
+									loginUrl: '',
+									username: '',
+									password: ''
+								});
+							}}
 						>
 							Remove
 						</button>
@@ -150,6 +159,8 @@ export function PlaygroundAuthConfig({ config, isValid, onConfigChange }: Props)
 									type="button"
 									onClick={() => setShowPassword((v) => !v)}
 									className="pauth__pwd-eye"
+									disabled={!credentialsUnlocked}
+									aria-pressed={showPassword}
 									aria-label={showPassword ? 'Hide password' : 'Show password'}
 								>
 									{showPassword ? '◉' : '◌'}

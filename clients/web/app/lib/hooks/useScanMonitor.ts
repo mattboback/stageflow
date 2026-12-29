@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ScanResult, ScanStatus, ScreenshotArtifact } from '../types/scan';
 import type { UnifiedReport } from '../types/unified-report';
 
+import { fetchWithTimeout } from '../api/client';
 import { createSSEStream } from '../api/sse';
 import { isUnifiedReport } from '../report-validation';
 import { buildApiUrl } from '../api/utils';
@@ -59,8 +60,12 @@ function addLog<T extends { logs: string[] }>(snapshot: T, message: string | nul
 	return { ...snapshot, logs: [...snapshot.logs, message].slice(-50) };
 }
 
-async function fetchStatus(jobId: string): Promise<ScanResult> {
-	const response = await fetch(buildApiUrl(`/api/v1/jobs/${jobId}`));
+async function fetchStatus(jobId: string, signal?: AbortSignal): Promise<ScanResult> {
+	const response = await fetchWithTimeout(
+		buildApiUrl(`/api/v1/jobs/${encodeURIComponent(jobId)}`),
+		{ signal: signal ?? null },
+		15000
+	);
 	if (!response.ok) {
 		throw new Error(response.status === 404 ? 'Job not found' : 'Failed to fetch job status');
 	}
@@ -68,10 +73,15 @@ async function fetchStatus(jobId: string): Promise<ScanResult> {
 	return normalizeScannerProgress((await response.json()) as ScanResult);
 }
 
-async function fetchReport(jobId: string): Promise<UnifiedReport | null> {
-	const response = await fetch(buildApiUrl(`/api/v1/jobs/${jobId}/results`), {
-		redirect: 'follow'
-	});
+async function fetchReport(jobId: string, signal?: AbortSignal): Promise<UnifiedReport | null> {
+	const response = await fetchWithTimeout(
+		buildApiUrl(`/api/v1/jobs/${encodeURIComponent(jobId)}/results`),
+		{
+			redirect: 'follow',
+			signal: signal ?? null
+		},
+		30000
+	);
 
 	if ([400, 404, 409].includes(response.status)) {
 		return null;
@@ -144,7 +154,9 @@ export function useScanStatus(jobId: string, options: { trackElapsed?: boolean }
 		}
 
 		let closed = false;
+		let terminalReached = false;
 		let stream: { close(): void } | null = null;
+		let inFlightRefresh: AbortController | null = null;
 		const isActive = () => !closed;
 		const isCurrentResult = (result: ScanResult) => isActive() && result.id === jobId;
 		queueMicrotask(() => {
@@ -193,25 +205,42 @@ export function useScanStatus(jobId: string, options: { trackElapsed?: boolean }
 			);
 
 			if (isTerminal(nextStatus)) {
+				terminalReached = true;
 				clearPoll();
 				stream?.close();
 			}
 		};
 
 		const refresh = async () => {
+			inFlightRefresh?.abort();
+			const controller = new AbortController();
+			inFlightRefresh = controller;
 			try {
-				applyStatus(await fetchStatus(jobId));
+				applyStatus(await fetchStatus(jobId, controller.signal));
 			} catch (error) {
-				if (!isActive()) {
+				if (!isActive() || controller.signal.aborted) {
 					return;
 				}
 				const message = error instanceof Error ? error.message : 'Network error';
-				setSnapshot((current) =>
-					addLog(
+				setSnapshot((current) => {
+					if (isTerminal(current.status) && current.status !== 'error') {
+						return current;
+					}
+					if (current.transport === 'streaming' && current.job) {
+						return addLog(
+							current,
+							`WARN: Status refresh failed (${message}). Live stream remains connected.`
+						);
+					}
+					return addLog(
 						{ ...current, status: 'error', error: message },
 						`ERROR: ${message}. Retry the connection to try again.`
-					)
-				);
+					);
+				});
+			} finally {
+				if (inFlightRefresh === controller) {
+					inFlightRefresh = null;
+				}
 			}
 		};
 
@@ -258,12 +287,19 @@ export function useScanStatus(jobId: string, options: { trackElapsed?: boolean }
 						});
 
 						if (isTerminal(normalizeStatus(update.state))) {
+							terminalReached = true;
 							clearPoll();
 							stream?.close();
 							void refresh();
 						}
 					},
-					onDone: () => undefined,
+					onDone: () => {
+						if (!isActive() || terminalReached) {
+							return;
+						}
+						clearPoll();
+						void refresh();
+					},
 					onError(error) {
 						if (!isActive()) {
 							return;
@@ -313,6 +349,7 @@ export function useScanStatus(jobId: string, options: { trackElapsed?: boolean }
 
 		return () => {
 			closed = true;
+			inFlightRefresh?.abort();
 			if (timer !== null) window.clearInterval(timer);
 			stream?.close();
 			clearPoll();
@@ -340,7 +377,8 @@ export function useScanReport(jobId: string) {
 		result,
 		logs,
 		transport,
-		error: statusError
+		error: statusError,
+		retry: retryStatus
 	} = useScanStatus(jobId, { trackElapsed: false });
 	const [loaded, setLoaded] = useState<{
 		jobId: string;
@@ -361,10 +399,11 @@ export function useScanReport(jobId: string) {
 		let cancelled = false;
 		let attempts = 0;
 		let retryTimer: number | null = null;
+		const controller = new AbortController();
 
 		const load = async () => {
 			try {
-				const report = await fetchReport(jobId);
+				const report = await fetchReport(jobId, controller.signal);
 				if (cancelled) {
 					return;
 				}
@@ -383,7 +422,7 @@ export function useScanReport(jobId: string) {
 				attempts += 1;
 				retryTimer = window.setTimeout(() => void load(), REPORT_RETRY_MS);
 			} catch (error) {
-				if (cancelled) {
+				if (cancelled || controller.signal.aborted) {
 					return;
 				}
 				const message = error instanceof Error ? error.message : 'Failed to load report';
@@ -395,6 +434,7 @@ export function useScanReport(jobId: string) {
 
 		return () => {
 			cancelled = true;
+			controller.abort();
 			if (retryTimer !== null) window.clearTimeout(retryTimer);
 		};
 	}, [jobId, status, reportAttempt]);
@@ -414,6 +454,7 @@ export function useScanReport(jobId: string) {
 		transport: isCurrentJob ? transport : 'idle',
 		error: isCurrentJob ? error : null,
 		reportError: isCurrentJob && status === 'complete' ? (current?.error ?? null) : null,
-		retryReport
+		retryReport,
+		retryStatus
 	};
 }

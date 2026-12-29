@@ -36,14 +36,27 @@ export function MobileNav({ children }: { children: ReactNode }) {
 				return;
 			}
 			if (event.key === 'Tab' && panelRef.current) {
-				cycleTabFocus(focusableWithin(panelRef.current), event);
+				const focusables = [
+					...focusableWithin(panelRef.current),
+					...(triggerRef.current ? [triggerRef.current] : [])
+				];
+				cycleTabFocus(focusables, event);
 			}
 		};
 
+		const handlePointerDown = (event: PointerEvent) => {
+			const target = event.target as Node | null;
+			if (!target) return;
+			if (panelRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
+			setOpen(false);
+		};
+
 		window.addEventListener('keydown', handleKeydown);
+		document.addEventListener('pointerdown', handlePointerDown);
 		focusableWithin(panelRef.current ?? document.body)[0]?.focus();
 		return () => {
 			window.removeEventListener('keydown', handleKeydown);
+			document.removeEventListener('pointerdown', handlePointerDown);
 		};
 	}, [open]);
 

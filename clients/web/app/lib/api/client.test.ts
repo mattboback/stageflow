@@ -141,11 +141,11 @@ describe('full scan queue', () => {
 		);
 	});
 
-	it('still says the service is busy when a proxy answers 503 without a body', async () => {
+	it('does not promise a recovery time when a proxy answers 503 without a body', async () => {
 		vi.stubGlobal('fetch', () => Promise.resolve(new Response('', { status: 503 })));
 
 		await expect(submitScanJob(baseParams)).rejects.toThrow(
-			'StageFlow is busy. Try again in 30 seconds.'
+			'Scan submission is unavailable. Try again later.'
 		);
 	});
 });

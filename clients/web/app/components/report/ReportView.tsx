@@ -15,6 +15,8 @@ import { ManualChecksPanel } from './ManualChecksPanel';
 import { ReportHeader } from './ReportHeader';
 import { ReportSectionNav, type ReportSection } from './ReportSectionNav';
 import { PagesView } from './PagesView';
+import { SeoDashboard } from './SeoDashboard';
+import { accountReviewIds } from '../../lib/report/seo-dashboard';
 import { SeoPreviewPanel } from './SeoPreviewPanel';
 import { VisualReviewPanel } from './VisualReviewPanel';
 import { useHydrated } from '../../lib/hooks/useHydrated';
@@ -72,6 +74,7 @@ export interface ReportViewProps {
 	error: string | null;
 	reportError?: string | null;
 	onRetryReport?: () => void;
+	onRetryStatus?: () => void;
 	/** Above the report header: job actions, export, verification or offline controls. */
 	toolbar: ReactNode;
 	/**
@@ -101,6 +104,7 @@ export function ReportView({
 	error,
 	reportError,
 	onRetryReport,
+	onRetryStatus,
 	toolbar,
 	comparisonPanel,
 	artifactsPanel,
@@ -128,19 +132,34 @@ export function ReportView({
 	const regressionIds = useMemo(() => {
 		if (newIssueIds) return newIssueIds;
 		const ids = new Set<string>();
-		for (const finding of comparison?.new ?? []) {
-			const occurrenceIds = new Set(
-				finding.occurrences?.map((occurrence) => occurrence.elementId).filter(Boolean) ?? []
-			);
-			for (const issue of displayReport?.issues ?? []) {
-				if (
-					occurrenceIds.size > 0
-						? issue.occurrences?.some(
-								(occurrence) => occurrence.elementId && occurrenceIds.has(occurrence.elementId)
-							)
-						: issue.id === finding.id
-				)
-					ids.add(issue.id);
+		const displayIssues = displayReport?.issues ?? [];
+		const newFindings = comparison?.new ?? [];
+		if (displayIssues.length === 0 || newFindings.length === 0) return ids;
+
+		const issueIdById = new Set<string>();
+		const issueIdsByElementId = new Map<string, string[]>();
+		for (const issue of displayIssues) {
+			issueIdById.add(issue.id);
+			for (const occurrence of issue.occurrences ?? []) {
+				if (!occurrence.elementId) continue;
+				const list = issueIdsByElementId.get(occurrence.elementId) ?? [];
+				list.push(issue.id);
+				issueIdsByElementId.set(occurrence.elementId, list);
+			}
+		}
+
+		for (const finding of newFindings) {
+			const occurrenceIds = (finding.occurrences ?? [])
+				.map((occurrence) => occurrence.elementId)
+				.filter((id): id is string => Boolean(id));
+			if (occurrenceIds.length > 0) {
+				for (const occId of occurrenceIds) {
+					for (const displayId of issueIdsByElementId.get(occId) ?? []) {
+						ids.add(displayId);
+					}
+				}
+			} else if (issueIdById.has(finding.id)) {
+				ids.add(finding.id);
 			}
 		}
 		return ids;
@@ -150,6 +169,10 @@ export function ReportView({
 	const onlyNew = hasComparison && searchParams.get('new') === '1';
 
 	const hasSeo = displayReport ? hasSeoPreviewSection(displayReport) : false;
+	const accountReview = useMemo(
+		() => (hasSeo ? accountReviewIds(displayReport?.issues ?? []) : new Set<string>()),
+		[displayReport, hasSeo]
+	);
 	const section: ReportSection = resolveSection(
 		searchParams.get('section'),
 		displayReport?.pages.length ?? 0,
@@ -302,7 +325,9 @@ export function ReportView({
 									)}
 								<FixTheseFirst
 									issues={displayReport.issues.filter(
-										(issue) => displayReport.assessment?.dispositionByIssue[issue.id] !== 'expected'
+										(issue) =>
+											displayReport.assessment?.dispositionByIssue[issue.id] !== 'expected' &&
+											!accountReview.has(issue.id)
 									)}
 									newIssueIds={regressionIds}
 									scoreModel={scoreModel}
@@ -373,6 +398,12 @@ export function ReportView({
 
 						{section === 'seo' && (
 							<section id="report-panel-seo" role="tabpanel" aria-labelledby="report-tab-seo">
+								<SeoDashboard
+									report={displayReport}
+									newIssueIds={hasComparison ? regressionIds : undefined}
+									onSelectPage={(pageId) => updateParams({ page: pageId })}
+									onIssueSelect={(issue) => updateParams({ issue: issue.id })}
+								/>
 								<SeoPreviewPanel
 									report={displayReport}
 									sourceUrlMode={sourceUrlMode}
@@ -485,8 +516,13 @@ export function ReportView({
 					</div>
 				) : status === 'failed' || status === 'error' ? (
 					<div className="blankslate blankslate--framed rsection-placeholder" role="alert">
-						<h2>Scan failed</h2>
+						<h2>{status === 'error' ? 'Unable to load scan status' : 'Scan failed'}</h2>
 						<p>{error || 'The scan did not produce a report.'}</p>
+						{status === 'error' && onRetryStatus && (
+							<button type="button" className="btn btn--primary" onClick={onRetryStatus}>
+								Retry connection
+							</button>
+						)}
 					</div>
 				) : status === 'cancelled' ? (
 					<div className="blankslate blankslate--framed rsection-placeholder" role="status">

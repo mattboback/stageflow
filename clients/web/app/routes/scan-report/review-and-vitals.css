@@ -1,0 +1,268 @@
+/* ---- review landing: the next action leads ---- */
+/* zero-findings success state */
+.allclear {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-4);
+	flex-wrap: wrap;
+	margin-top: var(--sp-4);
+	padding: var(--sp-4) var(--sp-5);
+}
+.allclear__mark {
+	color: var(--sev-pass);
+	flex: none;
+	display: grid;
+	place-items: center;
+}
+.allclear__copy {
+	flex: 1 1 24rem;
+	min-width: 0;
+}
+.allclear__head {
+	display: flex;
+	align-items: center;
+	gap: 0.7rem;
+	flex-wrap: wrap;
+}
+.allclear__head h2 {
+	font-size: var(--fs-6);
+	font-weight: 700;
+	color: var(--ink-strong);
+	letter-spacing: var(--track-display);
+}
+.allclear__copy p {
+	color: var(--ink-muted);
+	margin-top: 0.45rem;
+	font-size: var(--fs-4);
+	line-height: 1.55;
+}
+.allclear__copy .allclear__caveat {
+	color: var(--sev-serious);
+}
+.allclear__cta {
+	flex: none;
+}
+
+.rnext {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sp-3) var(--sp-5);
+	flex-wrap: wrap;
+	margin-top: var(--sp-4);
+	padding: var(--sp-4) var(--sp-5);
+	border: 1px solid var(--signal-edge);
+	border-radius: var(--r-md);
+	background: var(--signal-wash);
+}
+.rnext__copy {
+	min-width: 0;
+}
+.rnext__count {
+	margin: 0;
+	font-size: var(--fs-7);
+	font-weight: 700;
+	color: var(--ink-strong);
+	line-height: 1.2;
+}
+.rnext__sub {
+	margin: 0.25rem 0 0;
+	font-size: var(--fs-4);
+	color: var(--ink-muted);
+}
+
+/* ---- lighthouse averages (review tab, after the visual review) ---- */
+.lh {
+	margin-top: var(--sp-5);
+	padding: var(--sp-5);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--surface);
+}
+.lh h2 {
+	margin: 0;
+	font-size: var(--fs-7);
+}
+.lh__caption {
+	margin: var(--sp-1) 0 0;
+	max-width: 72ch;
+	font-size: var(--fs-4);
+	color: var(--ink-muted);
+}
+.lh__grid {
+	display: grid;
+	/* auto-fill keeps the empty tracks, so three dials sit together */
+	grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+	gap: var(--sp-4);
+	margin: var(--sp-4) 0 0;
+	padding: 0;
+	list-style: none;
+}
+.lh__cell {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--sp-1);
+	text-align: center;
+}
+/* The ring takes its band's hue on that hue's wash; the number and the band
+   word stay in ink, so the colour is never the only signal. */
+.lh__cell[data-tone='strong'] .gauge .arc {
+	stroke: var(--sev-pass);
+}
+.lh__cell[data-tone='strong'] .gauge .track {
+	stroke: var(--sev-pass-wash);
+}
+.lh__cell[data-tone='watch'] .gauge .arc,
+.lh__cell[data-tone='needs-work'] .gauge .arc {
+	stroke: var(--sev-moderate);
+}
+.lh__cell[data-tone='watch'] .gauge .track,
+.lh__cell[data-tone='needs-work'] .gauge .track {
+	stroke: var(--sev-moderate-wash);
+}
+.lh__cell[data-tone='high-risk'] .gauge .arc,
+.lh__cell[data-tone='failing'] .gauge .arc {
+	stroke: var(--sev-critical);
+}
+.lh__cell[data-tone='high-risk'] .gauge .track,
+.lh__cell[data-tone='failing'] .gauge .track {
+	stroke: var(--sev-critical-wash);
+}
+.lh__cell .gauge__cap {
+	display: none;
+}
+.lh__cell-lab {
+	margin: var(--sp-1) 0 0;
+	font-size: var(--fs-3);
+	font-weight: 600;
+	color: var(--ink-strong);
+}
+.lh__cell-score {
+	margin: 0;
+	font-size: var(--fs-8);
+	font-weight: 700;
+	color: var(--ink-faint);
+}
+.lh__cell-band {
+	margin: 0;
+	font-size: var(--fs-2);
+	color: var(--ink-muted);
+}
+.lh__empty {
+	color: var(--ink-muted);
+	font-size: var(--fs-4);
+	margin: 0;
+}
+.lh__vitals {
+	margin-top: var(--sp-5);
+	padding-top: var(--sp-4);
+	border-top: 1px solid var(--line);
+}
+
+/* ---- Core Web Vitals strip (LighthouseSummary & SeoPreviewPanel) -------- */
+.cwv {
+	display: grid;
+	gap: var(--sp-3);
+}
+.cwv__head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--sp-2) var(--sp-4);
+	flex-wrap: wrap;
+}
+.cwv__heading {
+	margin: 0;
+	font-size: var(--fs-6);
+	font-weight: 700;
+	color: var(--ink-strong);
+}
+.cwv__sub {
+	margin: 0;
+	font-size: var(--fs-3);
+	color: var(--ink-muted);
+}
+.cwv__grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+	gap: var(--sp-3);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.cwv__card {
+	display: grid;
+	gap: 0.35rem;
+	padding: var(--sp-3) var(--sp-4);
+	border: 1px solid var(--line);
+	border-left-width: 3px;
+	border-radius: var(--r-sm);
+	background: var(--surface);
+	min-width: 0;
+}
+.cwv__card[data-rating='good'] {
+	border-left-color: var(--sev-pass);
+}
+.cwv__card[data-rating='needs-improvement'] {
+	border-left-color: var(--sev-moderate);
+}
+.cwv__card[data-rating='poor'] {
+	border-left-color: var(--sev-critical);
+}
+.cwv__top {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sp-2);
+	flex-wrap: wrap;
+}
+.cwv__acronym {
+	font-size: var(--fs-3);
+	font-weight: 700;
+	color: var(--ink-strong);
+}
+.cwv__badge {
+	display: inline-flex;
+	align-items: center;
+	padding: 0.14rem 0.5rem;
+	border-radius: var(--r-pill);
+	border: 1px solid var(--line);
+	font-size: var(--fs-1);
+	font-weight: 700;
+	white-space: nowrap;
+}
+.cwv__badge--good {
+	color: var(--sev-pass-ink);
+	background: var(--sev-pass-wash);
+	border-color: var(--sev-pass-edge);
+}
+.cwv__badge--needs-improvement {
+	color: var(--sev-moderate-ink);
+	background: var(--sev-moderate-wash);
+	border-color: var(--sev-moderate-edge);
+}
+.cwv__badge--poor {
+	color: var(--sev-critical-ink);
+	background: var(--sev-critical-wash);
+	border-color: var(--sev-critical-edge);
+}
+.cwv__val {
+	margin: 0.1rem 0 0;
+	font-size: var(--fs-7);
+	font-weight: 700;
+	line-height: 1.15;
+	color: var(--ink-strong);
+}
+.cwv__meta {
+	display: grid;
+	gap: 0.1rem;
+}
+.cwv__name {
+	font-size: var(--fs-2);
+	color: var(--ink-muted);
+}
+.cwv__target {
+	font-size: var(--fs-1);
+	color: var(--ink-muted);
+}

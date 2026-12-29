@@ -2,6 +2,7 @@ import type { ScannerSelection, ScreenshotArtifact } from './types/scan';
 import type { VerificationRequest } from './verification';
 import { incompleteScanners } from './report/scanner-status';
 import type { IssueDetail, UnifiedReport } from './types/unified-report';
+import { safeHttpUrl } from './url';
 
 export const LOCAL_PROJECT_SCHEMA_VERSION = 1 as const;
 export const LOCAL_PROJECT_DIFF_SCHEMA = 'stageflow/diff@v1' as const;
@@ -207,7 +208,13 @@ export function sanitizeProjectConfiguration(
 	configuration: LocalProjectConfiguration
 ): LocalProjectConfiguration {
 	return {
-		urls: [...new Set(configuration.urls.map((url) => url.trim()).filter(Boolean))].sort(),
+		urls: [
+			...new Set(
+				configuration.urls
+					.map((url) => safeHttpUrl(url))
+					.filter((url): url is string => url !== null)
+			)
+		].sort(),
 		scanners: sanitizeScannerSelections(configuration.scanners).sort((a, b) =>
 			a.id.localeCompare(b.id)
 		),

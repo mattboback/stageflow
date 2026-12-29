@@ -19,8 +19,9 @@ let release: (() => void) | null = null;
  * and every centred block left by ~15px on the desktop scrollbars that take up
  * space; the gap is paid back as padding so nothing moves.
  */
-export function useScrollLock(): void {
+export function useScrollLock(enabled = true): void {
 	useEffect(() => {
+		if (!enabled) return;
 		depth += 1;
 
 		if (depth === 1) {
@@ -52,5 +53,5 @@ export function useScrollLock(): void {
 				release = null;
 			}
 		};
-	}, []);
+	}, [enabled]);
 }

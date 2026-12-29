@@ -1,6 +1,6 @@
 import { ZIP_UPLOAD_ENABLED } from '../../lib/scan-policy';
 import { useEffect, useId, useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import { PlaygroundAuthConfig } from '../playground/PlaygroundAuthConfig';
 import { submitScanJob } from '../../lib/api/client';
 import { useScrollLock } from '../../lib/hooks/useScrollLock';
@@ -13,11 +13,22 @@ import {
 } from '../../lib/playground/playground-utils';
 import {
 	buildVerificationRequest,
+	removeVerificationRequest,
 	saveVerificationRequest,
 	verificationUnavailableReason
 } from '../../lib/verification';
 import type { IssueDetail, UnifiedReport } from '../../lib/types/unified-report';
 import '../../styles/verification.css';
+
+function verificationPagePath(pageUrl: string): string {
+	try {
+		return new URL(pageUrl).pathname;
+	} catch {
+		const pathOnly = pageUrl.trim().split(/[?#]/)[0] ?? '/';
+		if (!pathOnly) return '/';
+		return pathOnly.startsWith('/') ? pathOnly : `/${pathOnly}`;
+	}
+}
 
 export function VerifyFindingDialog({
 	report,
@@ -32,6 +43,8 @@ export function VerifyFindingDialog({
 	const zip = context?.inputType === 'zip';
 	const authRequired = Boolean(context?.authenticated);
 	const navigate = useNavigate();
+	const [searchParams] = useSearchParams();
+	const projectId = searchParams.get('project');
 	const titleId = useId();
 	const panel = useRef<HTMLDivElement>(null);
 	const cancel = useRef<HTMLButtonElement>(null);
@@ -81,12 +94,15 @@ export function VerifyFindingDialog({
 		if (unavailable || zipError || !freshAuthValid || !context) return;
 		setBusy(true);
 		setError(null);
+		const seedId = `pending-${crypto.randomUUID()}`;
+		let seedSaved = false;
 		try {
-			const seed = buildVerificationRequest(report, issue, `pending-${crypto.randomUUID()}`);
+			const seed = buildVerificationRequest(report, issue, seedId);
 			if (!saveVerificationRequest(seed))
 				throw new Error(
 					'Browser storage is unavailable. Enable local storage before starting verification.'
 				);
+			seedSaved = true;
 			const authPayload = authRequired ? buildFormAuthConfig(auth) : null;
 			if (authRequired && !authPayload)
 				throw new Error('Provide fresh authentication before verifying this protected page.');
@@ -104,7 +120,7 @@ export function VerifyFindingDialog({
 				profile: report.meta.profile ?? 'production',
 				screenshot: true,
 				identityScope: context.identityScope,
-				...(zip ? { pagePaths: [new URL(issue.pageUrl).pathname] } : {}),
+				...(zip ? { pagePaths: [verificationPagePath(issue.pageUrl)] } : {}),
 				verification: {
 					source_job_id: report.meta.jobId,
 					page_id: issue.pageId,
@@ -115,10 +131,13 @@ export function VerifyFindingDialog({
 				auth: authPayload
 			});
 			saveVerificationRequest({ ...seed, jobId: job_id });
-			void navigate(`/scan/${job_id}/report`);
+			const projectQuery = projectId ? `?project=${encodeURIComponent(projectId)}` : '';
+			void navigate(`/scan/${encodeURIComponent(job_id)}/report${projectQuery}`);
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : 'Verification could not be started.');
 			setBusy(false);
+		} finally {
+			if (seedSaved) removeVerificationRequest(seedId);
 		}
 	}
 	return (

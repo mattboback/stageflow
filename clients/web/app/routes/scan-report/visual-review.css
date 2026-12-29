@@ -1,0 +1,416 @@
+/* ---- visual review: three equal-height panels fill the viewport ---- */
+.vrev {
+	--vrev-h: max(480px, calc(100dvh - 11.25rem));
+	display: grid;
+	grid-template-columns: minmax(15rem, 16.25rem) minmax(0, 1fr) minmax(22rem, 25rem);
+	gap: var(--sp-4);
+	margin-top: var(--sp-4);
+	align-items: stretch;
+}
+.vrev__pages,
+.vrev__issues {
+	background: var(--surface);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	overflow: hidden;
+	height: var(--vrev-h);
+	display: flex;
+	flex-direction: column;
+	box-shadow: var(--shadow-sm);
+}
+.vrev__pages-head,
+.vrev__issues-head {
+	padding: var(--sp-3) var(--sp-4);
+	border-bottom: 1px solid var(--line);
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-shrink: 0;
+}
+.vrev__pages-head h2,
+.vrev__issues-head h2 {
+	font-size: var(--fs-6);
+	color: var(--ink-strong);
+	margin: 0;
+}
+.vrev__issues-count {
+	font-size: var(--fs-3);
+	font-weight: 700;
+	color: var(--ink-strong);
+	padding: 0.14rem 0.55rem;
+	background: var(--surface-sunk);
+	border-radius: var(--r-pill);
+	font-variant-numeric: tabular-nums;
+}
+.vrev__pages-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	overflow-y: auto;
+	flex: 1;
+}
+/* Two lists, one scroller: "On the screenshot" (numbered like the pins), then
+   "Page-level". Each subhead stays pinned while its list scrolls under it. */
+.vrev__issues-body {
+	overflow-y: auto;
+	flex: 1;
+}
+.vrev__issues-sub {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	display: flex;
+	align-items: baseline;
+	gap: var(--sp-2);
+	margin: 0;
+	padding: var(--sp-2) var(--sp-4);
+	border-bottom: 1px solid var(--line);
+	background: var(--surface);
+	font-size: var(--fs-3);
+	font-weight: 600;
+	letter-spacing: normal;
+	color: var(--ink-muted);
+}
+/* Quieter than the label by weight: --ink-faint misses 4.5:1 in dark. */
+.vrev__issues-sub .num {
+	font-weight: 500;
+}
+.vrev__issues-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+.vrev__page-btn,
+.vrev__issue-btn {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	width: 100%;
+	padding: var(--sp-3) var(--sp-4);
+	background: transparent;
+	border: 0;
+	border-bottom: 1px solid var(--line);
+	text-align: left;
+	cursor: pointer;
+	font-family: inherit;
+	transition: background-color 0.12s;
+}
+.vrev__page-btn:hover,
+.vrev__issue-btn:hover {
+	background: var(--surface-sunk);
+}
+.vrev__page-btn--active,
+.vrev__issue-btn--active {
+	background: var(--signal-wash);
+	box-shadow: inset 3px 0 0 var(--signal);
+}
+.vrev__page-btn {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	align-items: start;
+	gap: 0.35rem;
+}
+.vrev__page-label {
+	min-width: 0;
+	font-size: var(--fs-4);
+	font-weight: 500;
+	color: var(--ink-strong);
+	overflow: hidden;
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow-wrap: anywhere;
+}
+.vrev__page-btn--active .vrev__page-label {
+	font-weight: 600;
+}
+.vrev__page-badges {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.25rem 0.5rem;
+}
+.vrev__page-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.3rem;
+	font-size: var(--fs-1);
+	font-weight: 600;
+	color: var(--ink-muted);
+	white-space: nowrap;
+}
+.vrev__issues-toggle {
+	position: sticky;
+	top: 0;
+	z-index: 2;
+	display: flex;
+	gap: var(--sp-1);
+	padding: var(--sp-2) var(--sp-3);
+	background: var(--surface);
+	border-bottom: 1px solid var(--line);
+}
+.vrev__issues-tab {
+	flex: 1;
+	padding: 0.4rem 0.5rem;
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--surface);
+	font: inherit;
+	font-size: var(--fs-2);
+	font-weight: 600;
+	color: var(--ink-muted);
+	cursor: pointer;
+	white-space: nowrap;
+}
+.vrev__issues-tab--active {
+	color: var(--signal-ink);
+	background: var(--signal-wash);
+	border-color: var(--signal-edge);
+}
+.vrev__pin--cluster {
+	font-size: var(--fs-1);
+}
+.vrev__page-meta {
+	font-size: var(--fs-2);
+	color: var(--ink-muted);
+	white-space: nowrap;
+}
+.vrev__issue-body {
+	display: flex;
+	flex-direction: column;
+	gap: 0.15rem;
+	min-width: 0;
+	flex: 1;
+}
+.vrev__issue-title {
+	font-size: var(--fs-4);
+	font-weight: 500;
+	color: var(--ink-strong);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+}
+.vrev__issue-btn--active .vrev__issue-title {
+	font-weight: 600;
+}
+.vrev__issue-meta {
+	font-size: var(--fs-2);
+	color: var(--ink-muted);
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	flex-wrap: wrap;
+}
+.vrev__issue-review {
+	font-size: var(--fs-1);
+	font-weight: 700;
+	border-radius: var(--r-pill);
+	padding: 0.08rem 0.5rem;
+}
+.vrev__issue-review--pending {
+	color: var(--signal-ink);
+	background: var(--signal-wash);
+	border: 1px solid var(--signal-edge);
+}
+.vrev__issue-review--pass {
+	color: var(--sev-pass-ink-strong);
+	background: var(--sev-pass-wash);
+	border: 1px solid var(--sev-pass-edge-strong);
+}
+.vrev__issue-review--fail {
+	color: var(--sev-critical);
+	background: var(--sev-critical-wash);
+	border: 1px solid var(--sev-critical-edge-strong);
+}
+.vrev__issue-review--mixed {
+	color: var(--ink-muted);
+	background: var(--surface-sunk);
+	border: 1px solid var(--line-strong);
+}
+.vrev__issue-times {
+	flex-shrink: 0;
+	align-self: flex-start;
+	font-size: var(--fs-3);
+	font-weight: 700;
+	color: var(--ink-strong);
+	padding: 0.1rem 0.5rem;
+	border-radius: var(--r-pill);
+	background: var(--surface-sunk);
+}
+
+.vrev__stage {
+	background: var(--surface);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	overflow: hidden;
+	height: var(--vrev-h);
+	display: flex;
+	flex-direction: column;
+	box-shadow: var(--shadow-sm);
+}
+.vrev__stage-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sp-3);
+	flex-wrap: wrap;
+	flex-shrink: 0;
+	padding: var(--sp-2) var(--sp-3);
+	border-bottom: 1px solid var(--line);
+}
+.vrev__zoom {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-1);
+}
+/* Fit width / Zoom to finding are a .seg; the −/+ steppers are .btn--icon at a compact size */
+.vrev__zoom .btn--icon {
+	width: 2rem;
+	height: 2rem;
+}
+.vrev__zoom-val {
+	font-size: var(--fs-3);
+	color: var(--ink-muted);
+	min-width: 3ch;
+}
+.vrev__stage-next {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.25rem;
+	margin-left: auto;
+	padding: 0.35rem 0.7rem;
+	border: 1px solid var(--line-strong);
+	border-radius: var(--r-pill);
+	background: var(--surface);
+	color: var(--ink-strong);
+	font-size: var(--fs-3);
+	font-weight: 600;
+	font-family: inherit;
+	cursor: pointer;
+}
+.vrev__stage-next:hover {
+	border-color: var(--signal);
+	color: var(--signal-ink);
+}
+.vrev__stage-open {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.35rem;
+	font-size: var(--fs-3);
+	font-weight: 600;
+	color: var(--signal-ink);
+}
+.vrev__stage-open:hover {
+	text-decoration: underline;
+}
+.vrev__viewport {
+	/* Flex so the canvas can center with auto margins: a capture shorter or
+	   narrower than the stage sits in the middle, and one larger than it
+	   resolves the margins to zero and scrolls from its top-left edge. */
+	display: flex;
+	overflow: auto;
+	flex: 1;
+	min-height: 0;
+	background: var(--ground-deep);
+	/* grab, not grabbing: the pointer handler bails when there is nothing to
+	   pan, and a grab cursor over a screenshot that cannot move is a lie.
+	   overscroll-behavior stops a pan that hits the bottom from scrolling the
+	   report page out from under the screenshot. */
+	cursor: grab;
+	overscroll-behavior: contain;
+	touch-action: pan-x pan-y pinch-zoom;
+}
+.vrev__viewport--panning {
+	cursor: grabbing;
+	user-select: none;
+}
+.vrev__canvas {
+	position: relative;
+	flex: none;
+	width: 100%;
+	margin: auto;
+}
+.vrev__svg {
+	display: block;
+	width: 100%;
+	height: auto;
+	max-width: none;
+}
+/* The active marker's glow, in its own severity color: screenshots look the
+   same in either theme, so the overlay colors do not follow it. */
+.vrev__halo {
+	fill: none;
+	stroke-width: 9px;
+	stroke-opacity: 0.3;
+	pointer-events: none;
+}
+.vrev__dim {
+	position: absolute;
+	inset: 0;
+	background: var(--scrim);
+	pointer-events: none;
+}
+.vrev__pins {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	pointer-events: none;
+}
+/* A pin on the screenshot and the matching number in the findings list. */
+.vrev__pin,
+.vrev__num {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.25rem;
+	flex-shrink: 0;
+	min-width: 1.375rem;
+	height: 1.375rem;
+	padding: 0 0.375rem;
+	border-radius: var(--r-pill);
+	font-size: var(--fs-1);
+	font-weight: 800;
+	line-height: 1;
+	font-variant-numeric: tabular-nums;
+	color: var(--on-severity);
+	background: var(--sev-info);
+}
+/* A tab standing on the box's top-left corner, so it never covers the
+   element it labels: at fit width a small control is narrower than the pin. */
+.vrev__pin {
+	position: absolute;
+	transform: translateY(calc(-100% - 2px));
+	border: 2px solid var(--surface);
+	box-shadow: var(--shadow-sm);
+	white-space: nowrap;
+}
+.vrev__pin--active {
+	z-index: 1;
+	box-shadow: 0 0 0 2px var(--ink-strong);
+}
+.vrev__pin.sev-critical,
+.vrev__num.sev-critical {
+	background: var(--sev-critical);
+}
+.vrev__pin.sev-serious,
+.vrev__num.sev-serious {
+	background: var(--sev-serious);
+}
+.vrev__pin.sev-moderate,
+.vrev__num.sev-moderate {
+	background: var(--sev-moderate);
+}
+.vrev__pin.sev-minor,
+.vrev__num.sev-minor {
+	background: var(--sev-minor);
+}
+.vrev__pin-new {
+	padding-left: 0.25rem;
+	border-left: 1px solid currentColor;
+	font-weight: 800;
+}
+/* empty states are .blankslate; the sidebar message only tightens padding */
+.vrev__empty-msg {
+	padding: var(--sp-4);
+}

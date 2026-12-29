@@ -388,6 +388,13 @@ describe('Core Web Vitals visualization in LighthouseSummary & SeoPreviewPanel',
 				marketingSocial,
 				schemaFinding,
 				sitemapFinding,
+				{
+					...robotsBuiltInFinding,
+					id: 'other-site',
+					pageId: 'page-other',
+					pageUrl: 'https://other.example/',
+					title: 'Other site robots'
+				},
 				contentOriginFinding,
 				robotsBuiltInFinding
 			]
@@ -429,6 +436,7 @@ describe('Core Web Vitals visualization in LighthouseSummary & SeoPreviewPanel',
 		expect(screen.getAllByText('Broken <image:loc> URL in sitemap.xml').length).toBeGreaterThan(0);
 
 		// Built-in seo-robots-* issue surfaces in Crawler & Sitemap Files even without Lighthouse
+		expect(screen.queryByText('Other site robots')).toBeNull();
 		const robotsBtn = screen.getByRole('button', { name: 'robots.txt issue ↗' });
 		expect(robotsBtn).toBeTruthy();
 		fireEvent.click(robotsBtn);
@@ -473,15 +481,20 @@ describe('Domain sub-scores, filters & structured evidence cards for new scanner
 		expect(filterIssues([perfIssue, mktIssue], { domain: 'performance' })).toEqual([perfIssue]);
 		expect(filterIssues([perfIssue, mktIssue], { domain: 'seo' })).toEqual([mktIssue]);
 
+		const perfSummary: UnifiedReport['summary'] = {
+			...demoReport.summary,
+			lighthouseCategories: [
+				...(demoReport.summary.lighthouseCategories ?? []),
+				{ id: 'performance', title: 'Performance', avgScore: 0.72 }
+			]
+		};
+		delete perfSummary.categoryScores;
+		const perfAssessment = { ...demoReport.assessment! };
+		delete perfAssessment.categoryScores;
 		const reportWithPerf: UnifiedReport = {
 			...demoReport,
-			summary: {
-				...demoReport.summary,
-				lighthouseCategories: [
-					...(demoReport.summary.lighthouseCategories ?? []),
-					{ id: 'performance', title: 'Performance', avgScore: 0.72 }
-				]
-			},
+			summary: perfSummary,
+			assessment: perfAssessment,
 			issues: [...demoReport.issues, perfIssue, mktIssue]
 		};
 		const scores = computeCategoryScores(reportWithPerf);
@@ -796,5 +809,60 @@ describe('Domain sub-scores, filters & structured evidence cards for new scanner
 		expect(
 			container.querySelector('img[src="https://cdn.example.com/remote-social.png"]')
 		).toBeNull();
+	});
+
+	it('gates remote HTTPS og:image behind opt-in preview with no-referrer and blocks HTTP images', () => {
+		const httpsPage: PageSummary = {
+			id: 'p-https',
+			url: 'https://example.com/',
+			path: '/',
+			issueCount: 0,
+			durationMs: 40,
+			seo: {
+				title: 'HTTPS OG',
+				ogTags: { 'og:image': 'https://cdn.example.com/card.png' }
+			}
+		};
+		const httpPage: PageSummary = {
+			id: 'p-http',
+			url: 'https://example.com/plain',
+			path: '/plain',
+			issueCount: 0,
+			durationMs: 40,
+			seo: {
+				title: 'HTTP OG',
+				ogTags: { 'og:image': 'http://cdn.example.com/card.png' }
+			}
+		};
+		const rep: UnifiedReport = {
+			...demoReport,
+			scanners: [{ id: 'seo', status: 'success' }],
+			pages: [httpsPage, httpPage],
+			issues: []
+		};
+		const view = render(
+			<SeoPreviewPanel
+				report={rep}
+				activePage={httpsPage.id}
+				onSelectPage={vi.fn()}
+				onIssueSelect={vi.fn()}
+			/>
+		);
+		expect(view.container.querySelector('img[src="https://cdn.example.com/card.png"]')).toBeNull();
+		fireEvent.click(screen.getByRole('button', { name: 'Load external preview' }));
+		const img = view.container.querySelector('img[src="https://cdn.example.com/card.png"]');
+		expect(img).toBeTruthy();
+		expect(img?.getAttribute('referrerpolicy')).toBe('no-referrer');
+
+		view.rerender(
+			<SeoPreviewPanel
+				report={rep}
+				activePage={httpPage.id}
+				onSelectPage={vi.fn()}
+				onIssueSelect={vi.fn()}
+			/>
+		);
+		expect(screen.queryByRole('button', { name: 'Load external preview' })).toBeNull();
+		expect(view.container.querySelector('img[src="http://cdn.example.com/card.png"]')).toBeNull();
 	});
 });

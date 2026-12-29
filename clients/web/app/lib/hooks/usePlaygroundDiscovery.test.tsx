@@ -58,4 +58,49 @@ describe('configure discovery preview', () => {
 		expect(mock).toHaveBeenCalledTimes(1);
 		expect(result.current.discoverNotice).toContain('public pages only');
 	});
+
+	it('sets canRetry on 503 ScanUnavailableError and clears it when config changes', async () => {
+		vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+			const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+			if (url.endsWith('/api/v1/scanners'))
+				return Promise.resolve(
+					new Response(
+						JSON.stringify({
+							scanners: [
+								{
+									id: 'axe',
+									name: 'Axe',
+									version: '1.0',
+									description: 'a11y',
+									categories: ['accessibility'],
+									aliases: [],
+									enabled: true,
+									builtIn: true,
+									capabilities: {}
+								}
+							],
+							categories: ['accessibility']
+						})
+					)
+				);
+			if (url.endsWith('/api/v1/jobs/urls'))
+				return Promise.resolve(
+					Response.json({ error: { message: 'Queue full.' } }, { status: 503 })
+				);
+			throw new Error(`Unexpected API request ${url}`);
+		});
+		const { result } = mountSession();
+		await waitFor(() => expect(result.current.catalogLoading).toBe(false));
+		await act(async () => result.current.runScan());
+		expect(result.current.canRetry).toBe(true);
+		expect(result.current.error).toContain('Queue full.');
+
+		act(() => result.current.setProfile('staging'));
+		expect(result.current.canRetry).toBe(false);
+
+		await act(async () => result.current.runScan());
+		expect(result.current.canRetry).toBe(true);
+		act(() => result.current.updateUrl(0, 'https://other.example.com'));
+		expect(result.current.canRetry).toBe(false);
+	});
 });

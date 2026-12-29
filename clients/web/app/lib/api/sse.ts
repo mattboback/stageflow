@@ -27,7 +27,7 @@ export function createSSEStream<TStatus, TUpdate>(
 	options?: SSEOptions
 ) {
 	const sourceName = options?.sourceName ?? 'sse-stream';
-	const url = buildApiUrl(`/api/v1/jobs/${jobId}/stream`);
+	const url = buildApiUrl(`/api/v1/jobs/${encodeURIComponent(jobId)}/stream`);
 	let eventSource: EventSource | null = new EventSource(url);
 	let sseParseErrors = 0;
 	let sseReconnectAttempts = 0;

@@ -63,6 +63,40 @@
   ],
   "assessment": {
     "actionable": 31,
+    "categoryScores": [
+      {
+        "category": "accessibility",
+        "issueCount": 3,
+        "label": "Accessibility",
+        "passCount": 133,
+        "score": 75,
+        "scoreGrade": "C"
+      },
+      {
+        "category": "seo",
+        "issueCount": 2,
+        "label": "SEO",
+        "passCount": 31,
+        "score": 87,
+        "scoreGrade": "B+"
+      },
+      {
+        "category": "security",
+        "issueCount": 6,
+        "label": "Security",
+        "passCount": 1,
+        "score": 71,
+        "scoreGrade": "C-"
+      },
+      {
+        "category": "links",
+        "issueCount": 1,
+        "label": "Links",
+        "passCount": 18,
+        "score": 92,
+        "scoreGrade": "A-"
+      }
+    ],
     "dispositionByIssue": {
       "03b154633fd65095": "actionable",
       "11706652bc3ec477": "actionable",
@@ -1019,6 +1053,54 @@
         "screenshotFilename": "page-overview-page-v2-db5b16407156eab2.webp"
       },
       "path": "/about.html",
+      "securityHeaders": {
+        "missingHeaders": [
+          "content-security-policy",
+          "strict-transport-security",
+          "x-content-type-options",
+          "x-frame-options",
+          "permissions-policy",
+          "referrer-policy"
+        ],
+        "presentHeaders": {},
+        "statusCode": 200
+      },
+      "seo": {
+        "bingbotNoindex": false,
+        "canonical": "https://sample.stageflow.org/about.html",
+        "externalLinks": 0,
+        "googlebotAllowed": true,
+        "googlebotNoindex": false,
+        "headings": [
+          {
+            "level": 1,
+            "text": "We build invoicing for teams without a finance department"
+          },
+          {
+            "level": 2,
+            "text": "How we work"
+          },
+          {
+            "level": 2,
+            "text": "Work with us"
+          }
+        ],
+        "inSitemap": true,
+        "internalLinks": 8,
+        "language": "en",
+        "ogTags": {
+          "og:description": "Who builds Acme Ledger, and why.",
+          "og:image": "https://sample.stageflow.org/og-image.png",
+          "og:title": "About us: the small team that builds Acme Ledger"
+        },
+        "sitemapGap": false,
+        "statusCode": 200,
+        "structuredDataTypes": [
+          "Organization"
+        ],
+        "title": "About us: the small team that builds Acme Ledger",
+        "wordCount": 133
+      },
       "startedAt": "2026-09-30T00:00:00.000Z",
       "url": "https://sample.stageflow.org/about.html"
     },
@@ -1056,6 +1138,63 @@
         "screenshotFilename": "page-overview-page-v2-213456c5dc963e03.webp"
       },
       "path": "/index.html",
+      "securityHeaders": {
+        "missingHeaders": [
+          "content-security-policy",
+          "strict-transport-security",
+          "x-content-type-options",
+          "x-frame-options",
+          "permissions-policy",
+          "referrer-policy"
+        ],
+        "presentHeaders": {},
+        "statusCode": 200
+      },
+      "seo": {
+        "bingbotNoindex": false,
+        "canonical": "https://sample.stageflow.org/index.html",
+        "description": "Acme Ledger sends your invoices, follows up on late payments and matches them to your bank feed, so a small team can close the month in an afternoon.",
+        "externalLinks": 0,
+        "googlebotAllowed": true,
+        "googlebotNoindex": false,
+        "headings": [
+          {
+            "level": 1,
+            "text": "Get paid on time without chasing anyone"
+          },
+          {
+            "level": 2,
+            "text": "What it does"
+          },
+          {
+            "level": 3,
+            "text": "Invoices that send themselves"
+          },
+          {
+            "level": 3,
+            "text": "Reminders that stay polite"
+          },
+          {
+            "level": 3,
+            "text": "Reconciliation in one click"
+          }
+        ],
+        "inSitemap": true,
+        "internalLinks": 8,
+        "language": "en",
+        "ogTags": {
+          "og:description": "Send invoices, follow up on late payments and close the month in an afternoon.",
+          "og:image": "https://sample.stageflow.org/og-image.png",
+          "og:title": "Acme Ledger: invoicing and payments for small teams"
+        },
+        "sitemapGap": false,
+        "statusCode": 200,
+        "structuredDataTypes": [
+          "SoftwareApplication"
+        ],
+        "title": "Acme Ledger: invoicing and payments for small teams",
+        "wordCount": 174
+      },
       "startedAt": "2026-09-30T00:00:00.000Z",
       "url": "https://sample.stageflow.org/index.html"
     },
@@ -1093,6 +1232,59 @@
         "screenshotFilename": "page-overview-page-v2-9ac7a7b2ed8ccf33.webp"
       },
       "path": "/pricing.html",
+      "securityHeaders": {
+        "missingHeaders": [
+          "content-security-policy",
+          "strict-transport-security",
+          "x-content-type-options",
+          "x-frame-options",
+          "permissions-policy",
+          "referrer-policy"
+        ],
+        "presentHeaders": {},
+        "statusCode": 200
+      },
+      "seo": {
+        "bingbotNoindex": false,
+        "canonical": "https://sample.stageflow.org/pricing.html",
+        "description": "Acme Ledger costs $12 a month for one user and $39 a month for up to ten. Every plan includes automatic reminders and bank reconciliation.",
+        "externalLinks": 0,
+        "googlebotAllowed": true,
+        "googlebotNoindex": false,
+        "headings": [
+          {
+            "level": 1,
+            "text": "Simple pricing that grows with your team"
+          },
+          {
+            "level": 2,
+            "text": "Solo"
+          },
+          {
+            "level": 2,
+            "text": "Team"
+          },
+          {
+            "level": 2,
+            "text": "Studio"
+          }
+        ],
+        "inSitemap": true,
+        "internalLinks": 7,
+        "language": "en",
+        "ogTags": {
+          "og:description": "Plans from $12 a month, with reminders and reconciliation included.",
+          "og:image": "https://sample.stageflow.org/og-image.png",
+          "og:title": "Pricing: Acme Ledger plans for teams of every size"
+        },
+        "sitemapGap": false,
+        "statusCode": 200,
+        "structuredDataTypes": [
+          "WebPage"
+        ],
+        "title": "Pricing: Acme Ledger plans for teams of every size",
+        "wordCount": 142
+      },
       "startedAt": "2026-09-30T00:00:00.000Z",
       "url": "https://sample.stageflow.org/pricing.html"
     },
@@ -1130,6 +1322,51 @@
         "screenshotFilename": "page-overview-page-v2-78421f5b8fea2d9d.webp"
       },
       "path": "/signup.html",
+      "securityHeaders": {
+        "missingHeaders": [
+          "content-security-policy",
+          "strict-transport-security",
+          "x-content-type-options",
+          "x-frame-options",
+          "permissions-policy",
+          "referrer-policy"
+        ],
+        "presentHeaders": {},
+        "statusCode": 200
+      },
+      "seo": {
+        "bingbotNoindex": false,
+        "canonical": "https://sample.stageflow.org/signup.html",
+        "description": "Try Acme Ledger free for 30 days. No card needed: send your first invoice in five minutes and decide at the end of the month whether to keep it.",
+        "externalLinks": 0,
+        "googlebotAllowed": true,
+        "googlebotNoindex": false,
+        "headings": [
+          {
+            "level": 1,
+            "text": "Start your 30-day free trial"
+          },
+          {
+            "level": 2,
+            "text": "What happens next"
+          }
+        ],
+        "inSitemap": true,
+        "internalLinks": 7,
+        "language": "en",
+        "ogTags": {
+          "og:description": "Thirty days free, no card needed.",
+          "og:image": "https://sample.stageflow.org/og-image.png",
+          "og:title": "Start your free trial of Acme Ledger invoicing today"
+        },
+        "sitemapGap": false,
+        "statusCode": 200,
+        "structuredDataTypes": [
+          "WebPage"
+        ],
+        "title": "Start your free trial of Acme Ledger invoicing today",
+        "wordCount": 128
+      },
       "startedAt": "2026-09-30T00:00:00.000Z",
       "url": "https://sample.stageflow.org/signup.html"
     }
@@ -5061,6 +5298,40 @@
       "moderate": 8,
       "serious": 13
     },
+    "categoryScores": [
+      {
+        "category": "accessibility",
+        "issueCount": 3,
+        "label": "Accessibility",
+        "passCount": 133,
+        "score": 75,
+        "scoreGrade": "C"
+      },
+      {
+        "category": "seo",
+        "issueCount": 2,
+        "label": "SEO",
+        "passCount": 31,
+        "score": 87,
+        "scoreGrade": "B+"
+      },
+      {
+        "category": "security",
+        "issueCount": 6,
+        "label": "Security",
+        "passCount": 1,
+        "score": 71,
+        "scoreGrade": "C-"
+      },
+      {
+        "category": "links",
+        "issueCount": 1,
+        "label": "Links",
+        "passCount": 18,
+        "score": 92,
+        "scoreGrade": "A-"
+      }
+    ],
     "lighthouseCategories": [
       {
         "avgScore": 0.96,
@@ -5080,9 +5351,10 @@
     ],
     "pagesScanned": 4,
     "pagesWithIssues": 4,
+    "passedRulesCount": 307,
     "score": 60,
     "scoreGrade": "D-",
     "totalIssues": 31
   },
-  "version": "2.2.0"
+  "version": "2.3.0"
 }

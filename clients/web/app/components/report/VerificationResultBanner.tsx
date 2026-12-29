@@ -60,7 +60,9 @@ export function VerificationResultBanner({
 				project baseline.
 			</p>
 			{request && (
-				<Link to={`/scan/${request.sourceJobId}/report`}>Return to the original report</Link>
+				<Link to={`/scan/${encodeURIComponent(request.sourceJobId)}/report`}>
+					Return to the original report
+				</Link>
 			)}
 		</section>
 	);

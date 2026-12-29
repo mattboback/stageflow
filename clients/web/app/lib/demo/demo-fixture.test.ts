@@ -4,6 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { buildOccurrenceModeReport, splitManualChecks } from '../report';
+import { seoDashboard } from '../report/seo-dashboard';
 import { computeProjectDiff, hasStableReportIdentity, isUnifiedReport } from '../projects';
 import { getPageOverviewUrl } from '../report/screenshots';
 import { DEMO_SUMMARY } from './demo-summary';
@@ -56,6 +57,32 @@ describe('the committed /demo fixture', () => {
 				execFileSync('node', [validator, path.join(DEMO_DIR, name)], { stdio: 'pipe' })
 			).not.toThrow();
 		}
+	});
+
+	it('ships schema 2.3.0 with complete SEO and security snapshots for SeoDashboard', () => {
+		for (const fixture of [baseline, report]) {
+			expect(fixture.version).toBe('2.3.0');
+			expect(fixture.summary.categoryScores?.length).toBe(4);
+			expect(fixture.summary.passedRulesCount).toBeGreaterThan(200);
+			expect(fixture.assessment?.categoryScores).toEqual(fixture.summary.categoryScores);
+			for (const page of fixture.pages) {
+				expect(page.seo?.statusCode).toBe(200);
+				expect(page.seo?.googlebotAllowed).toBe(true);
+				expect(page.seo?.googlebotNoindex).toBe(false);
+				expect(page.seo?.inSitemap).toBe(true);
+				expect(page.seo?.sitemapGap).toBe(false);
+				expect(page.seo?.title).toBeTruthy();
+				expect(page.seo?.canonical).toBe(page.url);
+				expect(page.securityHeaders?.statusCode).toBe(200);
+			}
+		}
+		const board = seoDashboard(report);
+		expect(board.rows).toHaveLength(report.pages.length);
+		expect(board.rows.every((row) => row.status === 200)).toBe(true);
+		expect(board.rows.every((row) => row.crawl === 'Allowed')).toBe(true);
+		expect(board.rows.every((row) => row.indexing === 'No exclusion')).toBe(true);
+		expect(board.rows.every((row) => row.sitemap === 'Listed')).toBe(true);
+		expect(board.rows.every((row) => row.coverage === '')).toBe(true);
 	});
 
 	it('runs all five supported scanners to completion in both versions', () => {

@@ -120,7 +120,14 @@ export function useScreenshotViewport({
 	   marker click handler on the click event that follows. Without it, every
 	   drag that happens to start on a marker opens that finding. */
 	const draggedRef = useRef(false);
+	const dragCleanupRef = useRef<(() => void) | null>(null);
 	const [panning, setPanning] = useState(false);
+
+	useEffect(() => {
+		return () => {
+			dragCleanupRef.current?.();
+		};
+	}, []);
 	/* Fit width of a desktop capture on a phone draws the page at about 15%,
 	   and 100% of the image is twice the page's real size. Small screens open
 	   at real size on the first finding instead (see the layout effect below).
@@ -241,6 +248,17 @@ export function useScreenshotViewport({
 		const startTop = viewport.scrollTop;
 		let moved = false;
 
+		dragCleanupRef.current?.();
+
+		const cleanupListeners = () => {
+			window.removeEventListener('pointermove', onMove);
+			window.removeEventListener('pointerup', onEnd);
+			window.removeEventListener('pointercancel', onEnd);
+			if (dragCleanupRef.current === cleanupListeners) {
+				dragCleanupRef.current = null;
+			}
+		};
+
 		const onMove = (move: PointerEvent) => {
 			const dx = move.clientX - startX;
 			const dy = move.clientY - startY;
@@ -254,21 +272,22 @@ export function useScreenshotViewport({
 			viewport.scrollTop = startTop - dy;
 		};
 
-		const onUp = (up: PointerEvent) => {
-			window.removeEventListener('pointermove', onMove);
-			window.removeEventListener('pointerup', onUp);
+		const onEnd = (end: PointerEvent) => {
+			cleanupListeners();
 			if (!moved) return;
 			setPanning(false);
 			draggedRef.current = true;
-			if (viewport.hasPointerCapture(up.pointerId)) viewport.releasePointerCapture(up.pointerId);
+			if (viewport.hasPointerCapture(end.pointerId)) viewport.releasePointerCapture(end.pointerId);
 			// Cleared after the click this drag is about to synthesize.
 			window.setTimeout(() => {
 				draggedRef.current = false;
 			}, 0);
 		};
 
+		dragCleanupRef.current = cleanupListeners;
 		window.addEventListener('pointermove', onMove);
-		window.addEventListener('pointerup', onUp);
+		window.addEventListener('pointerup', onEnd);
+		window.addEventListener('pointercancel', onEnd);
 	};
 
 	const requestZoom = (next: Zoom | ((prev: Zoom | null) => Zoom), anchor: ZoomAnchor | null) => {

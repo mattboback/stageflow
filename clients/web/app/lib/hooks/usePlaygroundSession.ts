@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import {
+	ScanUnavailableError,
 	discoverPages,
 	fetchScanners,
 	getDefaultScannerSelections,
@@ -79,15 +80,31 @@ export function usePlaygroundSession({ projectId, seedUrl }: PlaygroundSessionOp
 	const [file, setFile] = useState<File | null>(null);
 	const fileInputRef = useRef<HTMLInputElement>(null);
 
+	const [canRetry, setCanRetry] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [urlRowErrors, setUrlRowErrors] = useState<Record<number, string>>({});
 	const [submitting, setSubmitting] = useState(false);
+	const submittingRef = useRef(false);
+	const discoverAbortRef = useRef<AbortController | null>(null);
 	const [discovering, setDiscovering] = useState(false);
 	const [discoverNotice, setDiscoverNotice] = useState<string | null>(null);
 	const [discoveryPreview, setDiscoveryPreview] = useState<{
 		result: DiscoverPagesResponse;
 		seed: string;
 	} | null>(null);
+
+	useEffect(() => {
+		return () => {
+			discoverAbortRef.current?.abort();
+		};
+	}, []);
+
+	function abortDiscovery() {
+		if (discoverAbortRef.current) {
+			discoverAbortRef.current.abort();
+			discoverAbortRef.current = null;
+		}
+	}
 
 	const [authConfig, setAuthConfig] = useState<AuthFormConfig>({
 		enabled: false,
@@ -147,14 +164,18 @@ export function usePlaygroundSession({ projectId, seedUrl }: PlaygroundSessionOp
 	const total = selections.length;
 
 	function toggleScanner(id: string) {
+		setCanRetry(false);
 		setSelections((prev) => prev.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s)));
 	}
 
 	function setAllScanners(enabled: boolean) {
+		setCanRetry(false);
 		setSelections((prev) => prev.map((s) => ({ ...s, enabled })));
 	}
 
 	function updateUrl(index: number, value: string) {
+		abortDiscovery();
+		setCanRetry(false);
 		setUrls((prev) => prev.map((u, i) => (i === index ? value : u)));
 		setUrlRowErrors((prev) => {
 			if (!(index in prev)) return prev;
@@ -177,6 +198,8 @@ export function usePlaygroundSession({ projectId, seedUrl }: PlaygroundSessionOp
 			return true;
 		}
 
+		abortDiscovery();
+		setCanRetry(false);
 		setUrls(next);
 		setUrlRowErrors({});
 		return true;
@@ -200,16 +223,24 @@ export function usePlaygroundSession({ projectId, seedUrl }: PlaygroundSessionOp
 			setUrlRowErrors({ 0: checked.reason });
 			return;
 		}
+		abortDiscovery();
+		const controller = new AbortController();
+		discoverAbortRef.current = controller;
 		setDiscovering(true);
 		setDiscoverNotice(null);
 		setDiscoveryPreview(null);
 		try {
-			const result = await discoverPages(checked.url);
+			const result = await discoverPages(checked.url, controller.signal);
+			if (controller.signal.aborted) return;
 			setDiscoveryPreview({ result, seed: checked.url });
 		} catch (err) {
+			if (controller.signal.aborted) return;
 			setDiscoverNotice(err instanceof Error ? err.message : 'Could not discover pages');
 		} finally {
-			setDiscovering(false);
+			if (discoverAbortRef.current === controller) {
+				discoverAbortRef.current = null;
+				setDiscovering(false);
+			}
 		}
 	}
 	function applyDiscoveredUrls(selected: string[]) {
@@ -232,6 +263,7 @@ export function usePlaygroundSession({ projectId, seedUrl }: PlaygroundSessionOp
 			);
 			return;
 		}
+		setCanRetry(false);
 		setUrls(merged);
 		setUrlRowErrors({});
 		setDiscoveryPreview(null);
@@ -245,15 +277,19 @@ export function usePlaygroundSession({ projectId, seedUrl }: PlaygroundSessionOp
 			setError(`A scan can contain at most ${MAX_SCAN_PAGES} URLs.`);
 			return;
 		}
+		setCanRetry(false);
 		setUrls((prev) => [...prev, '']);
 	}
 
 	function removeUrlRow(index: number) {
+		abortDiscovery();
+		setCanRetry(false);
 		setUrls((prev) => (prev.length <= 1 ? prev : prev.filter((_, i) => i !== index)));
 		setUrlRowErrors({});
 	}
 
 	function onFilePicked(f: File | null) {
+		setCanRetry(false);
 		if (!f) {
 			setFile(null);
 			return;
@@ -331,6 +367,8 @@ export function usePlaygroundSession({ projectId, seedUrl }: PlaygroundSessionOp
 	}
 
 	async function runScan() {
+		if (submittingRef.current) return;
+		setCanRetry(false);
 		setError(null);
 		setUrlRowErrors(validation.urlRowErrors);
 		if (!validation.ready) {
@@ -345,6 +383,7 @@ export function usePlaygroundSession({ projectId, seedUrl }: PlaygroundSessionOp
 		const auth = mode === 'url' ? buildFormAuthConfig(authConfig) : null;
 		const scannersForSubmit = selections;
 
+		submittingRef.current = true;
 		setSubmitting(true);
 		try {
 			let configFingerprint: string | null = null;
@@ -381,9 +420,12 @@ export function usePlaygroundSession({ projectId, seedUrl }: PlaygroundSessionOp
 				}
 			}
 			const projectQuery = project ? `?project=${encodeURIComponent(project.id)}` : '';
-			void navigate(`/scan/${job_id}${projectQuery}`);
+			await navigate(`/scan/${encodeURIComponent(job_id)}${projectQuery}`);
 		} catch (err: unknown) {
+			setCanRetry(err instanceof ScanUnavailableError);
 			setError(err instanceof Error ? err.message : 'Scan failed. Please try again.');
+		} finally {
+			submittingRef.current = false;
 			setSubmitting(false);
 		}
 	}
@@ -404,11 +446,19 @@ export function usePlaygroundSession({ projectId, seedUrl }: PlaygroundSessionOp
 	const runtimeEstimate = estimateScanRuntime(catalog, selections, targetCount, mode);
 	return {
 		profile,
-		setProfile,
+		setProfile: (next: 'production' | 'staging') => {
+			setCanRetry(false);
+			setProfile(next);
+		},
 		// Scanner catalog
 		catalog,
 		selections,
-		setSelections,
+		setSelections: (
+			next: ScannerSelection[] | ((prev: ScannerSelection[]) => ScannerSelection[])
+		) => {
+			setCanRetry(false);
+			setSelections(next);
+		},
 		catalogError,
 		catalogLoading,
 		enabledById,
@@ -421,7 +471,11 @@ export function usePlaygroundSession({ projectId, seedUrl }: PlaygroundSessionOp
 		// Targets
 		mode,
 		setMode: (next: Mode) => {
-			if (next === 'url' || ZIP_UPLOAD_ENABLED) setMode(next);
+			if (next === 'url' || ZIP_UPLOAD_ENABLED) {
+				abortDiscovery();
+				setCanRetry(false);
+				setMode(next);
+			}
 		},
 		urls,
 		updateUrl,
@@ -431,7 +485,10 @@ export function usePlaygroundSession({ projectId, seedUrl }: PlaygroundSessionOp
 		discoverNotice,
 		discoveryPreview,
 		applyDiscoveredUrls,
-		cancelDiscovery: () => setDiscoveryPreview(null),
+		cancelDiscovery: () => {
+			abortDiscovery();
+			setDiscoveryPreview(null);
+		},
 		addUrlRow,
 		removeUrlRow,
 		targetCount,
@@ -441,13 +498,20 @@ export function usePlaygroundSession({ projectId, seedUrl }: PlaygroundSessionOp
 
 		// Auth configuration
 		authConfig,
-		setAuthConfig,
+		setAuthConfig: (next: AuthFormConfig) => {
+			if (next.enabled) abortDiscovery();
+			setCanRetry(false);
+			setAuthConfig(next);
+		},
 		isAuthValid,
 
 		// Local project
 		project,
 		projectName,
-		setProjectName,
+		setProjectName: (next: string) => {
+			setCanRetry(false);
+			setProjectName(next);
+		},
 		savingProject,
 		projectNotice,
 		saveProjectConfiguration,
@@ -455,6 +519,7 @@ export function usePlaygroundSession({ projectId, seedUrl }: PlaygroundSessionOp
 		// Submission and validation
 		error,
 		urlRowErrors,
+		canRetry,
 		submitting,
 		runScan,
 		ready,

@@ -125,3 +125,31 @@ describe('queued scan', () => {
 		expect(screen.getByText('Queued, next in line')).toBeTruthy();
 	});
 });
+
+describe('cancelled scan', () => {
+	it('renders cancelled heading and status pill instead of running', () => {
+		vi.mocked(useScanStatus).mockReturnValue({
+			status: 'cancelled',
+			result: {
+				id: 'cancelled-scan',
+				state: 'CANCELLED',
+				created_at: '2026-10-02T00:00:00Z',
+				updated_at: '2026-10-02T00:00:05Z',
+				expected_scanners: ['axe'],
+				remaining_scanners: ['axe']
+			},
+			elapsed: 5,
+			logs: [],
+			transport: 'idle',
+			error: null,
+			retry: vi.fn()
+		});
+		const Routes = createRoutesStub([{ path: '/scan/:id', Component: Scan }]);
+		render(<Routes initialEntries={['/scan/cancelled-scan']} />);
+
+		expect(screen.getByRole('heading', { name: 'Scan cancelled' })).toBeTruthy();
+		expect(screen.getByText('Cancelled')).toBeTruthy();
+		expect(screen.queryByText('Running')).toBeNull();
+		expect(screen.getByRole('link', { name: 'Back to playground' })).toBeTruthy();
+	});
+});

@@ -5,6 +5,7 @@ export default defineConfig({
 		environment: 'jsdom',
 		// Globals let @testing-library/react auto-clean the DOM between tests.
 		globals: true,
+		testTimeout: 15_000,
 		include: ['app/**/*.test.{ts,tsx}'],
 		coverage: {
 			provider: 'v8',

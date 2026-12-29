@@ -3,14 +3,15 @@ import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadAllScansFixture } from '../../test/load-fixture';
 import { submitScanJob } from '../../lib/api/client';
-import { saveVerificationRequest } from '../../lib/verification';
+import { removeVerificationRequest, saveVerificationRequest } from '../../lib/verification';
 import type { IssueDetail, UnifiedReport } from '../../lib/types/unified-report';
 import { VerifyFindingDialog } from './VerifyFindingDialog';
 
 vi.mock('../../lib/api/client', () => ({ submitScanJob: vi.fn() }));
 vi.mock('../../lib/verification', async (original) => ({
 	...(await original<typeof import('../../lib/verification')>()),
-	saveVerificationRequest: vi.fn()
+	saveVerificationRequest: vi.fn(),
+	removeVerificationRequest: vi.fn()
 }));
 
 function source(
@@ -112,5 +113,23 @@ describe('Verify this fix submission', () => {
 		await screen.findByRole('alert');
 		expect(screen.getByRole('alert').textContent).toContain('Browser storage is unavailable');
 		expect(submitScanJob).not.toHaveBeenCalled();
+	});
+
+	it('cleans up pending verification seed after submission and handles relative ZIP URLs', async () => {
+		const data = source('zip');
+		data.issue.pageUrl = '/about/team?tab=1';
+		render(
+			<MemoryRouter initialEntries={['/scan/src/report?project=proj-1']}>
+				<VerifyFindingDialog {...data} onClose={() => undefined} />
+			</MemoryRouter>
+		);
+		const file = new File(['fresh-build'], 'changed.zip', { type: 'application/zip' });
+		fireEvent.change(screen.getByLabelText('Fresh ZIP build'), { target: { files: [file] } });
+		fireEvent.click(screen.getByRole('button', { name: 'Run verification' }));
+		await waitFor(() => expect(submitScanJob).toHaveBeenCalledOnce());
+		expect(vi.mocked(submitScanJob).mock.calls[0]![0].pagePaths).toEqual(['/about/team']);
+		expect(vi.mocked(removeVerificationRequest)).toHaveBeenCalledWith(
+			expect.stringMatching(/^pending-/)
+		);
 	});
 });

@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { ArrowRight, Check, GitCompareArrows, RotateCcw, Save } from 'lucide-react';
 import { Link } from 'react-router';
 
@@ -9,7 +10,8 @@ import {
 	hasStableReportIdentity,
 	type LocalBaseline,
 	type LocalProject,
-	type LocalRun
+	type LocalRun,
+	type ProjectDiff
 } from '../../lib/projects';
 import type { UnifiedReport } from '../../lib/types/unified-report';
 
@@ -18,6 +20,7 @@ interface LocalBaselineComparisonProps {
 	run: LocalRun;
 	baseline: LocalBaseline | null;
 	report: UnifiedReport;
+	comparison?: ProjectDiff | null | undefined;
 	promoting: boolean;
 	message: string | null;
 	onPromote: () => void;
@@ -29,6 +32,7 @@ export function LocalBaselineComparison({
 	run,
 	baseline,
 	report,
+	comparison,
 	promoting,
 	message,
 	onPromote,
@@ -41,10 +45,11 @@ export function LocalBaselineComparison({
 			Boolean(baseline?.report.meta.scanContext && report.meta.scanContext)) &&
 		baseline != null &&
 		hasStableReportIdentity(baseline.report) === hasStableReportIdentity(report);
-	const diff =
-		baseline && compatible
-			? computeProjectDiff(baseline.jobId, baseline.report, run.jobId, report)
-			: null;
+	const diff = useMemo(() => {
+		if (!baseline || !compatible) return null;
+		if (comparison !== undefined) return comparison;
+		return computeProjectDiff(baseline.jobId, baseline.report, run.jobId, report);
+	}, [baseline, compatible, comparison, run.jobId, report]);
 
 	return (
 		<section className="local-baseline" aria-labelledby="local-baseline-heading">

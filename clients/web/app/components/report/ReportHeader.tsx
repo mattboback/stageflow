@@ -18,6 +18,7 @@ import {
 } from '../../lib/report';
 import { ScoreExplainer } from './ScoreExplainer';
 import { SeverityBar, SeverityLegend } from './SeverityBar';
+import { safeHttpUrl } from '../../lib/url';
 
 /** A break opportunity before each dot, so a long host wraps between labels, not mid-word. */
 function breakableHost(host: string) {
@@ -118,6 +119,7 @@ export function ReportHeader({
 		}
 	})();
 
+	const safeBaseUrl = safeHttpUrl(baseUrl);
 	const grade = report.assessment?.scoreGrade ?? report.summary.scoreGrade ?? band?.label ?? null;
 	const missing = incompleteScanners(report.scanners).map((id) =>
 		scannerLabel(id, report.scanners.find((scanner) => scanner.id === id)?.name)
@@ -157,10 +159,17 @@ export function ReportHeader({
 					{baseUrl &&
 						(sourceUrlMode === 'label' ? (
 							<span className="rhead__url">Example site · {baseUrl}</span>
-						) : (
-							<a className="rhead__url" href={baseUrl} target="_blank" rel="noopener noreferrer">
+						) : safeBaseUrl ? (
+							<a
+								className="rhead__url"
+								href={safeBaseUrl}
+								target="_blank"
+								rel="noopener noreferrer"
+							>
 								{baseUrl} ↗
 							</a>
+						) : (
+							<span className="rhead__url">{baseUrl}</span>
 						))}
 					<div className="rhead__meta">
 						{report.meta.profile && (

@@ -1,0 +1,429 @@
+/* ---- issue detail modal ---- */
+.imodal__backdrop {
+	position: fixed;
+	inset: 0;
+	z-index: var(--z-modal);
+	background: var(--scrim);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 2rem 1rem;
+}
+.imodal {
+	background: var(--surface);
+	border-radius: var(--r-lg);
+	width: 100%;
+	max-width: 76rem;
+	max-height: 85vh;
+	display: flex;
+	flex-direction: column;
+	box-shadow: var(--shadow-pop);
+	overflow: hidden;
+}
+.imodal__head {
+	padding: var(--sp-4) var(--sp-5) var(--sp-3);
+	border-bottom: 1px solid var(--line);
+	background: var(--surface);
+}
+.imodal__head-top {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--sp-3);
+	margin-bottom: var(--sp-2);
+}
+.imodal__chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--sp-2);
+	align-items: center;
+	min-width: 0;
+}
+.imodal__sev {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4rem;
+	padding: 0.28rem 0.7rem;
+	border-radius: var(--r-pill);
+	font-size: var(--fs-2);
+	font-weight: 700;
+	text-transform: capitalize;
+	color: var(--ink-strong);
+	background: var(--surface-sunk);
+}
+.imodal__sev.sev-critical {
+	color: var(--sev-critical);
+	background: var(--sev-critical-wash);
+}
+.imodal__sev.sev-serious {
+	color: var(--sev-serious);
+	background: var(--sev-serious-wash);
+}
+.imodal__sev.sev-moderate {
+	color: var(--sev-moderate-ink);
+	background: var(--sev-moderate-wash);
+}
+.imodal__sev.sev-minor {
+	color: var(--sev-minor-ink);
+	background: var(--sev-minor-wash);
+}
+.imodal__sev.sev-info {
+	color: var(--sev-info);
+	background: var(--sev-info-wash);
+}
+.imodal__kind {
+	display: inline-flex;
+	align-items: center;
+	font-size: var(--fs-3);
+	font-weight: 600;
+	color: var(--ink-muted);
+}
+.imodal__context {
+	font-size: var(--fs-3);
+	color: var(--ink-muted);
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.imodal__nav {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-1);
+	flex-shrink: 0;
+}
+.imodal__nav-count {
+	font-size: var(--fs-4);
+	color: var(--ink-muted);
+	font-variant-numeric: tabular-nums;
+}
+.imodal__title {
+	font-size: var(--fs-8);
+	margin: 0;
+	line-height: 1.25;
+}
+.imodal__sub {
+	margin: var(--sp-2) 0 0;
+	font-size: var(--fs-4);
+	color: var(--ink-muted);
+}
+
+/* canonical .tabs/.tab; the modal only insets the strip and pins its size */
+.imodal__tabs {
+	padding: 0 var(--sp-5);
+	flex-shrink: 0;
+}
+.imodal__tabs .tab {
+	font-size: var(--fs-4);
+}
+.imodal__body {
+	overflow-y: auto;
+	padding: var(--sp-5);
+	padding-bottom: var(--sp-5);
+	flex: 1;
+	min-height: 0;
+}
+/* Keep the desktop evidence pane and notes footer in the existing flex layout.
+   On phones this becomes one scroller, so notes cannot squeeze evidence out. */
+.imodal__content {
+	display: contents;
+}
+.imodal__foot {
+	flex-shrink: 0;
+	border-top: 1px solid var(--line);
+	padding: var(--sp-4) var(--sp-5);
+	background: var(--surface);
+}
+.imodal__foot .imodal__notes {
+	margin-top: 0;
+	padding-top: 0;
+	border-top: 0;
+	max-width: none;
+	width: 100%;
+}
+.btn[data-shortcut]::after {
+	content: '[' attr(data-shortcut) ']';
+	font-size: var(--fs-1);
+	font-weight: 600;
+	opacity: 0.75;
+	margin-left: 0.25rem;
+}
+.imodal__pane {
+	display: grid;
+	gap: var(--sp-5);
+	width: 100%;
+}
+.imodal__pane-h {
+	font-size: var(--fs-6);
+	margin: 0 0 var(--sp-2);
+}
+.imodal__meta-bar {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: var(--sp-3);
+	margin: 0;
+	padding: var(--sp-3) var(--sp-4);
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--surface-sunk);
+}
+.imodal__meta-cell dt {
+	font-size: var(--fs-1);
+	font-weight: 700;
+	color: var(--ink-muted);
+	margin: 0 0 0.2rem;
+}
+.imodal__meta-cell dd {
+	margin: 0;
+	font-size: var(--fs-3);
+	color: var(--ink-strong);
+	overflow-wrap: anywhere;
+}
+.imodal__meta-cell dd a {
+	color: var(--signal-ink);
+	font-weight: 600;
+}
+.imodal__meta-muted {
+	color: var(--ink-muted);
+}
+.imodal__fix-callout {
+	padding: var(--sp-4);
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--surface);
+}
+.imodal__fix {
+	margin: 0;
+	max-width: 72ch;
+	font-size: var(--fs-5);
+	line-height: 1.6;
+	color: var(--ink);
+	white-space: pre-wrap;
+}
+.imodal__fix--muted {
+	color: var(--ink-muted);
+}
+.imodal__desc {
+	margin: 0;
+	max-width: 72ch;
+	font-size: var(--fs-5);
+	line-height: 1.6;
+	color: var(--ink);
+}
+/* inline code spans in scanner prose (ScannerText) */
+.imodal__desc code,
+.imodal__fix code,
+.irow__desc code {
+	font-family: var(--mono);
+	font-size: 0.875em;
+	background: var(--surface-sunk);
+	border-radius: var(--r-xs);
+	padding: 0.05em 0.3em;
+}
+.imodal__desc a,
+.imodal__fix a,
+.mchecks__desc a {
+	color: var(--signal-ink);
+}
+.imodal__desc a:hover,
+.imodal__fix a:hover,
+.mchecks__desc a:hover {
+	text-decoration: underline;
+}
+.imodal__tags {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--sp-2);
+	margin-top: var(--sp-3);
+}
+.imodal__tag {
+	display: inline-flex;
+	align-items: center;
+	padding: 0.2rem 0.6rem;
+	border-radius: var(--r-pill);
+	background: var(--signal-wash);
+	font-size: var(--fs-2);
+	font-weight: 600;
+	color: var(--signal-ink);
+}
+.imodal__help {
+	color: var(--signal-ink);
+	font-size: var(--fs-4);
+	font-weight: 600;
+	text-decoration: none;
+	justify-self: start;
+}
+.imodal__help:hover {
+	text-decoration: underline;
+}
+
+/* An axe failure summary split into its blocks, each with its lead-in (GuidanceText). */
+.imodal__checks {
+	display: grid;
+	gap: var(--sp-3);
+	max-width: 72ch;
+	font-size: var(--fs-5);
+	line-height: 1.55;
+	color: var(--ink);
+}
+.imodal__checks ul {
+	display: grid;
+	gap: var(--sp-1);
+	margin-top: var(--sp-1);
+	padding-left: 1.25em;
+}
+.imodal__checks li::marker {
+	color: var(--ink-faint);
+}
+
+/* Who this affects: the statement, then the groups, then the first-person story. */
+.imodal__groups {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--sp-2);
+	margin-top: var(--sp-3);
+	padding: 0;
+	list-style: none;
+}
+.imodal__story {
+	max-width: 72ch;
+	margin-top: var(--sp-3);
+	padding-left: var(--sp-3);
+	border-left: 2px solid var(--line-strong);
+	font-size: var(--fs-4);
+	line-height: 1.6;
+	color: var(--ink-muted);
+}
+
+/* The review note lives in the sticky modal footer. */
+.imodal__notes {
+	display: grid;
+	gap: var(--sp-2);
+	width: 100%;
+	margin-top: var(--sp-6);
+	padding-top: var(--sp-4);
+	border-top: 1px solid var(--line);
+}
+.imodal__notes textarea {
+	width: 100%;
+}
+.imodal__notes label {
+	font-size: var(--fs-4);
+	font-weight: 600;
+	color: var(--ink-strong);
+}
+.imodal__notes textarea {
+	resize: vertical;
+	line-height: 1.5;
+}
+.imodal__notes-prior {
+	display: grid;
+	justify-items: start;
+	gap: var(--sp-2);
+	padding: var(--sp-3);
+	border-radius: var(--r-sm);
+	background: var(--surface-sunk);
+	font-size: var(--fs-4);
+}
+.imodal__notes-foot {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--sp-2) var(--sp-3);
+}
+.imodal__notes-foot p {
+	flex: 1 1 16rem;
+	font-size: var(--fs-3);
+	color: var(--ink-muted);
+}
+.imodal__notes-foot [role='status'] {
+	font-size: var(--fs-3);
+	color: var(--sev-pass-ink);
+}
+
+/* evidence */
+.evidence {
+	display: grid;
+	gap: var(--sp-5);
+}
+.evidence__empty {
+	padding: 1.4rem;
+	text-align: center;
+	color: var(--ink-muted);
+	background: var(--surface-sunk);
+	border-radius: var(--r-sm);
+	font-size: var(--fs-4);
+	margin: 0;
+}
+.evidence__summary {
+	margin: 0;
+	max-width: 72ch;
+	font-size: var(--fs-5);
+	line-height: 1.6;
+	color: var(--ink);
+	white-space: pre-wrap;
+}
+.evidence__meta {
+	display: grid;
+	gap: var(--sp-4);
+	margin: 0;
+}
+.evidence__shot {
+	margin: 0;
+	display: grid;
+	justify-items: center;
+}
+.ecrop-wrap {
+	display: grid;
+	justify-items: center;
+	gap: var(--sp-2);
+}
+.ecrop-badge {
+	font-size: var(--fs-2);
+	font-weight: 600;
+	color: var(--ink-muted);
+	padding: 0.2rem 0.6rem;
+	border-radius: var(--r-pill);
+	background: var(--surface-sunk);
+}
+.evidence__shot img {
+	width: 100%;
+	height: auto;
+	display: block;
+	max-height: 300px;
+	object-fit: contain;
+	object-position: center;
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--surface-sunk);
+}
+.evidence__shot figcaption {
+	margin-top: var(--sp-2);
+	font-size: var(--fs-3);
+	color: var(--ink-muted);
+}
+.evidence__shot figcaption a {
+	color: var(--signal-ink);
+}
+.evidence__shot figcaption a:hover {
+	text-decoration: underline;
+}
+.ecrop {
+	display: block;
+	width: 100%;
+	max-height: 300px;
+	margin-inline: auto;
+	border: 1px solid var(--line);
+	border-radius: var(--r-xs);
+	background: var(--surface-sunk);
+	object-fit: contain;
+}
+.evidence__shot .ecrop {
+	max-height: 240px;
+	object-fit: cover;
+	object-position: top;
+}
+.ecrop--sm {
+	max-height: 240px;
+	margin-bottom: var(--sp-2);
+}

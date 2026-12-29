@@ -121,6 +121,7 @@ function PlaygroundSession({ projectId, seedUrl }: PlaygroundSessionProps) {
 		saveProjectConfiguration,
 		error,
 		urlRowErrors,
+		canRetry,
 		submitting,
 		runScan,
 		ready,
@@ -571,7 +572,7 @@ function PlaygroundSession({ projectId, seedUrl }: PlaygroundSessionProps) {
 										}}
 										disabled={submitting || !ready}
 									>
-										{submitting ? 'Submitting…' : 'Run scan'}{' '}
+										{submitting ? 'Submitting…' : canRetry ? 'Retry scan' : 'Run scan'}{' '}
 										{!submitting && (
 											<span className="ar" aria-hidden="true">
 												→
@@ -614,7 +615,7 @@ function PlaygroundSession({ projectId, seedUrl }: PlaygroundSessionProps) {
 						}}
 						disabled={submitting || !ready}
 					>
-						{submitting ? 'Submitting…' : 'Run scan'}{' '}
+						{submitting ? 'Submitting…' : canRetry ? 'Retry scan' : 'Run scan'}{' '}
 						{!submitting && (
 							<span className="ar" aria-hidden="true">
 								→

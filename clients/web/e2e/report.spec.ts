@@ -197,7 +197,7 @@ test('report actions can save locally and delete the hosted job', async ({ page,
 
 	await page.getByRole('button', { name: 'Delete this scan' }).click();
 	const dialog = page.getByRole('dialog');
-	await expect(dialog.getByText(/durable job record is not erased/)).toBeVisible();
+	await expect(dialog.getByText(/job record and hosted files at once/)).toBeVisible();
 	await dialog.getByRole('button', { name: 'Delete scan' }).click();
 	await expect(page).toHaveURL('/');
 });

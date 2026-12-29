@@ -1,0 +1,265 @@
+/* ---- responsive ---- */
+@media (max-width: 1100px) {
+	.vrev {
+		grid-template-columns: 1fr;
+	}
+	/* the page owns vertical scroll — no nested scrolling lists on mobile */
+	.vrev__pages,
+	.vrev__stage,
+	.vrev__issues {
+		height: auto;
+		max-height: none;
+	}
+	.vrev__pages-list {
+		display: flex;
+		overflow-x: auto;
+	}
+	.vrev__pages-list li {
+		flex: 1 0 auto;
+		max-width: 16rem;
+	}
+	.vrev__page-btn {
+		border-bottom: 0;
+		border-right: 1px solid var(--line);
+	}
+	.vrev__page-btn--active {
+		box-shadow: inset 0 -3px 0 var(--signal);
+	}
+	.vrev__viewport {
+		max-height: 70vh;
+	}
+	.vfy__grid {
+		grid-template-columns: 1fr;
+		gap: var(--sp-5);
+	}
+}
+
+@media (max-width: 880px) {
+	.rhead {
+		grid-template-columns: 1fr;
+		/* Second-biggest contributor to the pre-tabs column, after the baseline
+		   banner. The score and stats both stay; only the padding gives. */
+		padding: var(--sp-3) var(--sp-4);
+		gap: var(--sp-3);
+	}
+	.rhead__totals {
+		padding-left: 0;
+		border-left: 0;
+		padding-top: var(--sp-3);
+		border-top: 1px solid var(--line);
+	}
+	/* scanner filters live in the findings filter sheet on small screens */
+	.rhead__scanners {
+		display: none;
+	}
+	.rhead__score {
+		flex-wrap: wrap;
+		gap: var(--sp-4);
+	}
+
+	/* Let the list and its sort controls shrink inside narrow phone viewports. */
+	/* Issues tab: filters become a bottom sheet behind one button */
+	.iview {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.ilist__sort {
+		flex-wrap: wrap;
+	}
+	.iview__toolbar {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: var(--sp-2);
+	}
+	.iview__toolbar .isidebar__search {
+		flex: 1;
+		min-width: 0;
+		min-height: 44px;
+	}
+	.iview__side {
+		display: none;
+	}
+	.iview__side--open {
+		display: grid;
+		gap: var(--sp-4);
+		position: fixed;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		z-index: var(--z-modal);
+		max-height: 82dvh;
+		overflow-y: auto;
+		background: var(--surface);
+		border-top: 1px solid var(--line);
+		border-radius: var(--r-lg) var(--r-lg) 0 0;
+		box-shadow: var(--shadow-pop);
+		padding: var(--sp-5) var(--sp-4) calc(var(--sp-5) + env(safe-area-inset-bottom, 0px));
+	}
+	.iview__side--open .isidebar {
+		position: static;
+	}
+	.iview__side--open .iview__sheet-done {
+		display: inline-flex;
+		justify-content: center;
+	}
+	/* mobile sheet has its own search in the toolbar already */
+	.iview__side--open .isidebar__group:has(.isidebar__search) {
+		display: none;
+	}
+	.iview__backdrop {
+		display: block;
+		position: fixed;
+		inset: 0;
+		z-index: var(--z-backdrop);
+		background: var(--scrim-soft);
+		border: 0;
+		cursor: default;
+	}
+	.isidebar {
+		position: static;
+	}
+
+	.rnext {
+		align-items: stretch;
+		flex-direction: column;
+	}
+	.rnext .btn {
+		justify-content: center;
+	}
+	.vrev__stage-open-lab {
+		display: none;
+	}
+	.igroup__head {
+		grid-template-columns: 1.3rem minmax(0, 1fr);
+		align-items: start;
+	}
+	.igroup__title {
+		white-space: normal;
+		word-break: break-word;
+	}
+	.igroup__meta {
+		grid-column: 2;
+		margin-top: var(--sp-2);
+		flex-wrap: wrap;
+	}
+	.irow__right {
+		min-width: 0;
+	}
+	.imodal__backdrop {
+		padding: 0;
+		align-items: stretch;
+	}
+	.imodal {
+		max-width: none;
+		max-height: 100dvh;
+		border-radius: 0;
+	}
+	.imodal__head {
+		padding: var(--sp-4) var(--sp-4) var(--sp-3);
+	}
+	.imodal__body {
+		padding: var(--sp-4);
+	}
+	.imodal__content {
+		display: block;
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+	.imodal__head {
+		flex-shrink: 0;
+	}
+	.imodal__body {
+		overflow: visible;
+	}
+	.imodal__foot {
+		padding: var(--sp-4);
+		padding-bottom: calc(var(--sp-4) + env(safe-area-inset-bottom, 0px));
+	}
+	.imodal__tabs {
+		padding: 0 var(--sp-4);
+		overflow-x: auto;
+	}
+	.imodal__title {
+		font-size: var(--fs-7);
+	}
+	.imodal__context {
+		display: none;
+	}
+	.vfy__verdictbar {
+		bottom: calc(-1 * var(--sp-4));
+		margin: 0 calc(-1 * var(--sp-4));
+		padding: var(--sp-3) var(--sp-4);
+	}
+	.occ__field {
+		grid-template-columns: 1fr;
+		gap: var(--sp-1);
+	}
+	.occ__field dt {
+		padding-top: 0;
+	}
+}
+
+/* Phones: a smaller dial beside the site name instead of alone above it. The
+   URL and everything after it run full width underneath, where a long URL
+   has room. Without a dial the stacked layout above stays. */
+@media (max-width: 520px) {
+	/* The mode switch plus two 44px zoom buttons do not fit on one line on a
+	   phone. Wrap inside the toolbar instead of clipping its last controls. */
+	.vrev__zoom {
+		flex: 1 1 100%;
+		min-width: 0;
+		flex-wrap: wrap;
+		gap: var(--sp-2);
+	}
+	.vrev__zoom .seg {
+		flex: 1 1 100%;
+		min-width: 0;
+	}
+	.vrev__zoom .seg button {
+		flex: 1;
+		min-height: 44px;
+	}
+	.vrev__stage-next,
+	.vrev__stage-open {
+		min-height: 44px;
+	}
+	.vrev__stage-open {
+		min-width: 44px;
+		justify-content: center;
+	}
+	/* Rule IDs and WCAG tags need a readable line, not three tiny columns. */
+	.imodal__meta-bar {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.rhead__score:has(.rhead__dial) {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		align-items: center;
+		gap: var(--sp-2) var(--sp-3);
+	}
+	.rhead__score:has(.rhead__dial) .rhead__score-meta {
+		display: contents;
+	}
+	.rhead__score:has(.rhead__dial) .rhead__score-meta > :not(h1) {
+		grid-column: 1 / -1;
+	}
+	.rhead__dial .dial {
+		width: 112px;
+		height: 112px;
+	}
+	.rhead__dial .gauge__val {
+		font-size: 1.5rem;
+	}
+	.rhead__dial .gauge__cap {
+		font-size: var(--fs-1);
+	}
+}
+/* Screen pixels: the markers carry vector-effect="non-scaling-stroke". */
+.vrev__marker:focus {
+	outline: none;
+	stroke: var(--ink-strong);
+	stroke-width: 4px;
+	stroke-dasharray: 6 3;
+}

@@ -1,6 +1,14 @@
 import type { ScanResult } from '../../lib/types/scan';
 import { buildApiUrl } from '../../lib/api/utils';
 import { scannerLabel } from '../../lib/report/scanner-identity';
+import { safeHttpUrl } from '../../lib/url';
+
+function safeArtifactHref(raw: string | undefined): string | null {
+	if (!raw) return null;
+	const trimmed = raw.trim();
+	if (/^\/(?!\/)/.test(trimmed)) return trimmed;
+	return safeHttpUrl(trimmed);
+}
 
 interface Props {
 	jobId: string;
@@ -15,7 +23,9 @@ function formatTimestamp(iso?: string | null): string | null {
 }
 
 export function ArtifactsView({ jobId, job }: Props) {
-	const aggregatedJsonUrl = jobId ? buildApiUrl(`/api/v1/jobs/${jobId}/results`) : null;
+	const aggregatedJsonUrl = jobId
+		? buildApiUrl(`/api/v1/jobs/${encodeURIComponent(jobId)}/results`)
+		: null;
 	const updatedLabel = formatTimestamp(job?.updated_at);
 	const scannerEntries = job?.artifacts?.scanner_artifacts
 		? Object.entries(job.artifacts.scanner_artifacts)
@@ -69,13 +79,16 @@ export function ArtifactsView({ jobId, job }: Props) {
 												{scannerLabel(scannerId)}
 											</th>
 											<td>
-												{item.results_json ? (
-													<a href={item.results_json} target="_blank" rel="noopener noreferrer">
-														JSON ↗
-													</a>
-												) : (
-													<span className="muted">—</span>
-												)}
+												{(() => {
+													const href = safeArtifactHref(item.results_json);
+													return href ? (
+														<a href={href} target="_blank" rel="noopener noreferrer">
+															JSON ↗
+														</a>
+													) : (
+														<span className="muted">—</span>
+													);
+												})()}
 											</td>
 										</tr>
 									))}
