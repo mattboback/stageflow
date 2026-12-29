@@ -63,7 +63,7 @@ func buildAssessment(
 func expectedIndexingRestriction(issue report.IssueDetail) bool {
 	if issue.Scanner == "seo" {
 		switch strings.TrimPrefix(issue.RuleId, "seo-") {
-		case "noindex-detected", "robots-blocks-indexing":
+		case "noindex-detected", "robots-blocks-indexing", "robots-path-blocked":
 			return true
 		}
 

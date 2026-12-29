@@ -13,8 +13,10 @@ import (
 var errInvalidReport = errors.New("report is invalid")
 
 func decodeReport(data []byte, jobID string) (report.UnifiedReportV2, error) {
+	// Note: generated UnifiedReportV2.UnmarshalJSON validates required fields,
+	// enums, and bounds (outer Decoder.DisallowUnknownFields does not propagate
+	// through custom json.Unmarshaler implementations).
 	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
 
 	var document report.UnifiedReportV2
 	if err := decoder.Decode(&document); err != nil {

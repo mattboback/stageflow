@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 )
 
@@ -86,19 +85,15 @@ func (d *Database) SanitizeBackup(ctx context.Context) error {
 }
 
 func scrubBackupText(ctx context.Context, tx *sql.Tx, secrets []string) error {
-	// Scrub all textual metadata, including URLs and paths which can echo another
-	// job's credentials. SQL identifiers are fixed by the schema contract below.
-	for table, columns := range backupTextColumns {
-		for _, column := range strings.Split(columns, ",") {
-			for _, secret := range encodedSecretRepresentations(secrets) {
-				if _, err := tx.ExecContext(
-					ctx,
-					fmt.Sprintf("UPDATE %s SET %s=replace(%s,$1,$2)", table, column, column),
-					secret,
-					redactedConfigValue,
-				); err != nil {
-					return err
-				}
+	// Scrub textual metadata while protecting canonical server-generated
+	// artifact paths (e.g. "<id>/report.json", "<id>/<scanner>/results.json")
+	// from being corrupted by common words or short secrets.
+	representations := encodedSecretRepresentations(secrets)
+
+	for _, query := range backupTextScrubQueries {
+		for _, secret := range representations {
+			if _, err := tx.ExecContext(ctx, query, secret, redactedConfigValue); err != nil {
+				return err
 			}
 		}
 	}
@@ -150,9 +145,18 @@ func loadBackupJobs(ctx context.Context, tx *sql.Tx) ([]backupJob, []string, err
 	return jobs, secrets, nil
 }
 
-var backupTextColumns = map[string]string{
-	"jobs":         "input_path,error,error_details,last_stage,report_json_key",
-	"job_scanners": "error,results_path",
+var backupTextScrubQueries = []string{
+	`UPDATE jobs SET input_path=replace(input_path,$1,$2) ` +
+		`WHERE input_path <> '' AND input_path <> id || '/input.zip'`,
+	`UPDATE jobs SET error=replace(error,$1,$2)`,
+	`UPDATE jobs SET error_details=replace(error_details,$1,$2)`,
+	`UPDATE jobs SET last_stage=replace(last_stage,$1,$2) ` +
+		`WHERE last_stage NOT IN ('','queue','setup','extraction','scanning','aggregation')`,
+	`UPDATE jobs SET report_json_key=replace(report_json_key,$1,$2) ` +
+		`WHERE report_json_key <> '' AND report_json_key <> id || '/report.json'`,
+	`UPDATE job_scanners SET error=replace(error,$1,$2)`,
+	`UPDATE job_scanners SET results_path=replace(results_path,$1,$2) ` +
+		`WHERE results_path <> '' AND results_path <> job_id || '/' || scanner || '/results.json'`,
 }
 
 func sanitizedJSON(raw string, secrets []string) (string, error) {

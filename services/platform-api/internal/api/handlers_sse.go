@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mattboback/stageflow/internal/jobstore"
@@ -15,6 +16,90 @@ import (
 	"github.com/mattboback/stageflow/libs/go/logging"
 	"github.com/mattboback/stageflow/libs/go/models"
 )
+
+const (
+	defaultMaxSSEStreamsPerClient = 8
+	defaultMaxSSEStreamsGlobal    = 100
+	defaultMaxSSEStreamDuration   = 2 * time.Hour
+	sseNotifyFallbackPollInterval = 15 * time.Second
+	sseUnassistedPollInterval     = time.Second
+)
+
+type sseLimitDenyReason int
+
+const (
+	sseLimitAllowed sseLimitDenyReason = iota
+	sseLimitPerClientExceeded
+	sseLimitGlobalExceeded
+)
+
+type sseStreamLimiter struct {
+	mu           sync.Mutex
+	perClient    map[string]int
+	total        int
+	maxPerClient int
+	maxGlobal    int
+}
+
+func newSSEStreamLimiter(maxPerClient, maxGlobal int) *sseStreamLimiter {
+	return &sseStreamLimiter{
+		perClient:    make(map[string]int),
+		maxPerClient: maxPerClient,
+		maxGlobal:    maxGlobal,
+	}
+}
+
+func (l *sseStreamLimiter) acquire(key string, bypassPerClient bool) (func(), sseLimitDenyReason) {
+	if l == nil {
+		return func() {}, sseLimitAllowed
+	}
+
+	l.mu.Lock()
+	if l.maxGlobal > 0 && l.total >= l.maxGlobal {
+		l.mu.Unlock()
+
+		return nil, sseLimitGlobalExceeded
+	}
+
+	if !bypassPerClient && l.maxPerClient > 0 && l.perClient[key] >= l.maxPerClient {
+		l.mu.Unlock()
+
+		return nil, sseLimitPerClientExceeded
+	}
+
+	l.total++
+	if !bypassPerClient {
+		l.perClient[key]++
+	}
+	l.mu.Unlock()
+
+	var once sync.Once
+
+	return func() {
+		once.Do(func() {
+			l.mu.Lock()
+			l.total--
+
+			if !bypassPerClient {
+				if l.perClient[key] <= 1 {
+					delete(l.perClient, key)
+				} else {
+					l.perClient[key]--
+				}
+			}
+
+			l.mu.Unlock()
+		})
+	}, sseLimitAllowed
+}
+
+func (s *Server) sseMaxDuration() time.Duration {
+	if s.config != nil && s.config.MaxSSEStreamDuration > 0 {
+		return s.config.MaxSSEStreamDuration
+	}
+
+	return defaultMaxSSEStreamDuration
+}
 
 func jobIDFromJobPath(path, suffix string) (string, bool) {
 	path = strings.TrimPrefix(path, "/api/v1/jobs/")
@@ -267,6 +352,21 @@ func (s *Server) handleJobStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	releaseStream, denyReason := s.sseLimiter.acquire(rateLimitKey(r), isAPIKeyCaller(r.Context()))
+	switch denyReason {
+	case sseLimitPerClientExceeded:
+		httputil.RespondError(w, http.StatusTooManyRequests, "Too many concurrent event streams")
+
+		return
+	case sseLimitGlobalExceeded:
+		httputil.RespondError(w, http.StatusServiceUnavailable, "Event stream capacity reached")
+
+		return
+	case sseLimitAllowed:
+	}
+
+	defer releaseStream()
+
 	ctx := logging.WithJobID(r.Context(), id)
 
 	rec, err := s.statusReader.GetJob(ctx, id)
@@ -365,6 +465,9 @@ func (s *Server) streamSnapshotUpdates(
 	id string,
 	rec *jobstore.JobRecord,
 ) {
+	streamCtx, cancelStream := context.WithTimeout(ctx, s.sseMaxDuration())
+	defer cancelStream()
+
 	readySent := false
 
 	// The status event already carried the state, scanner statuses and queue
@@ -372,20 +475,20 @@ func (s *Server) streamSnapshotUpdates(
 	empty := &jobstore.JobRecord{
 		State: rec.State, ScannerStatuses: rec.ScannerStatuses, QueuePosition: rec.QueuePosition,
 	}
-	if !s.sendSnapshotUpdates(ctx, w, flusher, snapshotUpdates(empty, rec, &readySent)) {
+	if !s.sendSnapshotUpdates(streamCtx, w, flusher, snapshotUpdates(empty, rec, &readySent)) {
 		return
 	}
 
 	var notifyCh <-chan struct{}
 
-	pollInterval := time.Second
+	pollInterval := sseUnassistedPollInterval
 
 	if s.config != nil && s.config.JobEvents != nil {
 		ch, unsubscribe := s.config.JobEvents.Subscribe(id)
 		defer unsubscribe()
 
 		notifyCh = ch
-		pollInterval = 2 * time.Second
+		pollInterval = sseNotifyFallbackPollInterval
 	}
 
 	ticker := time.NewTicker(pollInterval)
@@ -395,13 +498,13 @@ func (s *Server) streamSnapshotUpdates(
 	defer heartbeat.Stop()
 
 	refresh := func() bool {
-		next, readErr := s.statusReader.GetJob(ctx, id)
+		next, readErr := s.statusReader.GetJob(streamCtx, id)
 		if readErr != nil {
-			logging.Warn(ctx, "Failed to refresh SSE snapshot", "error", readErr)
+			logging.Warn(streamCtx, "Failed to refresh SSE snapshot", "error", readErr)
 			return false
 		}
 
-		if !s.sendSnapshotUpdates(ctx, w, flusher, snapshotUpdates(rec, next, &readySent)) {
+		if !s.sendSnapshotUpdates(streamCtx, w, flusher, snapshotUpdates(rec, next, &readySent)) {
 			return false
 		}
 
@@ -412,7 +515,7 @@ func (s *Server) streamSnapshotUpdates(
 
 	for {
 		select {
-		case <-ctx.Done():
+		case <-streamCtx.Done():
 			return
 		case <-heartbeat.C:
 			if writeSSEKeepalive(w, flusher) != nil {

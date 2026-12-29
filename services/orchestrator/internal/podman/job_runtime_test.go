@@ -728,3 +728,31 @@ func assertExtractorMountContract(t *testing.T, gotReq *ContainerCreateRequest) 
 		t.Fatal("atomic extraction has no writable parent mount")
 	}
 }
+
+func TestJobRuntimeStartScannerFailsFastWhenStorageStateAuthFileMissing(t *testing.T) {
+	runtime := NewJobRuntime(JobRuntimeConfig{
+		DataDir:        t.TempDir(),
+		DirectoryOwner: func(string) error { return nil },
+		Client:         &fakeJobRuntimeClient{},
+	})
+
+	job := &models.Job{
+		ID:        "job-missing-auth",
+		PodID:     "pod-1",
+		InputType: models.JobInputTypeURLs,
+		URLs:      []string{"https://example.com"},
+		Config: models.JobConfig{
+			Modules: []string{"axe"},
+			Auth:    []byte(`{"mode":"storage_state"}`),
+		},
+	}
+	plan := &ScannerLaunchPlan{
+		Name:   "scanner-axe-job-missing-auth",
+		Image:  "scanner:latest",
+		Labels: map[string]string{"scanner_type": "axe"},
+	}
+
+	if _, err := runtime.StartScanner(context.Background(), job, plan); err == nil {
+		t.Fatal("expected error when storage_state auth is configured without auth.json")
+	}
+}

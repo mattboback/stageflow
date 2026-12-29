@@ -3,6 +3,7 @@
 package extractor
 
 import (
+	"context"
 	"fmt"
 	"os"
 )
@@ -24,7 +25,16 @@ func ExtractZIPToDir(zipPath, destDir string) error {
 		return fmt.Errorf("ZIP validation failed: %w", validateErr)
 	}
 
-	if extractErr := extractZIP(zipPath, destDir); extractErr != nil {
+	extractErr := extractZIPWithContext(
+		context.Background(),
+		zipPath,
+		destDir,
+		maxZipUncompressedSize,
+		maxZipEntryUncompressedSize,
+		info.Size(),
+		maxZipExpansionRatio,
+	)
+	if extractErr != nil {
 		return fmt.Errorf("failed to extract ZIP: %w", extractErr)
 	}
 

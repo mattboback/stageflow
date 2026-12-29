@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net"
+	"time"
 
 	"github.com/mattboback/stageflow/internal/jobstore"
 	"github.com/mattboback/stageflow/libs/go/models"
@@ -39,6 +40,7 @@ type Server struct {
 	config       *ServerConfig
 	statusReader JobStatusReader
 	ipResolver   ipAddrResolver
+	sseLimiter   *sseStreamLimiter
 	// discoveryMode is public outside tests, which crawl a loopback httptest server.
 	discoveryMode targetValidationMode
 }
@@ -48,16 +50,20 @@ type ServerConfig struct {
 	JobDeleter interface {
 		DeleteJob(context.Context, string) error
 	}
-	Files               JobFiles
-	Admitter            JobAdmitter
-	CheckDisk           func(context.Context) error
-	ValidateZIP         func(context.Context, string) error
-	StatusReader        JobStatusReader
-	JobEvents           JobEventSubscriber
-	AllowPrivateTargets bool
-	MaxPages            int
-	DisableZIPUploads   bool
-	APIToken            string // Optional; see middleware_auth.go
+	Files                  JobFiles
+	Admitter               JobAdmitter
+	CheckDisk              func(context.Context) error
+	CheckQueue             func(context.Context) error
+	ValidateZIP            func(context.Context, string) error
+	StatusReader           JobStatusReader
+	JobEvents              JobEventSubscriber
+	AllowPrivateTargets    bool
+	MaxPages               int
+	DisableZIPUploads      bool
+	APIToken               string // Optional; see middleware_auth.go
+	MaxSSEStreamsPerClient int
+	MaxSSEStreamsGlobal    int
+	MaxSSEStreamDuration   time.Duration
 }
 
 // NewServer constructs an API server with injected dependencies.
@@ -66,10 +72,21 @@ func NewServer(config *ServerConfig) *Server {
 		config.MaxPages = maxURLCount
 	}
 
+	maxPerClient := config.MaxSSEStreamsPerClient
+	if maxPerClient <= 0 {
+		maxPerClient = defaultMaxSSEStreamsPerClient
+	}
+
+	maxGlobal := config.MaxSSEStreamsGlobal
+	if maxGlobal <= 0 {
+		maxGlobal = defaultMaxSSEStreamsGlobal
+	}
+
 	server := &Server{
 		config:       config,
 		statusReader: config.StatusReader,
 		ipResolver:   net.DefaultResolver,
+		sseLimiter:   newSSEStreamLimiter(maxPerClient, maxGlobal),
 	}
 
 	return server

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 )
 
 // AuthMode is the discriminator on Provenance.auth.
@@ -192,12 +193,8 @@ func validateFormAuth(form *FormRecipe) error {
 		return errors.New("provenance.auth.form.steps must contain at least one step")
 	}
 
-	if form.Success == nil {
-		return errors.New("provenance.auth.form.success is required")
-	}
-
-	if _, hasType := form.Success["type"].(string); !hasType {
-		return errors.New("provenance.auth.form.success.type is required")
+	if err := validateWaitStrategy(form.Success); err != nil {
+		return fmt.Errorf("provenance.auth.form.success: %w", err)
 	}
 
 	for i, step := range form.Steps {
@@ -209,9 +206,62 @@ func validateFormAuth(form *FormRecipe) error {
 	return nil
 }
 
+func validateWaitStrategy(strategy map[string]any) error {
+	if strategy == nil {
+		return errors.New("required")
+	}
+
+	strategyType, hasType := strategy["type"].(string)
+	if !hasType || strategyType == "" {
+		return errors.New("type is required")
+	}
+
+	switch strategyType {
+	case "load", "domcontentloaded", "networkidle":
+		return nil
+	case "selector":
+		selector, hasSel := strategy["selector"].(string)
+		if !hasSel || strings.TrimSpace(selector) == "" {
+			return errors.New(`type "selector" requires a non-empty selector`)
+		}
+
+		if timeout, hasTimeout := strategy["timeout"]; hasTimeout && !isNonNegativeInt(timeout) {
+			return errors.New(`type "selector" timeout must be a non-negative integer`)
+		}
+
+		return nil
+	case "timeout":
+		ms, hasMS := strategy["ms"]
+		if !hasMS || !isNonNegativeInt(ms) {
+			return errors.New(`type "timeout" requires a non-negative integer ms`)
+		}
+
+		return nil
+	default:
+		return fmt.Errorf("unsupported wait strategy type %q", strategyType)
+	}
+}
+
+func isNonNegativeInt(raw any) bool {
+	switch v := raw.(type) {
+	case float64:
+		return v >= 0 && v == float64(int64(v))
+	case int:
+		return v >= 0
+	case int64:
+		return v >= 0
+	default:
+		return false
+	}
+}
+
 func validateFormAuthStep(index int, step FormStep) error {
 	if step.Type == "" {
 		return fmt.Errorf("provenance.auth.form.steps[%d].type is required", index)
+	}
+
+	if err := validateFormStepShape(index, step); err != nil {
+		return err
 	}
 
 	if step.Value == nil || step.Value.FromEnv == nil {
@@ -228,6 +278,33 @@ func validateFormAuthStep(index int, step FormStep) error {
 		*step.Value.FromEnv,
 		envVarNamePattern.String(),
 	)
+}
+
+func validateFormStepShape(index int, step FormStep) error {
+	switch step.Type {
+	case "click", "fill", "select", "hover":
+		if strings.TrimSpace(step.Selector) == "" {
+			return fmt.Errorf("provenance.auth.form.steps[%d].selector is required for %q", index, step.Type)
+		}
+
+		if step.Timeout != nil && *step.Timeout < 0 {
+			return fmt.Errorf("provenance.auth.form.steps[%d].timeout must be >= 0", index)
+		}
+	case "wait":
+		if step.Ms == nil || *step.Ms < 0 {
+			return fmt.Errorf("provenance.auth.form.steps[%d].ms must be >= 0", index)
+		}
+	case "scroll":
+		// selector optional
+	case "keyboard":
+		if strings.TrimSpace(step.Key) == "" {
+			return fmt.Errorf("provenance.auth.form.steps[%d].key is required for keyboard", index)
+		}
+	default:
+		return fmt.Errorf("provenance.auth.form.steps[%d].type %q is not supported", index, step.Type)
+	}
+
+	return nil
 }
 
 // MarshalJSON encodes Auth so it round-trips with the JSON schema shape: a flat

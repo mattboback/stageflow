@@ -26,6 +26,8 @@ const (
 	lighthouseCPUShares      = 512
 	defaultPageLoadTimeoutMs = 15_000
 	defaultScannerUser       = "65532"
+	sharedAuthStateDir       = "/run/stageflow/shared"
+	sharedAuthStatePath      = "/run/stageflow/shared/storage-state.json"
 )
 
 type ScannerLaunchPlannerConfig struct {
@@ -125,6 +127,33 @@ func (p *ScannerLaunchPlanner) Plan(
 		shares = lighthouseCPUShares
 	}
 
+	volumes := make([]VolumeRequirement, 0, 3)
+	if job.InputType == models.JobInputTypeZip {
+		volumes = append(volumes, VolumeRequirement{
+			Name:        p.config.DataVolume,
+			Subpath:     "jobs/" + job.ID + "/provenance.json",
+			Destination: "/job/provenance.json",
+			ReadOnly:    true,
+		})
+	}
+
+	if scannerType == "lighthouse" && jobHasFormAuth(job) {
+		env["SHARED_AUTH_STATE_PATH"] = sharedAuthStatePath
+
+		volumes = append(volumes, VolumeRequirement{
+			Name:        p.config.DataVolume,
+			Subpath:     "jobs/" + job.ID + "/.shared",
+			Destination: sharedAuthStateDir,
+			ReadOnly:    true,
+		})
+	}
+
+	volumes = append(volumes, VolumeRequirement{
+		Name:        p.config.DataVolume,
+		Subpath:     "jobs/" + job.ID + "/" + scannerType,
+		Destination: "/out",
+	})
+
 	return &ScannerLaunchPlan{
 		Name:     fmt.Sprintf("scanner-%s-%s", scannerType, job.ID),
 		Image:    p.config.ScannerImage,
@@ -137,19 +166,7 @@ func (p *ScannerLaunchPlanner) Plan(
 			"component":    "scanner",
 			"scanner_type": scannerType,
 		},
-		Volumes: []VolumeRequirement{
-			{
-				Name:        p.config.DataVolume,
-				Subpath:     "jobs/" + job.ID,
-				Destination: "/job",
-				ReadOnly:    true,
-			},
-			{
-				Name:        p.config.DataVolume,
-				Subpath:     "jobs/" + job.ID + "/" + scannerType,
-				Destination: "/out",
-			},
-		},
+		Volumes: volumes,
 		// No swap beyond the manifest's limit.
 		ResourceLimits: ScannerResourceLimits{
 			MemoryLimitMB: int64(scanner.MaxMemoryMB),
@@ -244,20 +261,24 @@ func (p *ScannerLaunchPlanner) planDOMSuite(
 	}
 
 	volumes := make([]VolumeRequirement, 0, len(scanners)+2)
-	volumes = append(
-		volumes,
-		VolumeRequirement{
+	if job.InputType == models.JobInputTypeZip {
+		volumes = append(volumes, VolumeRequirement{
 			Name:        p.config.DataVolume,
-			Subpath:     "jobs/" + job.ID,
-			Destination: "/job",
+			Subpath:     "jobs/" + job.ID + "/provenance.json",
+			Destination: "/job/provenance.json",
 			ReadOnly:    true,
-		},
-		VolumeRequirement{
+		})
+	}
+
+	if jobHasFormAuth(job) {
+		env["SHARED_AUTH_STATE_PATH"] = sharedAuthStatePath
+
+		volumes = append(volumes, VolumeRequirement{
 			Name:        p.config.DataVolume,
 			Subpath:     "jobs/" + job.ID + "/.shared",
-			Destination: "/out/.shared",
-		},
-	)
+			Destination: sharedAuthStateDir,
+		})
+	}
 
 	for _, s := range scanners {
 		volumes = append(volumes, VolumeRequirement{
@@ -321,6 +342,29 @@ func (p *ScannerLaunchPlanner) applyDOMSuiteOptions(
 	env["DOM_SUITE_OPTIONS_JSON"] = string(data)
 
 	return nil
+}
+
+func jobHasFormAuth(job *models.Job) bool {
+	return jobAuthMode(job) == provenance.AuthModeForm
+}
+
+func jobHasStorageStateAuth(job *models.Job) bool {
+	return jobAuthMode(job) == provenance.AuthModeStorageState
+}
+
+func jobAuthMode(job *models.Job) string {
+	if job == nil || len(job.Config.Auth) == 0 {
+		return ""
+	}
+
+	var auth struct {
+		Mode string `json:"mode"`
+	}
+	if err := json.Unmarshal(job.Config.Auth, &auth); err != nil {
+		return ""
+	}
+
+	return auth.Mode
 }
 
 func jobHasAxe(job *models.Job) bool {

@@ -34,20 +34,11 @@ func DiscoverHTML(siteDir string) ([]HTMLPage, error) {
 			return walkErr
 		}
 
-		// Do not include or traverse symlinks.
-		if d.Type()&fs.ModeSymlink != 0 {
-			if d.IsDir() {
-				return fs.SkipDir
-			}
-
-			return nil
+		if skip, dirErr := shouldSkipWalkEntry(siteDir, path, d); skip {
+			return dirErr
 		}
 
-		if d.IsDir() {
-			return nil
-		}
-
-		if !isHTMLFile(path) {
+		if d.IsDir() || !isHTMLFile(path) {
 			return nil
 		}
 
@@ -84,6 +75,22 @@ func DiscoverHTML(siteDir string) ([]HTMLPage, error) {
 	}
 
 	return pages, nil
+}
+
+func shouldSkipWalkEntry(siteDir, path string, d fs.DirEntry) (bool, error) {
+	// Skip dot-prefixed entries (StaticServer rejects them with 404) and symlinks.
+	hidden := path != siteDir && strings.HasPrefix(d.Name(), ".")
+	symlink := d.Type()&fs.ModeSymlink != 0
+
+	if !hidden && !symlink {
+		return false, nil
+	}
+
+	if d.IsDir() {
+		return true, fs.SkipDir
+	}
+
+	return true, nil
 }
 
 func isHTMLFile(path string) bool {

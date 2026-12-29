@@ -835,3 +835,51 @@ func TestJobEventListenerPublishesNotificationsAndExitsCleanly(t *testing.T) {
 		t.Fatal("JobEventListener.Start did not exit cleanly on ctx.Done()")
 	}
 }
+
+func TestCanonicalArtifactPathsSurviveTerminalAndBackupScrub(t *testing.T) {
+	d := setupTestDB(t)
+	ctx := context.Background()
+	job := pendingJob("canonical-path")
+	job.Config.Auth = json.RawMessage(
+		`{"mode":"form","steps":[{"type":"select","selector":"#r","value":"1"},` +
+			`{"type":"fill","selector":"#p","value":"results"}]}`,
+	)
+
+	if err := d.AdmitJob(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := d.ClaimNext(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, stage := range []models.JobState{models.JobStateReady, models.JobStateScanning, models.JobStateCompleting} {
+		if err := d.BeginStage(ctx, job.ID, stage); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	canonicalResults := job.ID + "/axe/results.json"
+	if err := d.RecordScannerResult(ctx, job.ID, "success", &models.ScannerResult{
+		ScannerType:  "axe",
+		ResultsPath:  canonicalResults,
+		PagesScanned: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	canonicalReport := job.ID + "/report.json"
+	if err := d.MarkTerminal(ctx, job.ID, models.JobStateDone, canonicalReport, 0, "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	after, err := d.GetJob(ctx, job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if after.ReportJSONKey != canonicalReport || after.ScannerResults["axe"].ResultsPath != canonicalResults {
+		t.Fatalf("terminal scrub corrupted canonical paths: report=%q results=%q",
+			after.ReportJSONKey, after.ScannerResults["axe"].ResultsPath)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/mattboback/stageflow/internal/artifacts"
 	"github.com/mattboback/stageflow/internal/jobstore"
 	report "github.com/mattboback/stageflow/libs/contracts/report/generated/go"
 	"github.com/mattboback/stageflow/libs/go/logging"
@@ -20,10 +21,15 @@ func (s *Server) collectJobScreenshots(
 	ctx context.Context,
 	rec *jobstore.JobRecord,
 	loadedReport *report.UnifiedReportV2,
+	sidecar *artifacts.ReportSummarySidecar,
 ) []models.ScreenshotArtifact {
 	var allScreenshots []models.ScreenshotArtifact
 
 	if rec.ReportJSONKey != "" {
+		if sidecar != nil {
+			return s.buildSidecarScreenshots(ctx, rec.JobID, sidecar.Screenshots)
+		}
+
 		if loadedReport == nil {
 			return nil
 		}
@@ -176,6 +182,47 @@ func resolveOverviewScannerV2(issues []report.IssueDetail, pageID string) string
 
 func buildPageOverviewArtifactID(scannerType, pageID string) string {
 	return fmt.Sprintf("page-overview:%s:%s", scannerType, pageID)
+}
+
+func (s *Server) buildSidecarScreenshots(
+	ctx context.Context,
+	jobID string,
+	entries []artifacts.ReportSummaryScreenshot,
+) []models.ScreenshotArtifact {
+	screenshots := make([]models.ScreenshotArtifact, 0, len(entries))
+
+	for _, entry := range entries {
+		if entry.ScannerID == "" || entry.PageID == "" || entry.OverviewPath == "" {
+			continue
+		}
+
+		overviewKey := jobID + "/" + entry.ScannerID + "/" + entry.PageID + "/" + entry.OverviewPath
+
+		overviewURL, err := publicArtifactURL(jobID, overviewKey)
+		if err != nil {
+			logging.Warn(
+				ctx,
+				"Leaving a page overview screenshot out of the job status",
+				"key",
+				overviewKey,
+				"error",
+				err,
+			)
+
+			continue
+		}
+
+		screenshots = append(screenshots, models.ScreenshotArtifact{
+			Kind:       models.ScreenshotKindPageOverview,
+			ArtifactID: buildPageOverviewArtifactID(entry.ScannerID, entry.PageID),
+			ScannerID:  entry.ScannerID,
+			PageID:     entry.PageID,
+			PageURL:    entry.PageURL,
+			URL:        overviewURL,
+		})
+	}
+
+	return screenshots
 }
 
 func (s *Server) buildPageOverviewScreenshotV2(

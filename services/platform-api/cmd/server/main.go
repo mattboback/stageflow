@@ -89,6 +89,7 @@ func run() error {
 		JobDeleter: statusReader,
 		Admitter:   statusReader,
 		CheckDisk:  artifactFiles.CheckDisk,
+		CheckQueue: statusReader.CheckQueue,
 		ValidateZIP: func(ctx context.Context, id string) error {
 			file, openErr := artifactFiles.OpenInput(ctx, id)
 			if openErr != nil {
@@ -101,7 +102,7 @@ func run() error {
 				return statErr
 			}
 
-			return archive.Validate(file, info.Size())
+			return archive.ValidateWithMaxPages(file, info.Size(), cfg.MaxPages)
 		},
 		StatusReader:        jobstore.StatusReader{Database: statusReader},
 		JobEvents:           jobEvents,

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -23,6 +24,24 @@ func requestReadDeadlineMiddleware(timeout time.Duration, next http.HandlerFunc)
 		}
 
 		next.ServeHTTP(w, r)
+	}
+}
+
+// streamingDeadlineMiddleware bounds streaming file downloads with a context
+// timeout and socket write deadline without buffering the response body in RAM
+// like http.TimeoutHandler does.
+func streamingDeadlineMiddleware(timeout time.Duration, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+
+		deadline := time.Now().Add(timeout)
+		if err := http.NewResponseController(w).SetWriteDeadline(deadline); err != nil &&
+			!errors.Is(err, http.ErrNotSupported) {
+			slog.WarnContext(ctx, "Failed to set streaming write deadline", "error", err)
+		}
+
+		next.ServeHTTP(w, r.WithContext(ctx))
 	}
 }
 

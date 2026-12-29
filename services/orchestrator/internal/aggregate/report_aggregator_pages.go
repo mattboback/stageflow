@@ -18,6 +18,9 @@ type aggregatedPage struct {
 	page             report.PageSummary
 	overviewScanner  string
 	overviewElements []overviewElementSource
+	seoTech          *report.PageSEOSnapshot
+	seoSitemap       *report.PageSEOSnapshot
+	seoFallback      *report.PageSEOSnapshot
 }
 
 func filterPageOverviewElements(overview *report.PageOverview, keptIssueIDs map[string]bool) {
@@ -104,10 +107,159 @@ func cloneCoreWebVitals(in *report.PageCoreWebVitals) *report.PageCoreWebVitals 
 	}
 }
 
+func cloneBoolPtr(v *bool) *bool {
+	if v == nil {
+		return nil
+	}
+
+	copied := *v
+
+	return &copied
+}
+
+func cloneIntPtr(v *int) *int {
+	if v == nil {
+		return nil
+	}
+
+	copied := *v
+
+	return &copied
+}
+
+func cloneStringPtr(v *string) *string {
+	if v == nil {
+		return nil
+	}
+
+	copied := *v
+
+	return &copied
+}
+
+func cloneStringMap(in map[string]string) map[string]string {
+	if in == nil {
+		return nil
+	}
+
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+
+	return out
+}
+
+func cloneStringSlice(in []string) []string {
+	if in == nil {
+		return nil
+	}
+
+	out := make([]string, len(in))
+	copy(out, in)
+
+	return out
+}
+
+func mergeUniqueStrings(first, second []string) []string {
+	if len(first) == 0 && len(second) == 0 {
+		return nil
+	}
+
+	seen := make(map[string]struct{}, len(first)+len(second))
+	merged := make([]string, 0, len(first)+len(second))
+
+	for _, slice := range [][]string{first, second} {
+		for _, item := range slice {
+			if _, ok := seen[item]; ok {
+				continue
+			}
+
+			seen[item] = struct{}{}
+			merged = append(merged, item)
+		}
+	}
+
+	return merged
+}
+
+func clonePageSEOSnapshot(in *report.PageSEOSnapshot) *report.PageSEOSnapshot {
+	if in == nil {
+		return nil
+	}
+
+	var headings []report.PageSEOHeading
+	if in.Headings != nil {
+		headings = make([]report.PageSEOHeading, len(in.Headings))
+		copy(headings, in.Headings)
+	}
+
+	return &report.PageSEOSnapshot{
+		BingbotNoindex:      cloneBoolPtr(in.BingbotNoindex),
+		Canonical:           cloneStringPtr(in.Canonical),
+		CoverageNotes:       cloneStringSlice(in.CoverageNotes),
+		Description:         cloneStringPtr(in.Description),
+		ExternalLinks:       cloneIntPtr(in.ExternalLinks),
+		GooglebotAllowed:    cloneBoolPtr(in.GooglebotAllowed),
+		GooglebotNoindex:    cloneBoolPtr(in.GooglebotNoindex),
+		Headings:            headings,
+		InSitemap:           cloneBoolPtr(in.InSitemap),
+		InternalLinks:       cloneIntPtr(in.InternalLinks),
+		OgTags:              cloneStringMap(in.OgTags),
+		Robots:              cloneStringPtr(in.Robots),
+		SitemapGap:          cloneBoolPtr(in.SitemapGap),
+		StatusCode:          cloneIntPtr(in.StatusCode),
+		StructuredDataTypes: cloneStringSlice(in.StructuredDataTypes),
+		Title:               cloneStringPtr(in.Title),
+		TwitterTags:         cloneStringMap(in.TwitterTags),
+		WordCount:           cloneIntPtr(in.WordCount),
+	}
+}
+
+func buildMergedSEOSnapshot(agg *aggregatedPage) *report.PageSEOSnapshot {
+	base := agg.seoTech
+	if base == nil {
+		base = agg.seoSitemap
+	}
+
+	if base == nil {
+		base = agg.seoFallback
+	}
+
+	if base == nil {
+		return nil
+	}
+
+	merged := clonePageSEOSnapshot(base)
+	if agg.seoSitemap != nil && base != agg.seoSitemap {
+		// Do not keep an approximate fallback gap when the specialist
+		// found the URL or could not finish reading the sitemap index.
+		merged.InSitemap = cloneBoolPtr(agg.seoSitemap.InSitemap)
+		merged.SitemapGap = cloneBoolPtr(agg.seoSitemap.SitemapGap)
+		merged.CoverageNotes = mergeUniqueStrings(merged.CoverageNotes, agg.seoSitemap.CoverageNotes)
+	} else {
+		merged.CoverageNotes = mergeUniqueStrings(merged.CoverageNotes, nil)
+	}
+
+	return merged
+}
+
 func mergePageSnapshots(agg *aggregatedPage, scannerID string, page report.PageSummary) {
-	if page.Seo != nil && (agg.page.Seo == nil || scannerID == "seo") {
-		seoCopy := *page.Seo
-		agg.page.Seo = &seoCopy
+	if page.Seo != nil {
+		// The technical scanner owns the page snapshot; the sitemap scanner owns
+		// sitemap membership evidence. Other scanners cannot clobber either.
+		switch scannerID {
+		case "seo":
+			agg.seoTech = clonePageSEOSnapshot(page.Seo)
+		case "sitemap-seo":
+			agg.seoSitemap = clonePageSEOSnapshot(page.Seo)
+		default:
+			if agg.seoFallback == nil {
+				agg.seoFallback = clonePageSEOSnapshot(page.Seo)
+			}
+		}
+
+		agg.page.Seo = buildMergedSEOSnapshot(agg)
 	}
 
 	if page.SecurityHeaders != nil && (agg.page.SecurityHeaders == nil || scannerID == "security-headers") {

@@ -70,7 +70,7 @@ func ComputeDiff(
 ) Result {
 	skipped := comparisonExclusions(baseline, current)
 	contextualScannerExclusions(baseline, current, skipped)
-	common, notComparedPages := commonPages(baseline, current)
+	common, notComparedPages := commonPages(baseline, current, skipped)
 	baselineMap := comparedFindings(baseline.Issues, skipped)
 
 	currentMap := comparedFindings(current.Issues, skipped)

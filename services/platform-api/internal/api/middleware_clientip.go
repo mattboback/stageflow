@@ -119,7 +119,12 @@ func trustedForwardedRateLimitKey(r *http.Request) string {
 		return ""
 	}
 
-	forwarded := strings.TrimSpace(r.Header.Get("X-Forwarded-For"))
+	headers := r.Header.Values("X-Forwarded-For")
+	if len(headers) == 0 {
+		return ""
+	}
+
+	forwarded := strings.TrimSpace(strings.Join(headers, ","))
 	if forwarded == "" {
 		return ""
 	}

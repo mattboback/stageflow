@@ -197,6 +197,7 @@
 				"finishedAt": "2026-09-30T00:00:00.000Z",
 				"path": "/",
 				"seo": {
+					"coverageNotes": ["Navigation headers were unavailable."],
 					"wordCount": 3,
 					"ogTags": {},
 					"twitterTags": {},

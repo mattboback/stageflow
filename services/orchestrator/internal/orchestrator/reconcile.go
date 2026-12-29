@@ -19,6 +19,13 @@ import (
 	"github.com/mattboback/stageflow/services/orchestrator/internal/podman"
 )
 
+// suiteFallbackContainerMarker is persisted in job_scanners.container_id when
+// an Attempt 1 dom-suite container fails and the scanner must fall back to an
+// isolated Attempt 2 container. Keeping it distinct from "" lets reconciliation
+// adopt an unrecorded Attempt 1 dom-suite container without re-adopting an
+// already-failed one.
+const suiteFallbackContainerMarker = "fallback:attempt-2"
+
 // ReconcileOnce is also boot recovery: every side effect can be retried from
 // durable rows and atomic scanner files.
 func (o *Orchestrator) ReconcileOnce(ctx context.Context) error {
@@ -507,7 +514,8 @@ func (o *Orchestrator) observeScanner(
 ) (bool, error) {
 	container := findScannerContainer(containers, job, name)
 
-	if container == nil && job.ScannerContainerIDs[name] != "" {
+	recordedID := job.ScannerContainerIDs[name]
+	if container == nil && recordedID != "" && recordedID != suiteFallbackContainerMarker {
 		recovered, err := o.recoverScanner(ctx, job, name)
 		if err != nil || recovered == nil {
 			return false, err
@@ -613,14 +621,16 @@ func (o *Orchestrator) startExecutionUnit(
 	plan *podman.ScannerLaunchPlan,
 ) error {
 	launched, startErr := o.runtime.StartScanner(ctx, job, plan)
-	if startErr != nil {
-		return startErr
+	if launched != nil && launched.ContainerID != "" {
+		for _, s := range plan.Scanners {
+			if setErr := o.config.Database.SetScannerContainer(ctx, job.ID, s, launched.ContainerID); setErr != nil {
+				return errors.Join(startErr, setErr)
+			}
+		}
 	}
 
-	for _, s := range plan.Scanners {
-		if setErr := o.config.Database.SetScannerContainer(ctx, job.ID, s, launched.ContainerID); setErr != nil {
-			return setErr
-		}
+	if startErr != nil {
+		return startErr
 	}
 
 	return nil
@@ -791,8 +801,10 @@ func findRecordedScannerContainer(
 
 func findScannerContainer(containers []podman.ContainerInfo, job *models.Job, scanner string) *podman.ContainerInfo {
 	recordedID := job.ScannerContainerIDs[scanner]
-	if recorded := findRecordedScannerContainer(containers, job.ID, scanner, recordedID); recorded != nil {
-		return recorded
+	if recordedID != suiteFallbackContainerMarker {
+		if recorded := findRecordedScannerContainer(containers, job.ID, scanner, recordedID); recorded != nil {
+			return recorded
+		}
 	}
 
 	// Prefer a dedicated per-scanner container over an earlier exited dom-suite container.
@@ -800,8 +812,10 @@ func findScannerContainer(containers []podman.ContainerInfo, job *models.Job, sc
 		return standalone
 	}
 
-	// Only adopt an unrecorded dom-suite container before Attempt 1 was recorded in DB.
-	if job.ScannerAttempts[scanner] != 0 || recordedID != "" {
+	// Adopt an unrecorded Attempt 1 dom-suite container (attempts 0 or 1 with no
+	// recorded container ID). Explicit Attempt 2 fallbacks record
+	// suiteFallbackContainerMarker so an exited dom-suite is not re-adopted.
+	if job.ScannerAttempts[scanner] > 1 || recordedID != "" {
 		return nil
 	}
 
@@ -921,7 +935,11 @@ func (o *Orchestrator) prepareSuiteFallbackOrFail(
 ) (bool, error) {
 	if job.ScannerAttempts[name] == 0 {
 		attempt, err := o.config.Database.BeginScannerAttempt(ctx, job.ID, name)
-		if err != nil && !errors.Is(err, jobstore.ErrAttemptsExhausted) {
+		if errors.Is(err, jobstore.ErrAttemptsExhausted) {
+			return false, o.recordOutcomeFailure(ctx, job, name, message, outcome)
+		}
+
+		if err != nil {
 			return false, err
 		}
 
@@ -931,11 +949,11 @@ func (o *Orchestrator) prepareSuiteFallbackOrFail(
 	if job.ScannerAttempts[name] < 2 {
 		o.clearScannerTransientFiles(job.ID, name)
 
-		if err := o.config.Database.SetScannerContainer(ctx, job.ID, name, ""); err != nil {
+		if err := o.config.Database.SetScannerContainer(ctx, job.ID, name, suiteFallbackContainerMarker); err != nil {
 			return false, err
 		}
 
-		job.ScannerContainerIDs[name] = ""
+		job.ScannerContainerIDs[name] = suiteFallbackContainerMarker
 
 		return true, nil
 	}

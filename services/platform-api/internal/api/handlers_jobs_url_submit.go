@@ -20,13 +20,14 @@ import (
 )
 
 const (
-	maxURLSubmitBodySize = 2 * 1024 * 1024 // 2 MB
-	maxURLCount          = 250
-	maxURLLength         = 2048
-	defaultScreenshot    = true
-	maxAuthStateBytes    = 1 << 20 // 1 MiB cap on storage-state payload
-	authModeForm         = "form"
-	authModeStorageState = "storage_state"
+	maxURLSubmitBodySize   = 2 * 1024 * 1024 // 2 MB
+	maxScannerConfigsBytes = 64 * 1024       // 64 KiB cap prevents container env E2BIG (>128 KiB)
+	maxURLCount            = 250
+	maxURLLength           = 2048
+	defaultScreenshot      = true
+	maxAuthStateBytes      = 1 << 20 // 1 MiB cap on storage-state payload
+	authModeForm           = "form"
+	authModeStorageState   = "storage_state"
 )
 
 var errAuthStorageUnavailable = errors.New("auth storage backend unavailable")
@@ -84,8 +85,9 @@ func (s *Server) handleJobURLSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if detail := validateProductConfig(req.Profile, req.IdentityScope, req.Verification, req.Modules); detail != nil {
+	if detail := validateScannerConfigsSize(req.ScannerConfigs); detail != nil {
 		httputil.RespondStructuredError(w, http.StatusBadRequest, *detail)
+
 		return
 	}
 
@@ -102,6 +104,12 @@ func (s *Server) handleJobURLSubmit(w http.ResponseWriter, r *http.Request) {
 
 	modules, ok := s.normalizeURLSubmitModules(w, req)
 	if !ok {
+		return
+	}
+
+	if detail := validateProductConfig(req.Profile, req.IdentityScope, req.Verification, modules); detail != nil {
+		httputil.RespondStructuredError(w, http.StatusBadRequest, *detail)
+
 		return
 	}
 
@@ -602,17 +610,42 @@ func validateJobURLFormAuth(
 	return nil
 }
 
+func validateScannerConfigsSize(configs map[string]map[string]any) *httputil.ErrorDetail {
+	if len(configs) == 0 {
+		return nil
+	}
+
+	encoded, err := json.Marshal(configs)
+	if err != nil {
+		detail := httputil.NewValidationError(
+			"scanner_configs",
+			"Invalid scanner_configs JSON",
+			"Provide a JSON object mapping scanner IDs to option objects.",
+		)
+
+		return &detail
+	}
+
+	if len(encoded) > maxScannerConfigsBytes {
+		detail := httputil.NewValidationError(
+			"scanner_configs",
+			fmt.Sprintf("scanner_configs exceeds maximum size of %d bytes", maxScannerConfigsBytes),
+			fmt.Sprintf("Keep scanner_configs at or below %d bytes.", maxScannerConfigsBytes),
+		)
+
+		return &detail
+	}
+
+	return nil
+}
+
 func validateJobURLFormRecipe(form *jobURLAuthFormRecipe) error {
 	if len(form.Steps) == 0 {
 		return errors.New("auth.form.steps must contain at least one step")
 	}
 
-	if form.Success == nil {
-		return errors.New("auth.form.success is required")
-	}
-
-	if _, hasType := form.Success["type"].(string); !hasType {
-		return errors.New("auth.form.success.type is required")
+	if err := validateAuthWaitStrategy(form.Success); err != nil {
+		return fmt.Errorf("auth.form.success: %w", err)
 	}
 
 	for i, step := range form.Steps {
@@ -624,37 +657,70 @@ func validateJobURLFormRecipe(form *jobURLAuthFormRecipe) error {
 	return nil
 }
 
+// validateAuthWaitStrategy mirrors WaitStrategy in provenance.schema.json.
+func validateAuthWaitStrategy(strategy map[string]any) error {
+	if strategy == nil {
+		return errors.New("required")
+	}
+
+	strategyType, ok := strategy["type"].(string)
+	if !ok || strategyType == "" {
+		return errors.New("type is required")
+	}
+
+	switch strategyType {
+	case "load", "domcontentloaded", "networkidle":
+		return nil
+	case "selector":
+		selector, hasSel := strategy["selector"].(string)
+		if !hasSel || strings.TrimSpace(selector) == "" {
+			return errors.New(`type "selector" requires a non-empty selector`)
+		}
+
+		if timeout, hasTimeout := strategy["timeout"]; hasTimeout {
+			if !isNonNegativeJSONInt(timeout) {
+				return errors.New(`type "selector" timeout must be a non-negative integer`)
+			}
+		}
+
+		return nil
+	case "timeout":
+		ms, hasMS := strategy["ms"]
+		if !hasMS || !isNonNegativeJSONInt(ms) {
+			return errors.New(`type "timeout" requires a non-negative integer "ms"`)
+		}
+
+		return nil
+	default:
+		return fmt.Errorf("unknown wait strategy type %q", strategyType)
+	}
+}
+
+func isNonNegativeJSONInt(raw any) bool {
+	switch v := raw.(type) {
+	case float64:
+		return v >= 0 && v == float64(int64(v))
+	case int:
+		return v >= 0
+	case int64:
+		return v >= 0
+	default:
+		return false
+	}
+}
+
 // validateAuthStep mirrors the schema-level validation for PreScanAction
 // without bringing in the full ajv pipeline. We only need to catch shapes the
 // orchestrator can't safely process; the scanner-runner re-validates at
 // hydration time.
 func validateAuthStep(step map[string]any) error {
 	t, ok := step["type"].(string)
-	if !ok {
+	if !ok || t == "" {
 		return errors.New("step.type is required")
 	}
 
-	if t == "" {
-		return errors.New("step.type is required")
-	}
-
-	switch t {
-	case "click", "fill", "select", "hover":
-		if _, hasSel := step["selector"].(string); !hasSel {
-			return fmt.Errorf("step type %q requires a selector", t)
-		}
-	case "wait":
-		if _, hasMS := step["ms"]; !hasMS {
-			return errors.New(`step type "wait" requires "ms"`)
-		}
-	case "scroll":
-		// selector optional
-	case "keyboard":
-		if _, hasKey := step["key"].(string); !hasKey {
-			return errors.New(`step type "keyboard" requires "key"`)
-		}
-	default:
-		return fmt.Errorf("unknown step.type %q", t)
+	if err := validateAuthStepFields(step, t); err != nil {
+		return err
 	}
 
 	if t == "fill" || t == "select" {
@@ -663,9 +729,37 @@ func validateAuthStep(step map[string]any) error {
 			return fmt.Errorf("step type %q requires a value", t)
 		}
 
-		if err := validateAuthStepValue(raw); err != nil {
-			return err
+		return validateAuthStepValue(raw)
+	}
+
+	return nil
+}
+
+func validateAuthStepFields(step map[string]any, stepType string) error {
+	switch stepType {
+	case "click", "fill", "select", "hover":
+		selector, hasSel := step["selector"].(string)
+		if !hasSel || strings.TrimSpace(selector) == "" {
+			return fmt.Errorf("step type %q requires a non-empty selector", stepType)
 		}
+
+		if timeout, hasTimeout := step["timeout"]; hasTimeout && !isNonNegativeJSONInt(timeout) {
+			return fmt.Errorf("step type %q timeout must be a non-negative integer", stepType)
+		}
+	case "wait":
+		ms, hasMS := step["ms"]
+		if !hasMS || !isNonNegativeJSONInt(ms) {
+			return errors.New(`step type "wait" requires a non-negative integer "ms"`)
+		}
+	case "scroll":
+		// selector optional
+	case "keyboard":
+		key, hasKey := step["key"].(string)
+		if !hasKey || strings.TrimSpace(key) == "" {
+			return errors.New(`step type "keyboard" requires a non-empty "key"`)
+		}
+	default:
+		return fmt.Errorf("unknown step.type %q", stepType)
 	}
 
 	return nil

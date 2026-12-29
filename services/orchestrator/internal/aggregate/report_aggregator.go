@@ -6,6 +6,7 @@ import (
 	"io"
 	"sort"
 
+	"github.com/mattboback/stageflow/internal/artifacts"
 	"github.com/mattboback/stageflow/libs/go/models"
 )
 
@@ -60,12 +61,17 @@ func (a *Aggregator) BuildAggregatedReport(ctx context.Context, job *models.Job)
 		return "", 0, errors.New("no successful scanner results to aggregate")
 	}
 
-	report := agg.buildReport()
+	built := agg.buildReport()
 	reportKey := job.ID + "/report.json"
 
-	if err := a.writeAggregatedReport(ctx, reportKey, report); err != nil {
+	if err := a.writeAggregatedReport(ctx, reportKey, built); err != nil {
 		return "", 0, err
 	}
 
-	return reportKey, report.Summary.TotalIssues, nil
+	summaryKey := job.ID + "/" + artifacts.ReportSummaryName
+	if err := a.writeReportSummary(ctx, summaryKey, buildReportSummarySidecar(built)); err != nil {
+		return "", 0, err
+	}
+
+	return reportKey, built.Summary.TotalIssues, nil
 }

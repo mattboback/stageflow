@@ -74,6 +74,12 @@ func TestValidateTargetURLs_BlocksPrivateIPv6(t *testing.T) {
 		{"IPv6 unique local fc00", "http://[fc00::1]"},
 		{"IPv6 unique local fd00", "http://[fd00::1]"},
 		{"IPv6 link local", "http://[fe80::1]"},
+		{"IPv6 NAT64 well-known metadata", "http://[64:ff9b::169.254.169.254]"},
+		{"IPv6 NAT64 local-use", "http://[64:ff9b:1::10.0.0.1]"},
+		{"IPv6 IPv4-translated", "http://[::ffff:0:127.0.0.1]"},
+		{"IPv6 IPv4-compatible", "http://[::127.0.0.1]"},
+		{"IPv6 6to4", "http://[2002:7f00:1::1]"},
+		{"IPv6 Teredo", "http://[2001:0:4136:e378:8000:63bf:3fff:fdd2]"},
 	}
 
 	for _, tt := range tests {
@@ -284,6 +290,12 @@ func TestValidateTargetURLs_PrivateModeStillBlocksUnsafeTargets(t *testing.T) {
 		{"IPv6 unspecified", "http://[::]"},
 		{"IPv6 link-local", "http://[fe80::1]"},
 		{"IPv6 unique local", "http://[fc00::1]"},
+		{"IPv6 NAT64 well-known", "http://[64:ff9b::169.254.169.254]"},
+		{"IPv6 NAT64 local-use", "http://[64:ff9b:1::10.0.0.1]"},
+		{"IPv6 IPv4-translated", "http://[::ffff:0:127.0.0.1]"},
+		{"IPv6 IPv4-compatible", "http://[::127.0.0.1]"},
+		{"IPv6 6to4", "http://[2002:7f00:1::1]"},
+		{"IPv6 Teredo", "http://[2001:0:4136:e378:8000:63bf:3fff:fdd2]"},
 		{"Invalid URL", "not-a-url"},
 		{"Invalid scheme", "ftp://example.com"},
 	}

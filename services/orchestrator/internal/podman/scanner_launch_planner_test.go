@@ -63,9 +63,9 @@ func TestScannerLaunchPlannerPlan(t *testing.T) {
 		t.Fatalf("len(plan.Volumes) = %d, want 2", len(plan.Volumes))
 	}
 
-	if plan.Volumes[0].Name != "stageflow_data" || plan.Volumes[0].Subpath != "jobs/job-123" ||
-		!plan.Volumes[0].ReadOnly {
-		t.Fatalf("workspace volume = %+v, want read-only workspace-job-123", plan.Volumes[0])
+	if plan.Volumes[0].Name != "stageflow_data" || plan.Volumes[0].Subpath != "jobs/job-123/provenance.json" ||
+		plan.Volumes[0].Destination != "/job/provenance.json" || !plan.Volumes[0].ReadOnly {
+		t.Fatalf("workspace volume = %+v, want read-only provenance.json mount", plan.Volumes[0])
 	}
 }
 
@@ -232,9 +232,66 @@ func assertDOMSuiteLaunchPlan(t *testing.T, suite *ScannerLaunchPlan) {
 		t.Fatalf("unexpected dom-suite limits: %+v", suite.ResourceLimits)
 	}
 
-	if len(suite.Volumes) != 10 {
-		t.Fatalf("len(suite.Volumes) = %d, want 10 (/job, /out/.shared + 8 scanner dirs)", len(suite.Volumes))
+	if len(suite.Volumes) != 8 {
+		t.Fatalf("len(suite.Volumes) = %d, want 8 scanner output dirs for unauthenticated URL job", len(suite.Volumes))
 	}
+}
+
+func TestPlanExecutionUnitsFormAuthMountsSharedDirOutsideResults(t *testing.T) {
+	t.Parallel()
+
+	planner := NewScannerLaunchPlanner(ScannerLaunchPlannerConfig{
+		ScannerImage:       "localhost/stageflow/scanner-runner:latest",
+		PageLoadTimeout:    15000,
+		DefaultScannerUser: "65532",
+	})
+
+	scanners := []string{"axe", "lighthouse", "seo"}
+	job := &models.Job{
+		ID:               "job-form-shared",
+		InputType:        models.JobInputTypeURLs,
+		URLs:             []string{"https://example.com/dashboard"},
+		ExpectedScanners: scanners,
+		Config: models.JobConfig{
+			Modules: scanners,
+			Auth:    json.RawMessage(authFormFixture),
+		},
+	}
+
+	plans, err := planner.PlanExecutionUnits(context.Background(), job, scanners, map[string]int{})
+	if err != nil {
+		t.Fatalf("PlanExecutionUnits() error = %v", err)
+	}
+
+	if len(plans) != 2 {
+		t.Fatalf("len(plans) = %d, want 2", len(plans))
+	}
+
+	suite, lh := plans[0], plans[1]
+	if suite.Env["SHARED_AUTH_STATE_PATH"] != sharedAuthStatePath ||
+		lh.Env["SHARED_AUTH_STATE_PATH"] != sharedAuthStatePath {
+		t.Fatalf("SHARED_AUTH_STATE_PATH missing: suite=%q lh=%q",
+			suite.Env["SHARED_AUTH_STATE_PATH"], lh.Env["SHARED_AUTH_STATE_PATH"])
+	}
+
+	assertHasMount := func(vols []VolumeRequirement, subpath, dest string, readOnly bool) {
+		t.Helper()
+
+		for _, v := range vols {
+			if v.Destination == "/out/.shared" || v.Destination == "/job" {
+				t.Fatalf("unexpected legacy broad/output mount: %+v", v)
+			}
+
+			if v.Subpath == subpath && v.Destination == dest && v.ReadOnly == readOnly {
+				return
+			}
+		}
+
+		t.Fatalf("missing mount subpath=%q dest=%q ro=%v in %+v", subpath, dest, readOnly, vols)
+	}
+
+	assertHasMount(suite.Volumes, "jobs/job-form-shared/.shared", sharedAuthStateDir, false)
+	assertHasMount(lh.Volumes, "jobs/job-form-shared/.shared", sharedAuthStateDir, true)
 }
 
 func TestPlanExecutionUnitsGroupsDOMSuiteAndFallsBackOnRetry(t *testing.T) {

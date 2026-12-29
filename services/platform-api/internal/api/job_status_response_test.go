@@ -5,9 +5,12 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/mattboback/stageflow/internal/artifacts"
 	"github.com/mattboback/stageflow/internal/jobstore"
 	report "github.com/mattboback/stageflow/libs/contracts/report/generated/go"
 	"github.com/mattboback/stageflow/libs/go/models"
@@ -181,6 +184,70 @@ func TestScannerFileLinks(t *testing.T) {
 
 	if axeArtifacts.ScannerType != "axe" {
 		t.Fatalf("expected scanner_type=axe, got %q", axeArtifacts.ScannerType)
+	}
+}
+
+type reportReadRejectingFiles struct {
+	JobFiles
+	t *testing.T
+}
+
+func (f reportReadRejectingFiles) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	if strings.HasSuffix(key, "/report.json") {
+		f.t.Fatalf("buildJobStatusResponse opened full report.json despite valid sidecar: %s", key)
+	}
+
+	return f.JobFiles.Open(ctx, key)
+}
+
+func TestBuildJobStatusResponse_PrefersReportSummarySidecarOverFullReport(t *testing.T) {
+	server, storage, _ := newTestServer(t)
+
+	jobID := "job-sidecar-fast-path"
+	sidecar := artifacts.ReportSummarySidecar{
+		JobID:       jobID,
+		TotalIssues: 7,
+		Screenshots: []artifacts.ReportSummaryScreenshot{
+			{
+				ScannerID:    "axe",
+				PageID:       "page-1",
+				PageURL:      "https://example.com/",
+				OverviewPath: "screenshots/overview.webp",
+			},
+		},
+	}
+
+	blob, err := json.Marshal(sidecar)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	storage.uploads[jobID+"/"+artifacts.ReportSummaryName] = blob
+	server.config.Files = reportReadRejectingFiles{JobFiles: storage, t: t}
+
+	rec := &jobstore.JobRecord{
+		JobID:           jobID,
+		State:           models.JobStateDone,
+		TotalViolations: 99,
+		ReportJSONKey:   jobID + "/report.json",
+	}
+
+	job, err := server.buildJobStatusResponse(context.Background(), rec)
+	if err != nil {
+		t.Fatalf("build response: %v", err)
+	}
+
+	if job.TotalViolations != 7 {
+		t.Fatalf("TotalViolations = %d, want 7 from sidecar", job.TotalViolations)
+	}
+
+	if job.Artifacts == nil || len(job.Artifacts.Screenshots) != 1 {
+		t.Fatalf("expected 1 sidecar screenshot, got %+v", job.Artifacts)
+	}
+
+	wantURL := "/api/v1/jobs/" + jobID + "/files/axe/page-1/screenshots/overview.webp"
+	if job.Artifacts.Screenshots[0].URL != wantURL {
+		t.Fatalf("screenshot URL = %q, want %q", job.Artifacts.Screenshots[0].URL, wantURL)
 	}
 }
 

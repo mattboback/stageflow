@@ -1468,3 +1468,165 @@ func TestDeduplicateAuthWallIssuesPerPage(t *testing.T) {
 
 	assertDeduplicatedAuthWallReport(t, out)
 }
+
+func TestSEOSnapshotMergePreservesFalseEvidenceInBothOrders(t *testing.T) {
+	no := false
+	code := 200
+	tech := report.PageSummary{
+		Seo: &report.PageSEOSnapshot{StatusCode: &code, GooglebotAllowed: &no, CoverageNotes: []string{"headers"}},
+	}
+	sitemap := report.PageSummary{Seo: &report.PageSEOSnapshot{InSitemap: &no, CoverageNotes: []string{"sitemap"}}}
+
+	for _, first := range []bool{true, false} {
+		var agg aggregatedPage
+
+		if first {
+			mergePageSnapshots(&agg, "seo", tech)
+			mergePageSnapshots(&agg, "sitemap-seo", sitemap)
+		} else {
+			mergePageSnapshots(&agg, "sitemap-seo", sitemap)
+			mergePageSnapshots(&agg, "seo", tech)
+		}
+
+		s := agg.page.Seo
+		if s == nil || s.StatusCode == nil || *s.StatusCode != 200 || s.GooglebotAllowed == nil ||
+			*s.GooglebotAllowed ||
+			s.InSitemap == nil ||
+			*s.InSitemap ||
+			len(s.CoverageNotes) != 2 {
+			t.Fatalf("lost SEO evidence: %+v", s)
+		}
+	}
+}
+
+func TestSEOSnapshotMergeIsolatesThirdScannerDeduplicatesNotesAndClones(t *testing.T) {
+	yes := true
+	no := false
+	code := 200
+	title := "Home"
+	tech := report.PageSummary{
+		Seo: &report.PageSEOSnapshot{
+			Title:         &title,
+			StatusCode:    &code,
+			InSitemap:     &no,
+			SitemapGap:    &yes,
+			OgTags:        map[string]string{"og:title": "Home"},
+			CoverageNotes: []string{"shared-note", "tech-note"},
+		},
+	}
+	sitemap := report.PageSummary{
+		Seo: &report.PageSEOSnapshot{
+			InSitemap:     &yes,
+			SitemapGap:    &no,
+			CoverageNotes: []string{"shared-note", "sitemap-note"},
+		},
+	}
+	third := report.PageSummary{
+		Seo: &report.PageSEOSnapshot{
+			CoverageNotes: []string{"other-scanner-note"},
+		},
+	}
+
+	var agg aggregatedPage
+	mergePageSnapshots(&agg, "seo", tech)
+	mergePageSnapshots(&agg, "sitemap-seo", sitemap)
+	mergePageSnapshots(&agg, "content-seo", third)
+
+	s := agg.page.Seo
+	if s == nil || s.InSitemap == nil || !*s.InSitemap || s.SitemapGap == nil || *s.SitemapGap {
+		t.Fatalf("third scanner clobbered sitemap evidence: %+v", s)
+	}
+
+	if len(s.CoverageNotes) != 3 ||
+		s.CoverageNotes[0] != "shared-note" ||
+		s.CoverageNotes[1] != "tech-note" ||
+		s.CoverageNotes[2] != "sitemap-note" {
+		t.Fatalf("unexpected CoverageNotes: %v", s.CoverageNotes)
+	}
+
+	tech.Seo.OgTags["og:title"] = "Mutated"
+	if s.OgTags["og:title"] != "Home" {
+		t.Fatalf("merged OgTags aliased source map: %v", s.OgTags)
+	}
+}
+
+func TestBuildAggregatedReportWritesReportSummarySidecar(t *testing.T) {
+	mem := newMemoryFiles()
+	path := "screenshots/overview.webp"
+	doc := report.UnifiedReportV2{
+		Version: "2.3.0",
+		Meta:    report.ReportMeta{JobId: "job-sidecar"},
+		Summary: report.ReportSummary{TotalIssues: 1, PagesScanned: 1, PagesWithIssues: 1},
+		Scanners: []report.ScannerSummary{
+			{Id: "axe", Status: report.ScannerStatusSuccess},
+		},
+		Pages: []report.PageSummary{
+			{
+				Id:         "page-1",
+				Url:        "https://example.com/",
+				IssueCount: 1,
+				PageOverview: &report.PageOverview{
+					ScreenshotFilename: "overview.webp",
+				},
+			},
+		},
+		Issues: []report.IssueDetail{
+			{
+				Id:           "issue-1",
+				Scanner:      "axe",
+				RuleId:       "color-contrast",
+				Severity:     report.IssueSeveritySerious,
+				Title:        "Contrast",
+				Description:  "Low contrast",
+				PageId:       "page-1",
+				PageUrl:      "https://example.com/",
+				ElementCount: 1,
+			},
+		},
+		Artifacts: []report.ReportArtifact{
+			{Id: "page-overview-axe-page-1", Type: "page-overview", Path: &path},
+		},
+	}
+
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mem.files["job-sidecar/axe/results.json"] = raw
+
+	job := &models.Job{
+		ID:               "job-sidecar",
+		ExpectedScanners: []string{"axe"},
+		ScannerResults: map[string]*models.ScannerResult{
+			"axe": {ScannerType: "axe", ResultsPath: "job-sidecar/axe/results.json", Success: true},
+		},
+	}
+
+	if _, total, buildErr := New(mem).BuildAggregatedReport(context.Background(), job); buildErr != nil || total != 1 {
+		t.Fatalf("BuildAggregatedReport() total=%d err=%v", total, buildErr)
+	}
+
+	sidecarRaw, ok := mem.files["job-sidecar/report-summary.json"]
+	if !ok {
+		t.Fatal("expected report-summary.json sidecar to be written")
+	}
+
+	var sidecar struct {
+		JobID       string `json:"job_id"`
+		TotalIssues int    `json:"total_issues"`
+		Screenshots []struct {
+			ScannerID    string `json:"scanner_id"`
+			PageID       string `json:"page_id"`
+			OverviewPath string `json:"overview_path"`
+		} `json:"screenshots"`
+	}
+	if unmarshalErr := json.Unmarshal(sidecarRaw, &sidecar); unmarshalErr != nil {
+		t.Fatalf("unmarshal sidecar: %v", unmarshalErr)
+	}
+
+	if sidecar.JobID != "job-sidecar" || sidecar.TotalIssues != 1 || len(sidecar.Screenshots) != 1 ||
+		sidecar.Screenshots[0].ScannerID != "axe" || sidecar.Screenshots[0].OverviewPath != path {
+		t.Fatalf("unexpected sidecar: %+v", sidecar)
+	}
+}

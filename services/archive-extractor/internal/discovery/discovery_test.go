@@ -299,6 +299,23 @@ func TestDiscoverHTML_SymlinksIgnored(t *testing.T) {
 	}
 }
 
+func TestDiscoverHTML_SkipsDotPrefixedFilesAndDirectories(t *testing.T) {
+	tmpDir := t.TempDir()
+	writeTestFile(t, filepath.Join(tmpDir, "index.html"), []byte("<html></html>"))
+	writeTestFile(t, filepath.Join(tmpDir, ".hidden.html"), []byte("<html></html>"))
+	makeDir(t, filepath.Join(tmpDir, ".git"))
+	writeTestFile(t, filepath.Join(tmpDir, ".git", "leak.html"), []byte("<html></html>"))
+
+	pages, err := DiscoverHTML(tmpDir)
+	if err != nil {
+		t.Fatalf("DiscoverHTML() error = %v", err)
+	}
+
+	if len(pages) != 1 || pages[0].Path != "/index.html" {
+		t.Fatalf("expected only /index.html, got %+v", pages)
+	}
+}
+
 func TestIsHTMLFile(t *testing.T) {
 	tests := []struct {
 		path     string

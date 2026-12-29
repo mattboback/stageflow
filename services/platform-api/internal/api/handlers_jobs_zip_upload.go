@@ -420,7 +420,7 @@ func handleModulesPart(ctx context.Context, part *multipart.Part, state *zipUplo
 }
 
 func handleScannerConfigsPart(ctx context.Context, part *multipart.Part, state *zipUploadState) error {
-	value, err := readFormValue(part, 256*1024)
+	value, err := readFormValue(part, maxScannerConfigsBytes)
 	if err != nil {
 		logging.Error(ctx, "Failed to read scanner_configs value", "error", err)
 

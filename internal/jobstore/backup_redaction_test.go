@@ -90,3 +90,31 @@ func TestKeyRedactionStableForOverlappingCredentials(t *testing.T) {
 		previous = string(encoded)
 	}
 }
+
+func TestShortFormValuesDoNotCorruptConfigKeysOrPaths(t *testing.T) {
+	const raw = `{"profile":"production","modules":["axe","seo"],"auth":{"mode":"form","steps":[{"type":"select","selector":"#country","value":"us"},{"type":"select","selector":"#role","value":"1"},{"type":"fill","selector":"#password","value":"super-secret-pass"}]}}`
+
+	config, secrets, err := sanitizeTerminalJobConfig(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.Contains(config, `"profile":"production"`) || !strings.Contains(config, `"modules":["axe","seo"]`) {
+		t.Fatalf("short form values corrupted config_json: %s", config)
+	}
+
+	if strings.Contains(config, "super-secret-pass") {
+		t.Fatalf("long password leaked in config_json: %s", config)
+	}
+
+	if got := redactKnownConfigSecrets("job-1/axe/results.json", secrets); got != "job-1/axe/results.json" {
+		t.Fatalf("short form values corrupted results path: %q", got)
+	}
+
+	if got := redactKnownConfigSecrets("login failed with super-secret-pass", secrets); strings.Contains(
+		got,
+		"super-secret-pass",
+	) {
+		t.Fatalf("long password was not scrubbed from error text: %q", got)
+	}
+}

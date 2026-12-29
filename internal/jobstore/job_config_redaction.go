@@ -9,7 +9,13 @@ import (
 	"strings"
 )
 
-const redactedConfigValue = "[REDACTED]"
+const (
+	redactedConfigValue = "[REDACTED]"
+	// minRedactedSecretLen prevents short non-secret form values (e.g. "1",
+	// "en", "us") from corrupting unrelated prose or identifiers during
+	// literal substring scrubbing. Auth blocks themselves are always removed.
+	minRedactedSecretLen = 4
+)
 
 func sanitizeTerminalJobConfig(raw string) (string, []string, error) {
 	var config map[string]any
@@ -20,7 +26,7 @@ func sanitizeTerminalJobConfig(raw string) (string, []string, error) {
 	secrets := make([]string, 0)
 	sanitizeTerminalConfigMap(config, &secrets)
 	secrets = uniqueSensitiveValues(secrets)
-	redactKnownConfigSecretsInMap(config, secrets)
+	redactTopLevelConfigValues(config, secrets)
 
 	encoded, err := json.Marshal(config)
 	if err != nil {
@@ -28,6 +34,14 @@ func sanitizeTerminalJobConfig(raw string) (string, []string, error) {
 	}
 
 	return string(encoded), secrets, nil
+}
+
+// redactTopLevelConfigValues preserves top-level JobConfig schema keys while
+// still redacting secret strings inside values and nested user-supplied maps.
+func redactTopLevelConfigValues(value map[string]any, secrets []string) {
+	for key, entry := range value {
+		value[key] = redactKnownConfigSecretsInValue(entry, secrets)
+	}
 }
 
 func redactKnownConfigSecretsInMap(value map[string]any, secrets []string) {
@@ -161,7 +175,7 @@ func redactInputValueMap(value any, secrets *[]string) any {
 func collectStringValues(value any, values *[]string) {
 	switch typed := value.(type) {
 	case string:
-		if typed != "" && typed != redactedConfigValue {
+		if len(typed) >= minRedactedSecretLen && typed != redactedConfigValue {
 			*values = append(*values, typed)
 		}
 	case []any:

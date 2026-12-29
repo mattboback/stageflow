@@ -11,6 +11,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/google/uuid"
@@ -36,7 +37,10 @@ var ErrLowDisk = errors.New("less than 2 GB of disk space is available")
 // Files confines all operations to the jobs directory using os.Root. Every
 // file lives at "<job ID>/<path>". Writers publish complete files with rename,
 // so readers never observe partial reports.
-type Files struct{ root *os.Root }
+type Files struct {
+	root   *os.Root
+	warned atomic.Bool
+}
 
 func NewFiles(dataDir string) (*Files, error) {
 	if err := os.MkdirAll(path.Join(dataDir, "jobs"), 0o700); err != nil {
@@ -68,6 +72,18 @@ func (f *Files) CheckDisk(ctx context.Context) error {
 	}
 
 	blockSize := uint64(info.Bsize)
+
+	const warningBytes = uint64(10 << 30)
+
+	low := info.Bavail < (warningBytes+blockSize-1)/blockSize
+	if f.warned.Swap(low) != low {
+		if low {
+			slog.WarnContext(ctx, "Scan storage below 10 GiB reserve", "available_bytes", info.Bavail*blockSize)
+		} else {
+			slog.InfoContext(ctx, "Scan storage reserve restored")
+		}
+	}
+
 	if info.Bavail < (MinFreeDiskBytes+blockSize-1)/blockSize {
 		return ErrLowDisk
 	}

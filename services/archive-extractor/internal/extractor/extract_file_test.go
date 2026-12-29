@@ -2,6 +2,7 @@ package extractor
 
 import (
 	"archive/zip"
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -29,7 +30,13 @@ func TestExtractFile(t *testing.T) {
 
 	destPath := filepath.Join(t.TempDir(), "extracted.html")
 
-	n, extractErr := extractFile(r.File[0], destPath, maxZipEntryUncompressedSize)
+	n, extractErr := extractFileWithContext(
+		context.Background(),
+		r.File[0],
+		destPath,
+		maxZipEntryUncompressedSize,
+		maxZipEntryUncompressedSize,
+	)
 	if extractErr != nil {
 		t.Fatalf("Failed to extract file: %v", extractErr)
 	}

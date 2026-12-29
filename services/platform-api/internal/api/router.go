@@ -12,6 +12,10 @@ import (
 func (s *Server) Router() http.Handler {
 	mux := http.NewServeMux()
 	submissions := newPublicSubmissionRateLimiterFromEnv()
+	deleteJobHandler := s.publicRoute(defaultRequestTimeout, nil, s.handleJobDelete)
+	streamJobHandler := s.publicRoute(0, nil, s.handleJobStream)
+	fileJobHandler := s.publicStreamingRoute(defaultRequestTimeout, s.handleJobStatus)
+	statusJobHandler := s.publicRoute(defaultRequestTimeout, nil, s.handleJobStatus)
 
 	// Uploads get a longer read deadline and handler timeout.
 	mux.HandleFunc("/api/v1/jobs/zip", requestReadDeadlineMiddleware(
@@ -20,9 +24,12 @@ func (s *Server) Router() http.Handler {
 	))
 	mux.HandleFunc("/api/v1/jobs/urls", s.publicRoute(defaultRequestTimeout, submissions, s.handleJobURLSubmit))
 	mux.HandleFunc("/api/v1/discover", s.publicRoute(defaultRequestTimeout, submissions, s.handleDiscover))
-	mux.HandleFunc("/api/v1/jobs/", s.handleJobsRoute)
+	mux.HandleFunc("/api/v1/jobs/", func(w http.ResponseWriter, r *http.Request) {
+		dispatchJobsRoute(w, r, deleteJobHandler, streamJobHandler, fileJobHandler, statusJobHandler)
+	})
 	mux.HandleFunc("/api/v1/scanners", s.publicRoute(defaultRequestTimeout, nil, s.handleListScanners))
 	mux.HandleFunc("/healthz", s.handleHealth)
+	mux.HandleFunc("/api/v1/scans/readiness", s.publicRoute(defaultRequestTimeout, nil, s.handleScanReadiness))
 
 	return mux
 }
@@ -46,21 +53,41 @@ func (s *Server) publicRoute(
 	return loggingMiddleware(corsMiddleware(s.identifyAPIKeyCaller(rateLimitMiddleware(next))))
 }
 
-func (s *Server) handleJobsRoute(w http.ResponseWriter, r *http.Request) {
+// publicStreamingRoute wraps a public download handler with write-deadline and
+// context timeout enforcement instead of http.TimeoutHandler buffering.
+func (s *Server) publicStreamingRoute(timeout time.Duration, next http.HandlerFunc) http.HandlerFunc {
+	if timeout > 0 {
+		next = streamingDeadlineMiddleware(timeout, next)
+	}
+
+	return loggingMiddleware(corsMiddleware(s.identifyAPIKeyCaller(rateLimitMiddleware(next))))
+}
+
+func dispatchJobsRoute(
+	w http.ResponseWriter,
+	r *http.Request,
+	deleteHandler, streamHandler, fileHandler, statusHandler http.HandlerFunc,
+) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1/jobs/")
 	parts := strings.Split(path, "/")
 
 	if r.Method == http.MethodDelete {
-		s.publicRoute(defaultRequestTimeout, nil, s.handleJobDelete)(w, r)
+		deleteHandler(w, r)
 
 		return
 	}
 
 	if len(parts) >= 2 && parts[1] == "stream" {
-		s.publicRoute(0, nil, s.handleJobStream)(w, r)
+		streamHandler(w, r)
 
 		return
 	}
 
-	s.publicRoute(defaultRequestTimeout, nil, s.handleJobStatus)(w, r)
+	if (len(parts) >= 3 && parts[1] == "files") || (len(parts) == 2 && parts[1] == "results") {
+		fileHandler(w, r)
+
+		return
+	}
+
+	statusHandler(w, r)
 }

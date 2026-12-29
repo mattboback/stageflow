@@ -21,7 +21,7 @@ const literalBrowserAuthBody = `{
 				{"type":"fill","selector":"#password","value":"throwaway-password"},
 				{"type":"click","selector":"button[type=submit]"}
 			],
-			"success":{"type":"url_matches","pattern":"/dashboard"}
+			"success":{"type":"selector","selector":"[data-test=dashboard]"}
 		}
 	}
 }`
@@ -160,7 +160,7 @@ const (
 		"auth":{"mode":"form","form":{
 			"login_url":"https://example.com/login",
 			"steps":[{"type":"fill","selector":"#password","value":{"from_env":"POSTGRES_PASSWORD"}}],
-			"success":{"type":"url_matches","pattern":"/dashboard"}
+			"success":{"type":"selector","selector":"[data-test=dashboard]"}
 		}}
 	}`
 	fromEnvClickBody = `{
@@ -168,7 +168,7 @@ const (
 		"auth":{"mode":"form","form":{
 			"login_url":"https://example.com/login",
 			"steps":[{"type":"click","selector":"#go","value":{"from_env":"DATABASE_URL"}}],
-			"success":{"type":"url_matches","pattern":"/dashboard"}
+			"success":{"type":"selector","selector":"[data-test=dashboard]"}
 		}}
 	}`
 	privateTargetBody = `{"urls":["http://127.0.0.1"],"allow_private_targets":true}`
@@ -278,6 +278,41 @@ func TestURLSubmissionPolicy(t *testing.T) {
 			apiKey:         testAPIToken,
 			wantStatus:     http.StatusBadRequest,
 			wantErrorField: "allow_private_targets",
+		},
+		{
+			name: "unsupported form success wait strategy",
+			body: strings.Replace(
+				literalBrowserAuthBody,
+				`"type":"selector","selector":"[data-test=dashboard]"`,
+				`"type":"url_matches","pattern":"/dashboard"`,
+				1,
+			),
+			wantStatus:     http.StatusBadRequest,
+			wantErrorField: "auth",
+		},
+		{
+			name:           "empty form step selector",
+			body:           strings.Replace(literalBrowserAuthBody, `"#email"`, `"   "`, 1),
+			wantStatus:     http.StatusBadRequest,
+			wantErrorField: "auth",
+		},
+		{
+			name: "negative form wait ms",
+			body: strings.Replace(
+				literalBrowserAuthBody,
+				`{"type":"click","selector":"button[type=submit]"}`,
+				`{"type":"wait","ms":-5}`,
+				1,
+			),
+			wantStatus:     http.StatusBadRequest,
+			wantErrorField: "auth",
+		},
+		{
+			name: "oversized scanner_configs",
+			body: `{"urls":["https://example.com"],"scanner_configs":{"axe":{"blob":"` +
+				strings.Repeat("a", maxScannerConfigsBytes+100) + `"}}}`,
+			wantStatus:     http.StatusBadRequest,
+			wantErrorField: "scanner_configs",
 		},
 		{
 			name:         "key, private targets on an instance that allows them",

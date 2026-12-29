@@ -62,23 +62,67 @@ func (s *Server) admitJob(ctx context.Context, job *models.Job) error {
 	return nil
 }
 
+func (s *Server) handleScanReadiness(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		httputil.RespondError(w, http.StatusMethodNotAllowed, "Method not allowed")
+
+		return
+	}
+
+	w.Header().Set("Cache-Control", "no-store")
+
+	for _, check := range []func(context.Context) error{s.config.CheckDisk, s.config.CheckQueue} {
+		if check == nil {
+			unavailable(w, "service_unavailable", "Scan submission is unavailable. Try again later.", 0)
+
+			return
+		}
+
+		if err := check(r.Context()); err != nil {
+			if errors.Is(err, artifacts.ErrLowDisk) || errors.Is(err, jobstore.ErrQueueFull) {
+				s.respondAdmissionError(w, err)
+			} else {
+				logging.Warn(r.Context(), "Scan readiness check failed", "error", err)
+				unavailable(w, "service_unavailable", "Scan submission is unavailable. Try again later.", 0)
+			}
+
+			return
+		}
+	}
+
+	if r.Method == http.MethodHead {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+
+		return
+	}
+
+	httputil.RespondOK(w, map[string]string{"status": "ready"})
+}
+
+func unavailable(w http.ResponseWriter, reason, message string, retryAfter int) {
+	httputil.RespondStructuredError(w, http.StatusServiceUnavailable, httputil.ErrorDetail{
+		Code: httputil.ErrCodeServiceUnavailable, Message: message, RetryAfter: retryAfter,
+		Meta: map[string]string{"reason": reason},
+	})
+}
+
 // queueFullMessage is what a caller sees when every waiting slot is taken.
 const queueFullMessage = "StageFlow is busy: the scan queue is full. Retry in 30 seconds."
 
 func (s *Server) respondAdmissionError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, jobstore.ErrQueueFull):
-		w.Header().Set("Retry-After", "30")
-		httputil.RespondError(w, http.StatusServiceUnavailable, queueFullMessage)
+		unavailable(w, "queue_full", queueFullMessage, 30)
 	case errors.Is(err, artifacts.ErrLowDisk):
-		w.Header().Set("Retry-After", "30")
-		httputil.RespondError(
+		unavailable(
 			w,
-			http.StatusServiceUnavailable,
-			"Scan capacity is temporarily unavailable. Retry in 30 seconds.",
+			"low_disk",
+			"New scans are paused because the server is low on storage. Try again once space is available.",
+			0,
 		)
 	case errors.Is(err, context.DeadlineExceeded):
-		httputil.RespondError(w, http.StatusServiceUnavailable, "Request timeout")
+		unavailable(w, "service_unavailable", "Request timeout", 0)
 	case errors.Is(err, context.Canceled):
 		httputil.RespondError(w, http.StatusRequestTimeout, "Request canceled")
 	default:

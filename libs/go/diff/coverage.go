@@ -27,7 +27,10 @@ func reportPages(doc report.UnifiedReportV2) map[string]bool {
 	return pages
 }
 
-func commonPages(baseline, current report.UnifiedReportV2) (map[string]bool, []string) {
+func commonPages(
+	baseline, current report.UnifiedReportV2,
+	skipped map[string]struct{},
+) (map[string]bool, []string) {
 	before, after := reportPages(baseline), reportPages(current)
 	common := make(map[string]bool)
 	excluded := make(map[string]struct{})
@@ -56,7 +59,7 @@ func commonPages(baseline, current report.UnifiedReportV2) (map[string]bool, []s
 		}
 	}
 
-	for _, id := range unevaluatedPages(baseline, current, common) {
+	for _, id := range unevaluatedPages(baseline, current, common, skipped) {
 		excluded[id] = struct{}{}
 	}
 
@@ -154,11 +157,19 @@ func evaluatedCoverage(doc report.UnifiedReportV2, issue report.IssueDetail, req
 	return doc.Meta.ScanContext == nil && !requireRules, nil
 }
 
-func unevaluatedPages(baseline, current report.UnifiedReportV2, common map[string]bool) []string {
+func unevaluatedPages(
+	baseline, current report.UnifiedReportV2,
+	common map[string]bool,
+	skipped map[string]struct{},
+) []string {
 	excluded := []string{}
 
 	for id := range common {
 		for _, scanner := range baseline.Scanners {
+			if _, skip := skipped[scanner.Id]; skip {
+				continue
+			}
+
 			if !evaluatedOnBoth(baseline, current, report.IssueDetail{Scanner: scanner.Id, PageId: id}) {
 				excluded = append(excluded, id)
 				break
@@ -168,6 +179,10 @@ func unevaluatedPages(baseline, current report.UnifiedReportV2, common map[strin
 
 	for _, doc := range []report.UnifiedReportV2{baseline, current} {
 		for _, issue := range doc.Issues {
+			if _, skip := skipped[issue.Scanner]; skip {
+				continue
+			}
+
 			if common[issue.PageId] && !evaluatedOnBoth(baseline, current, issue) {
 				excluded = append(excluded, issue.PageId)
 			}

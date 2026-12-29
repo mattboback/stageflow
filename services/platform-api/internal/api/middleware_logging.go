@@ -55,3 +55,7 @@ func (lrw *loggingResponseWriter) Flush() {
 
 	flusher.Flush()
 }
+
+func (lrw *loggingResponseWriter) Unwrap() http.ResponseWriter {
+	return lrw.ResponseWriter
+}

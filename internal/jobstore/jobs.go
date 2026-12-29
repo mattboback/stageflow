@@ -387,6 +387,28 @@ func insertJob(ctx context.Context, tx *sql.Tx, j *models.Job) error {
 
 	return nil
 }
+
+// CheckQueue gives an advisory snapshot. AdmitJob repeats it under the admission lock.
+func (d *Database) CheckQueue(ctx context.Context) error {
+	return checkQueue(ctx, d.db)
+}
+
+func checkQueue(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) error {
+	var queued int
+	if err := q.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE state='PENDING' AND claimed_at IS NULL`).
+		Scan(&queued); err != nil {
+		return err
+	}
+
+	if queued >= QueueCapacity {
+		return ErrQueueFull
+	}
+
+	return nil
+}
+
 func (d *Database) AdmitJob(ctx context.Context, j *models.Job) error {
 	if j.State == "" {
 		j.State = models.JobStatePending
@@ -407,14 +429,8 @@ func (d *Database) AdmitJob(ctx context.Context, j *models.Job) error {
 		return err
 	}
 
-	var queued int
-	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE state='PENDING' AND claimed_at IS NULL`).
-		Scan(&queued); err != nil {
+	if err = checkQueue(ctx, tx); err != nil {
 		return err
-	}
-
-	if queued >= QueueCapacity {
-		return ErrQueueFull
 	}
 
 	if err = insertJob(ctx, tx, j); err != nil {
@@ -1062,13 +1078,21 @@ func scrubScannerText(ctx context.Context, tx *sql.Tx, id string, secrets []stri
 	}
 
 	for _, v := range texts {
+		// Preserve canonical server-generated "<jobID>/<scanner>/results.json"
+		// paths so form/cookie secrets like "results" or "json" never break
+		// artifact links, while still scrubbing any non-canonical path value.
+		scrubbedPath := v.path
+		if v.path != "" && v.path != id+"/"+v.name+"/results.json" {
+			scrubbedPath = redactKnownConfigSecrets(v.path, secrets)
+		}
+
 		if _, err = tx.ExecContext(
 			ctx,
 			`UPDATE job_scanners SET error=$3,results_path=$4 WHERE job_id=$1 AND scanner=$2`,
 			id,
 			v.name,
 			redactKnownConfigSecrets(v.error, secrets),
-			redactKnownConfigSecrets(v.path, secrets),
+			scrubbedPath,
 		); err != nil {
 			return err
 		}

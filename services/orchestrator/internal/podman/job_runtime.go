@@ -429,7 +429,8 @@ func (r *JobRuntime) StartScanner(
 		return nil, err
 	}
 
-	if _, statErr := os.Stat(filepath.Join(r.dataDir, "jobs", job.ID, "auth.json")); statErr == nil {
+	authPath := filepath.Join(r.dataDir, "jobs", job.ID, "auth.json")
+	if info, statErr := os.Stat(authPath); statErr == nil && info.Mode().IsRegular() {
 		mounts = append(
 			mounts,
 			VolumeMount{
@@ -439,6 +440,12 @@ func (r *JobRuntime) StartScanner(
 				ReadOnly:    true,
 			},
 		)
+	} else if jobHasStorageStateAuth(job) {
+		if statErr != nil {
+			return nil, fmt.Errorf("storage_state auth file unavailable for job %s: %w", job.ID, statErr)
+		}
+
+		return nil, fmt.Errorf("storage_state auth file for job %s is not a regular file", job.ID)
 	}
 
 	req := &ContainerCreateRequest{

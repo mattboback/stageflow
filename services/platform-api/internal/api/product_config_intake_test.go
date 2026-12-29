@@ -26,6 +26,8 @@ func TestProductConfigURLAndZIPIntake(t *testing.T) {
 			{"explicit production", "production", "path", nil, []string{"axe"}, http.StatusCreated},
 			{"explicit staging", "staging", "origin", nil, []string{"axe"}, http.StatusCreated},
 			{"staging targeted verification", "staging", "origin", verification, []string{"axe"}, http.StatusCreated},
+			{"staging verification with module alias", "staging", "origin", verification, []string{"a11y"}, http.StatusCreated},
+			{"staging verification with uppercase module", "staging", "origin", verification, []string{"AXE"}, http.StatusCreated},
 			{"unknown profile", "preview", "", nil, []string{"axe"}, http.StatusBadRequest},
 			{"unknown identity scope", "staging", "host", nil, []string{"axe"}, http.StatusBadRequest},
 			{"verification scanner mismatch", "staging", "origin", verification, []string{"seo"}, http.StatusBadRequest},

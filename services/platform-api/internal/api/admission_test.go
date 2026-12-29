@@ -61,7 +61,8 @@ func TestLowDiskRefusesBeforeUploadAndAgainBeforeAdmission(t *testing.T) {
 			response := httptest.NewRecorder()
 			server.handleJobURLSubmit(response, req)
 
-			if response.Code != http.StatusServiceUnavailable || response.Header().Get("Retry-After") != "30" {
+			if response.Code != http.StatusServiceUnavailable || response.Header().Get("Retry-After") != "" ||
+				!strings.Contains(response.Body.String(), "low_disk") {
 				t.Fatalf("response=%d %s", response.Code, response.Body.String())
 			}
 
@@ -210,7 +211,8 @@ func TestLowDiskZIPRequestDoesNotReadBodyOrCreateFiles(t *testing.T) {
 	response := httptest.NewRecorder()
 	server.handleJobZipUpload(response, request)
 
-	if response.Code != http.StatusServiceUnavailable || response.Header().Get("Retry-After") != "30" {
+	if response.Code != http.StatusServiceUnavailable || response.Header().Get("Retry-After") != "" ||
+		!strings.Contains(response.Body.String(), "low_disk") {
 		t.Fatalf("status=%d", response.Code)
 	}
 
@@ -267,5 +269,70 @@ func TestCancellationBeforeAdmissionCleansUploadedAuth(t *testing.T) {
 			len(store.admitted),
 			len(files.uploads),
 		)
+	}
+}
+
+func TestReadinessSeparatesAdmissionFromLiveness(t *testing.T) {
+	server, _, _ := newTestServer(t)
+
+	var disk, queue error
+
+	server.config.CheckDisk = func(context.Context) error { return disk }
+	server.config.CheckQueue = func(context.Context) error { return queue }
+	router := server.Router()
+	check := func(path string, status int, want, retry string) {
+		t.Helper()
+
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, http.NoBody))
+
+		if w.Code != status || !strings.Contains(w.Body.String(), want) || w.Header().Get("Retry-After") != retry {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+	}
+
+	const path = "/api/v1/scans/readiness"
+
+	disk = artifacts.ErrLowDisk
+
+	check(path, 503, "low_disk", "")
+	check("/healthz", 200, "healthy", "")
+
+	disk, queue = nil, jobstore.ErrQueueFull
+
+	check(path, 503, "queue_full", "30")
+
+	queue = errors.New("private database failure")
+
+	check(path, 503, "service_unavailable", "")
+
+	queue = nil
+
+	check(path, 200, "ready", "")
+
+	preflight := httptest.NewRecorder()
+	router.ServeHTTP(preflight, httptest.NewRequest(http.MethodOptions, path, http.NoBody))
+
+	if preflight.Code != http.StatusOK || preflight.Header().Get("Access-Control-Allow-Methods") == "" {
+		t.Fatalf(
+			"OPTIONS %s: status=%d allow=%q",
+			path,
+			preflight.Code,
+			preflight.Header().Get("Access-Control-Allow-Methods"),
+		)
+	}
+
+	wrongMethod := httptest.NewRecorder()
+	router.ServeHTTP(wrongMethod, httptest.NewRequest(http.MethodPost, path, http.NoBody))
+
+	if wrongMethod.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST %s: status=%d body=%s", path, wrongMethod.Code, wrongMethod.Body.String())
+	}
+
+	head := httptest.NewRecorder()
+	router.ServeHTTP(head, httptest.NewRequest(http.MethodHead, path, http.NoBody))
+
+	if head.Code != http.StatusOK || head.Body.Len() != 0 {
+		t.Fatalf("HEAD %s: status=%d body=%q", path, head.Code, head.Body.String())
 	}
 }

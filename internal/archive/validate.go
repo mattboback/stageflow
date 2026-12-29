@@ -23,6 +23,12 @@ const (
 // duplicate entries, and file/directory collisions. Extraction separately
 // bounds actual bytes, protecting against falsified central directory sizes.
 func Validate(reader io.ReaderAt, fileSize int64) error {
+	return ValidateWithMaxPages(reader, fileSize, 0)
+}
+
+// ValidateWithMaxPages validates archive safety limits and, when maxPages > 0,
+// rejects archives containing more discoverable HTML pages than maxPages.
+func ValidateWithMaxPages(reader io.ReaderAt, fileSize int64, maxPages int) error {
 	if fileSize < 0 || fileSize > MaxCompressedSize {
 		return errors.New("ZIP compressed size exceeds limit")
 	}
@@ -36,39 +42,22 @@ func Validate(reader io.ReaderAt, fileSize int64) error {
 		return fmt.Errorf("ZIP has too many files (%d > %d)", len(r.File), MaxEntries)
 	}
 
-	var totalUncompressed uint64
+	var (
+		totalUncompressed uint64
+		htmlPages         int
+	)
 
 	seenFiles := make(map[string]struct{}, len(r.File))
 	seenDirs := make(map[string]struct{}, len(r.File))
+	implicitDirs := make(map[string]struct{}, len(r.File))
 
 	for _, file := range r.File {
-		if file.Name == "" || len(file.Name) > MaxNameLen {
-			return fmt.Errorf("invalid entry name length (%d)", len(file.Name))
+		size, entryErr := validateZipEntry(file, seenFiles, seenDirs, implicitDirs, maxPages, &htmlPages)
+		if entryErr != nil {
+			return entryErr
 		}
 
-		if strings.ContainsRune(file.Name, '\x00') {
-			return fmt.Errorf("invalid entry name (NUL byte): %q", file.Name)
-		}
-
-		cleanName, sanitizeErr := SanitizeEntryName(file.Name)
-		if sanitizeErr != nil {
-			return sanitizeErr
-		}
-
-		if collisionErr := trackZipEntryName(cleanName, zipEntryIsDir(file), seenFiles, seenDirs); collisionErr != nil {
-			return collisionErr
-		}
-
-		if file.UncompressedSize64 > MaxEntryUncompressedSize {
-			return fmt.Errorf(
-				"ZIP entry too large (%s: %d bytes > %d)",
-				file.Name,
-				file.UncompressedSize64,
-				MaxEntryUncompressedSize,
-			)
-		}
-
-		totalUncompressed += file.UncompressedSize64
+		totalUncompressed += size
 	}
 
 	if fileSize > 0 {
@@ -85,11 +74,70 @@ func Validate(reader io.ReaderAt, fileSize int64) error {
 	return nil
 }
 
+func validateZipEntry(
+	file *zip.File,
+	seenFiles, seenDirs, implicitDirs map[string]struct{},
+	maxPages int,
+	htmlPages *int,
+) (uint64, error) {
+	if file.Name == "" || len(file.Name) > MaxNameLen {
+		return 0, fmt.Errorf("invalid entry name length (%d)", len(file.Name))
+	}
+
+	if strings.ContainsRune(file.Name, '\x00') {
+		return 0, fmt.Errorf("invalid entry name (NUL byte): %q", file.Name)
+	}
+
+	cleanName, sanitizeErr := SanitizeEntryName(file.Name)
+	if sanitizeErr != nil {
+		return 0, sanitizeErr
+	}
+
+	isDir := zipEntryIsDir(file)
+	if collisionErr := trackZipEntryName(cleanName, isDir, seenFiles, seenDirs, implicitDirs); collisionErr != nil {
+		return 0, collisionErr
+	}
+
+	if !isDir && isDiscoverableHTML(cleanName) {
+		*htmlPages++
+		if maxPages > 0 && *htmlPages > maxPages {
+			return 0, fmt.Errorf("ZIP has too many HTML pages (%d > %d)", *htmlPages, maxPages)
+		}
+	}
+
+	if file.UncompressedSize64 > MaxEntryUncompressedSize {
+		return 0, fmt.Errorf(
+			"ZIP entry too large (%s: %d bytes > %d)",
+			file.Name,
+			file.UncompressedSize64,
+			MaxEntryUncompressedSize,
+		)
+	}
+
+	return file.UncompressedSize64, nil
+}
+
+func isDiscoverableHTML(cleanName string) bool {
+	ext := strings.ToLower(path.Ext(cleanName))
+	if ext != ".html" && ext != ".htm" {
+		return false
+	}
+
+	for _, segment := range strings.Split(cleanName, "/") {
+		if strings.HasPrefix(segment, ".") {
+			return false
+		}
+	}
+
+	return true
+}
+
 func trackZipEntryName(
 	cleanName string,
 	isDir bool,
 	seenFiles map[string]struct{},
 	seenDirs map[string]struct{},
+	implicitDirs map[string]struct{},
 ) error {
 	if _, ok := seenFiles[cleanName]; ok {
 		return fmt.Errorf("duplicate ZIP entry path after normalization: %s", cleanName)
@@ -99,16 +147,24 @@ func trackZipEntryName(
 		return fmt.Errorf("duplicate ZIP entry path after normalization: %s", cleanName)
 	}
 
-	if isDir {
-		seenDirs[cleanName] = struct{}{}
-
-		return nil
+	if !isDir {
+		if _, ok := implicitDirs[cleanName]; ok {
+			return fmt.Errorf("ZIP entry collides with directory path: %s", cleanName)
+		}
 	}
 
 	for parent := path.Dir(cleanName); parent != "." && parent != "/"; parent = path.Dir(parent) {
 		if _, ok := seenFiles[parent]; ok {
 			return fmt.Errorf("ZIP entry collides with file path: %s", cleanName)
 		}
+
+		implicitDirs[parent] = struct{}{}
+	}
+
+	if isDir {
+		seenDirs[cleanName] = struct{}{}
+
+		return nil
 	}
 
 	seenFiles[cleanName] = struct{}{}

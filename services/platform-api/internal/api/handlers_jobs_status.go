@@ -32,16 +32,21 @@ func validJobID(id string) bool {
 	return jobIDPattern.MatchString(id)
 }
 
+func isAllowedJobStatusMethod(method string, isFileRoute bool) bool {
+	return method == http.MethodGet || (isFileRoute && method == http.MethodHead)
+}
+
 func (s *Server) handleJobStatus(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
+	path := strings.TrimPrefix(r.URL.Path, "/api/v1/jobs/")
+	parts := strings.Split(path, "/")
+	isFileRoute := (len(parts) >= 3 && parts[1] == "files") || (len(parts) == 2 && parts[1] == "results")
+
+	if !isAllowedJobStatusMethod(r.Method, isFileRoute) {
 		httputil.RespondError(w, http.StatusMethodNotAllowed, "Method not allowed")
 
 		return
 	}
 
-	path := strings.TrimPrefix(r.URL.Path, "/api/v1/jobs/")
-
-	parts := strings.Split(path, "/")
 	if len(parts) == 0 || parts[0] == "" {
 		httputil.RespondError(w, http.StatusBadRequest, "Missing job ID")
 
@@ -49,7 +54,6 @@ func (s *Server) handleJobStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	jobID := parts[0]
-
 	if !validJobID(jobID) {
 		httputil.RespondError(w, http.StatusBadRequest, "Invalid job ID")
 
@@ -57,18 +61,7 @@ func (s *Server) handleJobStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(parts) > 1 {
-		if len(parts) >= 3 && parts[1] == "files" {
-			s.handleJobFile(w, r, jobID, strings.Join(parts[2:], "/"))
-			return
-		}
-
-		if len(parts) == 2 && parts[1] == "results" {
-			s.handleJobResults(w, r, jobID)
-
-			return
-		}
-
-		httputil.RespondNotFound(w, "Endpoint")
+		s.dispatchJobSubroute(w, r, jobID, parts)
 
 		return
 	}
@@ -98,6 +91,22 @@ func (s *Server) handleJobStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	httputil.RespondOK(w, job)
+}
+
+func (s *Server) dispatchJobSubroute(w http.ResponseWriter, r *http.Request, jobID string, parts []string) {
+	if len(parts) >= 3 && parts[1] == "files" {
+		s.handleJobFile(w, r, jobID, strings.Join(parts[2:], "/"))
+
+		return
+	}
+
+	if len(parts) == 2 && parts[1] == "results" {
+		s.handleJobResults(w, r, jobID)
+
+		return
+	}
+
+	httputil.RespondNotFound(w, "Endpoint")
 }
 
 func (s *Server) handleJobResults(w http.ResponseWriter, r *http.Request, jobID string) {

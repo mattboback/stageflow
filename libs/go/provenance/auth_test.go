@@ -166,3 +166,72 @@ func TestLegacyStorageStateReferenceIsReadableButNotRepublished(t *testing.T) {
 		t.Fatal("legacy reference leaked into new execution metadata")
 	}
 }
+
+func TestValidateAuth_RejectsInvalidWaitStrategyAndStepShapes(t *testing.T) {
+	t.Parallel()
+
+	neg := -1
+	cases := []struct {
+		name string
+		form *FormRecipe
+	}{
+		{
+			name: "unsupported success type",
+			form: &FormRecipe{
+				LoginURL: "https://example.com/login",
+				Steps:    []FormStep{{Type: "click", Selector: "#go"}},
+				Success:  map[string]any{"type": "url_matches", "pattern": "/dashboard"},
+			},
+		},
+		{
+			name: "selector success missing selector",
+			form: &FormRecipe{
+				LoginURL: "https://example.com/login",
+				Steps:    []FormStep{{Type: "click", Selector: "#go"}},
+				Success:  map[string]any{"type": "selector", "selector": "  "},
+			},
+		},
+		{
+			name: "timeout success negative ms",
+			form: &FormRecipe{
+				LoginURL: "https://example.com/login",
+				Steps:    []FormStep{{Type: "click", Selector: "#go"}},
+				Success:  map[string]any{"type": "timeout", "ms": -10.0},
+			},
+		},
+		{
+			name: "click step empty selector",
+			form: &FormRecipe{
+				LoginURL: "https://example.com/login",
+				Steps:    []FormStep{{Type: "click", Selector: ""}},
+				Success:  map[string]any{"type": "load"},
+			},
+		},
+		{
+			name: "wait step negative ms",
+			form: &FormRecipe{
+				LoginURL: "https://example.com/login",
+				Steps:    []FormStep{{Type: "wait", Ms: &neg}},
+				Success:  map[string]any{"type": "load"},
+			},
+		},
+		{
+			name: "keyboard step empty key",
+			form: &FormRecipe{
+				LoginURL: "https://example.com/login",
+				Steps:    []FormStep{{Type: "keyboard", Key: " "}},
+				Success:  map[string]any{"type": "load"},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if err := ValidateAuth(&Auth{Mode: AuthModeForm, Form: tc.form}); err == nil {
+				t.Fatalf("expected validation error for %s", tc.name)
+			}
+		})
+	}
+}

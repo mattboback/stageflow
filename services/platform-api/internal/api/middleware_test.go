@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mattboback/stageflow/libs/go/httputil"
+	"github.com/mattboback/stageflow/libs/go/models"
 )
 
 type flusherRecorder struct {
@@ -280,6 +281,53 @@ func TestRateLimitKey_TrustedProxyRejectsSpoofedLeftmostForwardingValue(t *testi
 
 	if got := rateLimitKey(req); got != "203.0.113.25" {
 		t.Fatalf("rate-limit key = %q, want rightmost untrusted client", got)
+	}
+}
+
+func TestRateLimitKey_MultipleXForwardedForHeadersUseRightmostUntrusted(t *testing.T) {
+	t.Setenv("PLATFORM_API_TRUSTED_PROXIES", "10.0.0.0/8")
+	resetTrustedProxiesForTest()
+	t.Cleanup(resetTrustedProxiesForTest)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/jobs/urls", http.NoBody)
+	req.RemoteAddr = "10.0.0.1:41001"
+	req.Header.Add("X-Forwarded-For", "192.0.2.99")
+	req.Header.Add("X-Forwarded-For", "203.0.113.42")
+
+	if got := rateLimitKey(req); got != "203.0.113.42" {
+		t.Fatalf("rate-limit key = %q, want proxy-appended 203.0.113.42", got)
+	}
+}
+
+type writeDeadlineRecorder struct {
+	*httptest.ResponseRecorder
+	writeDeadline time.Time
+}
+
+func (r *writeDeadlineRecorder) SetWriteDeadline(deadline time.Time) error {
+	r.writeDeadline = deadline
+
+	return nil
+}
+
+func TestRouterStreamsJobFilesWithWriteDeadlineInsteadOfTimeoutBuffering(t *testing.T) {
+	server, files, _ := newTestServer(t)
+	jobID := "job-stream-file"
+	seedReadableJob(t, server, jobID, models.JobStateDone)
+	files.uploads[jobID+"/report.json"] = []byte(`{"ok":true}`)
+
+	recorder := &writeDeadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	server.Router().ServeHTTP(
+		recorder,
+		httptest.NewRequest(http.MethodGet, "/api/v1/jobs/"+jobID+"/files/report.json", http.NoBody),
+	)
+
+	if recorder.Code != http.StatusOK || recorder.Body.String() != `{"ok":true}` {
+		t.Fatalf("status=%d body=%q", recorder.Code, recorder.Body.String())
+	}
+
+	if recorder.writeDeadline.IsZero() {
+		t.Fatal("file download did not set streaming write deadline via ResponseController")
 	}
 }
 

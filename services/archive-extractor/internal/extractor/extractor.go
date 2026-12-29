@@ -20,6 +20,7 @@ const (
 	maxZipCompressedSize        = archive.MaxCompressedSize
 	maxZipUncompressedSize      = archive.MaxUncompressedSize
 	maxZipEntryUncompressedSize = archive.MaxEntryUncompressedSize
+	maxZipExpansionRatio        = archive.MaxExpansionRatio
 )
 
 // Extractor validates and unpacks job ZIPs from the scoped read-only job mount.
@@ -27,7 +28,11 @@ type Extractor struct{}
 
 func NewExtractor() *Extractor { return &Extractor{} }
 
-func (e *Extractor) Extract(_ context.Context, zipPath, destDir string) error {
+func (e *Extractor) Extract(ctx context.Context, zipPath, destDir string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	info, err := os.Stat(zipPath)
 	if err != nil {
 		return fmt.Errorf("stat ZIP: %w", err)
@@ -41,7 +46,15 @@ func (e *Extractor) Extract(_ context.Context, zipPath, destDir string) error {
 		return validationErr
 	}
 
-	return extractZIP(zipPath, destDir)
+	return extractZIPWithContext(
+		ctx,
+		zipPath,
+		destDir,
+		maxZipUncompressedSize,
+		maxZipEntryUncompressedSize,
+		info.Size(),
+		maxZipExpansionRatio,
+	)
 }
 
 // validateZIP shares intake checks with the API; extraction bounds actual bytes too.
@@ -56,11 +69,16 @@ func validateZIP(zipPath string, fileSize int64) error {
 }
 func sanitizeZipEntryName(name string) (string, error) { return archive.SanitizeEntryName(name) }
 
-func extractZIP(zipPath, destDir string) error {
-	return extractZIPWithLimits(zipPath, destDir, maxZipUncompressedSize, maxZipEntryUncompressedSize)
-}
+func extractZIPWithContext(
+	ctx context.Context,
+	zipPath, destDir string,
+	maxAggregateBytes, maxEntryBytes, compressedSize int64,
+	maxExpansionRatio int,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
-func extractZIPWithLimits(zipPath, destDir string, maxAggregateBytes, maxEntryBytes int64) error {
 	if err := validateExtractionLimits(maxAggregateBytes, maxEntryBytes); err != nil {
 		return err
 	}
@@ -92,18 +110,36 @@ func extractZIPWithLimits(zipPath, destDir string, maxAggregateBytes, maxEntryBy
 		}
 	}()
 
-	var totalExtracted int64
+	var (
+		totalExtracted int64
+		ratioMaxBytes  = expansionByteLimit(compressedSize, maxExpansionRatio)
+	)
 
 	for _, file := range r.File {
-		n, extractErr := extractZipEntry(file, tmpDir, maxEntryBytes)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+
+		readBudget := remainingExtractionBudget(maxEntryBytes, maxAggregateBytes, ratioMaxBytes, totalExtracted)
+
+		n, extractErr := extractZipEntryWithContext(ctx, file, tmpDir, readBudget, maxEntryBytes)
+		totalExtracted += n
+
 		if extractErr != nil {
 			return extractErr
 		}
 
-		totalExtracted += n
 		if sizeErr := enforceAggregateExtractionLimit(totalExtracted, maxAggregateBytes); sizeErr != nil {
 			return sizeErr
 		}
+
+		if ratioErr := enforceActualExpansionRatio(totalExtracted, compressedSize, maxExpansionRatio); ratioErr != nil {
+			return ratioErr
+		}
+	}
+
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
 	}
 
 	if replaceErr := replaceDirectory(destDir, tmpDir); replaceErr != nil {
@@ -111,6 +147,47 @@ func extractZIPWithLimits(zipPath, destDir string, maxAggregateBytes, maxEntryBy
 	}
 
 	extractionComplete = true
+
+	return nil
+}
+
+func expansionByteLimit(compressedSize int64, maxExpansionRatio int) int64 {
+	if compressedSize <= 0 || maxExpansionRatio <= 0 {
+		return 0
+	}
+
+	if compressedSize > (1<<62)/int64(maxExpansionRatio) {
+		return 0
+	}
+
+	return compressedSize * int64(maxExpansionRatio)
+}
+
+func remainingExtractionBudget(maxEntryBytes, maxAggregateBytes, ratioMaxBytes, totalExtracted int64) int64 {
+	remaining := max(maxAggregateBytes-totalExtracted, 0)
+	budget := min(maxEntryBytes, remaining)
+
+	if ratioMaxBytes > 0 {
+		ratioRemaining := max(ratioMaxBytes-totalExtracted, 0)
+		budget = min(budget, ratioRemaining)
+	}
+
+	return budget
+}
+
+func enforceActualExpansionRatio(totalExtracted, compressedSize int64, maxExpansionRatio int) error {
+	if compressedSize <= 0 || maxExpansionRatio <= 0 {
+		return nil
+	}
+
+	ratio := float64(totalExtracted) / float64(compressedSize)
+	if ratio > float64(maxExpansionRatio) {
+		return fmt.Errorf(
+			"ZIP bomb detected during extraction: compression ratio %.1fx exceeds %dx limit",
+			ratio,
+			maxExpansionRatio,
+		)
+	}
 
 	return nil
 }
@@ -174,7 +251,12 @@ func validateExtractionLimits(maxAggregateBytes, maxEntryBytes int64) error {
 	return nil
 }
 
-func extractZipEntry(file *zip.File, destDir string, maxEntryBytes int64) (int64, error) {
+func extractZipEntryWithContext(
+	ctx context.Context,
+	file *zip.File,
+	destDir string,
+	readBudget, maxEntryBytes int64,
+) (int64, error) {
 	cleanName, sanitizeErr := sanitizeZipEntryName(file.Name)
 	if sanitizeErr != nil {
 		return 0, sanitizeErr
@@ -198,9 +280,9 @@ func extractZipEntry(file *zip.File, destDir string, maxEntryBytes int64) (int64
 		return 0, fmt.Errorf("failed to create parent directory for %s: %w", fpath, parentErr)
 	}
 
-	n, extractErr := extractFile(file, fpath, maxEntryBytes)
+	n, extractErr := extractFileWithContext(ctx, file, fpath, readBudget, maxEntryBytes)
 	if extractErr != nil {
-		return 0, fmt.Errorf("failed to extract %s: %w", file.Name, extractErr)
+		return n, fmt.Errorf("failed to extract %s: %w", file.Name, extractErr)
 	}
 
 	return n, nil
@@ -242,7 +324,25 @@ func isWithinBaseDir(baseDir, targetPath string) bool {
 	return true
 }
 
-func extractFile(file *zip.File, destPath string, maxEntryBytes int64) (int64, error) {
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c *contextReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+
+	return c.r.Read(p)
+}
+
+func extractFileWithContext(
+	ctx context.Context,
+	file *zip.File,
+	destPath string,
+	readBudget, maxEntryBytes int64,
+) (int64, error) {
 	rc, err := file.Open()
 	if err != nil {
 		return 0, err
@@ -272,8 +372,8 @@ func extractFile(file *zip.File, destPath string, maxEntryBytes int64) (int64, e
 		}
 	}()
 
-	// #nosec G110 -- ZIP payload validated before extraction
-	n, err := io.Copy(outFile, io.LimitReader(rc, maxEntryBytes+1))
+	// #nosec G110 -- ZIP payload is bounded by readBudget (remaining aggregate/ratio/entry cap)
+	n, err := io.Copy(outFile, io.LimitReader(&contextReader{ctx: ctx, r: rc}, readBudget+1))
 	if err != nil {
 		return n, err
 	}

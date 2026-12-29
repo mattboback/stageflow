@@ -436,3 +436,124 @@ func TestHandleJobStreamWakesImmediatelyOnJobEventNotification(t *testing.T) {
 	assertStreamClosed(t, eventsCh, time.Second)
 	assertHandlerDone(t, done, time.Second)
 }
+
+func TestHandleJobStreamEnforcesPerClientAndGlobalConcurrencyLimits(t *testing.T) {
+	server, _, _ := newTestServer(t)
+	server.sseLimiter = newSSEStreamLimiter(1, 2)
+	testJobs(server).put(scanningURLJob(sseTestJobID, scannerTypeAxe))
+
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	defer cancel1()
+
+	events1, done1 := startJobStreamContextFromIP(ctx1, t, server, sseTestJobID, "198.51.100.1:1000")
+	waitForSSEEvent(t, events1, "status")
+
+	// Second concurrent stream from the same client hits per-client limit (429).
+	dupReq := httptest.NewRequest(http.MethodGet, "http://example.com/api/v1/jobs/"+sseTestJobID+"/stream", http.NoBody)
+	dupReq.RemoteAddr = "198.51.100.1:1001"
+	dupRec := httptest.NewRecorder()
+	server.handleJobStream(dupRec, dupReq)
+
+	if dupRec.Code != http.StatusTooManyRequests {
+		t.Fatalf("same-client 2nd stream = %d, want 429", dupRec.Code)
+	}
+
+	// Different client fills global limit (2).
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+
+	events2, done2 := startJobStreamContextFromIP(ctx2, t, server, sseTestJobID, "198.51.100.2:1000")
+	waitForSSEEvent(t, events2, "status")
+
+	// Third client hits global cap (503).
+	thirdReq := httptest.NewRequest(
+		http.MethodGet,
+		"http://example.com/api/v1/jobs/"+sseTestJobID+"/stream",
+		http.NoBody,
+	)
+	thirdReq.RemoteAddr = "198.51.100.3:1000"
+	thirdRec := httptest.NewRecorder()
+	server.handleJobStream(thirdRec, thirdReq)
+
+	if thirdRec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("global-capped stream = %d, want 503", thirdRec.Code)
+	}
+
+	// Closing stream 1 releases its slot for the same client.
+	cancel1()
+	assertHandlerDone(t, done1, time.Second)
+
+	ctx3, cancel3 := context.WithCancel(context.Background())
+	defer cancel3()
+
+	events3, done3 := startJobStreamContextFromIP(ctx3, t, server, sseTestJobID, "198.51.100.1:1002")
+	waitForSSEEvent(t, events3, "status")
+
+	cancel2()
+	cancel3()
+	assertHandlerDone(t, done2, time.Second)
+	assertHandlerDone(t, done3, time.Second)
+}
+
+func TestHandleJobStreamEnforcesMaxStreamDuration(t *testing.T) {
+	server, _, _ := newTestServer(t)
+	server.config.MaxSSEStreamDuration = 50 * time.Millisecond
+	testJobs(server).put(scanningURLJob(sseTestJobID, scannerTypeAxe))
+
+	events, done := startJobStream(t, server, sseTestJobID)
+	waitForSSEEvent(t, events, "status")
+	waitForSSEEvent(t, events, "update")
+
+	assertStreamClosed(t, events, time.Second)
+	assertHandlerDone(t, done, time.Second)
+}
+
+func startJobStreamContextFromIP(
+	ctx context.Context,
+	t *testing.T,
+	server *Server,
+	jobID, remoteAddr string,
+) (eventsCh chan sseEvent, done chan struct{}) {
+	t.Helper()
+
+	pr, pw := io.Pipe()
+
+	t.Cleanup(func() {
+		_ = pr.Close()
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/api/v1/jobs/"+jobID+"/stream", http.NoBody).
+		WithContext(ctx)
+	req.RemoteAddr = remoteAddr
+
+	done = make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		w := newPipeResponseWriter(pw)
+		server.handleJobStream(w, req)
+
+		_ = pw.Close()
+	}()
+
+	reader := bufio.NewReader(pr)
+	eventsCh = make(chan sseEvent, 16)
+
+	go func() {
+		defer close(eventsCh)
+
+		for {
+			evType, data, err := readNextSSEEvent(reader)
+			if err != nil {
+				eventsCh <- sseEvent{Err: err}
+
+				return
+			}
+
+			eventsCh <- sseEvent{Event: evType, Data: data}
+		}
+	}()
+
+	return eventsCh, done
+}

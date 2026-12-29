@@ -3,6 +3,7 @@ package extractor
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -193,7 +194,7 @@ func TestExtractZIP_AggregateActualBytesLimit(t *testing.T) {
 		"two.html": strings.Repeat("b", 8),
 	})
 
-	err := extractZIPWithLimits(zipPath, t.TempDir(), 12, maxZipEntryUncompressedSize)
+	err := extractZIPWithContext(context.Background(), zipPath, t.TempDir(), 12, maxZipEntryUncompressedSize, 0, 0)
 	if err == nil {
 		t.Fatal("expected aggregate extraction limit error, got nil")
 	}
@@ -205,10 +206,10 @@ func TestExtractZIP_AggregateActualBytesLimit(t *testing.T) {
 
 func TestExtractZIP_FalsifiedCDSizesBypassValidateButCaughtByExtractLimits(t *testing.T) {
 	// validateZIP trusts central-directory UncompressedSize64 headers for a fast pre-check.
-	// extractZIPWithLimits independently tracks actual bytes written via io.Copy.
-	// This test directly invokes extractZIPWithLimits with a limit below what the headers
+	// extractZIPWithContext independently tracks actual bytes written via io.Copy.
+	// This test directly invokes extractZIPWithContext with a limit below what the headers
 	// declare to prove that actual-byte tracking is the enforcement layer, independent of
-	// any pre-check. Even if validateZIP's pre-check were bypassed, extractZIPWithLimits
+	// any pre-check. Even if validateZIP's pre-check were bypassed, extractZIPWithContext
 	// would still catch the true extracted size.
 	const actualBytes = 50 // total actual content across two entries
 
@@ -218,12 +219,20 @@ func TestExtractZIP_FalsifiedCDSizesBypassValidateButCaughtByExtractLimits(t *te
 	})
 
 	// Set the aggregate limit below the honest header-declared total to confirm
-	// extractZIPWithLimits enforces on actual bytes, not header values.
+	// extractZIPWithContext enforces on actual bytes, not header values.
 	limit := int64(actualBytes - 10)
 
-	extractErr := extractZIPWithLimits(zipPath, t.TempDir(), limit, maxZipEntryUncompressedSize)
+	extractErr := extractZIPWithContext(
+		context.Background(),
+		zipPath,
+		t.TempDir(),
+		limit,
+		maxZipEntryUncompressedSize,
+		0,
+		0,
+	)
 	if extractErr == nil {
-		t.Fatal("expected extractZIPWithLimits to reject on actual bytes, got nil")
+		t.Fatal("expected extractZIPWithContext to reject on actual bytes, got nil")
 	}
 
 	if !strings.Contains(extractErr.Error(), "ZIP too large during extraction") {
@@ -275,12 +284,27 @@ func BenchmarkExtractZIP(b *testing.B) {
 
 	zipPath := createTestZIP(b, files)
 
+	info, err := os.Stat(zipPath)
+	if err != nil {
+		b.Fatalf("Failed to stat ZIP: %v", err)
+	}
+
 	b.ResetTimer()
 
 	for range b.N {
 		destDir := b.TempDir()
-		if err := extractZIP(zipPath, destDir); err != nil {
-			b.Fatalf("Failed to extract ZIP: %v", err)
+
+		extractErr := extractZIPWithContext(
+			context.Background(),
+			zipPath,
+			destDir,
+			maxZipUncompressedSize,
+			maxZipEntryUncompressedSize,
+			info.Size(),
+			maxZipExpansionRatio,
+		)
+		if extractErr != nil {
+			b.Fatalf("Failed to extract ZIP: %v", extractErr)
 		}
 	}
 }

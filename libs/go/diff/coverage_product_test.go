@@ -138,3 +138,33 @@ func TestProductDiffRuleErrorsNeverBecomeFixes(t *testing.T) {
 		t.Fatalf("failed rule became a fix: %+v", result)
 	}
 }
+
+func TestProductDiffSkippedScannerDoesNotMarkAllPagesNotCompared(t *testing.T) {
+	before, after := productCoverageReport(), productCoverageReport()
+
+	before.Scanners = append(before.Scanners, report.ScannerSummary{
+		Id:     "seo",
+		Status: report.ScannerStatusSuccess,
+		Pages: []report.ScannerPageCoverage{
+			{PageId: "page-v2-a", Status: report.ScannerPageCoverageStatusSuccess},
+			{PageId: "page-v2-b", Status: report.ScannerPageCoverageStatusSuccess},
+		},
+	})
+	after.Scanners = append(after.Scanners, report.ScannerSummary{
+		Id:     "seo",
+		Status: report.ScannerStatusFailed,
+	})
+
+	result := ComputeDiff("before", before, "after", after)
+	if !slices.Equal(result.SkippedScanners, []string{"seo"}) {
+		t.Fatalf("SkippedScanners = %v, want [seo]", result.SkippedScanners)
+	}
+
+	if len(result.NotComparedPages) != 0 {
+		t.Fatalf("failed skipped scanner polluted NotComparedPages: %v", result.NotComparedPages)
+	}
+
+	if result.Delta.ScoreDelta != nil {
+		t.Fatalf("score delta should still be nil when a scanner was skipped: %+v", result.Delta)
+	}
+}
