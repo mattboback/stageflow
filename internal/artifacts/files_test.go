@@ -78,10 +78,61 @@ func TestPublicFilesAllowList(t *testing.T) {
 		}
 	}
 
-	for _, name := range []string{"auth.json", "input.zip", "site/index.html", "axe/progress.jsonl", "axe/outcome.json", "axe/page-1/screenshots/x.svg", "axe/../screenshots/x.png", "axe/page-1/screenshots/../x.png"} {
+	for _, name := range []string{
+		"auth.json",
+		"input.zip",
+		ReportSummaryName,
+		"site/index.html",
+		"axe/progress.jsonl",
+		"axe/outcome.json",
+		"axe/page-1/screenshots/x.svg",
+		"axe/../screenshots/x.png",
+		"axe/page-1/screenshots/../x.png",
+	} {
 		if PublicPath(name) {
 			t.Errorf("exposed private %s", name)
 		}
+	}
+}
+
+func TestReportSummarySidecarReadableAcrossUIDsAndPrivate(t *testing.T) {
+	if PublicPath(ReportSummaryName) {
+		t.Fatalf("PublicPath(%q) = true, want false", ReportSummaryName)
+	}
+
+	dir := t.TempDir()
+
+	files, initErr := NewFiles(dir)
+	if initErr != nil {
+		t.Fatal(initErr)
+	}
+	defer files.Close()
+
+	ctx := context.Background()
+	if err := files.Write(ctx, "job/"+ReportSummaryName, strings.NewReader(`{"job_id":"job"}`)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := files.Write(ctx, "job/auth.json", strings.NewReader(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+
+	summaryInfo, err := os.Stat(filepath.Join(dir, "jobs", "job", ReportSummaryName))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := summaryInfo.Mode().Perm(); got != 0o644 {
+		t.Fatalf("report-summary.json perm = %04o, want 0644", got)
+	}
+
+	authInfo, err := os.Stat(filepath.Join(dir, "jobs", "job", "auth.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := authInfo.Mode().Perm(); got != 0o600 {
+		t.Fatalf("auth.json perm = %04o, want 0600", got)
 	}
 }
 

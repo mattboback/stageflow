@@ -18,7 +18,9 @@ NoNewPrivileges=true
 DropCapability=ALL
 AddCapability=CHOWN DAC_OVERRIDE FOWNER SETGID SETUID
 Volume=stageflow_postgres_v2_data:/var/lib/postgresql/data
-HealthCmd=/bin/sh -c 'pg_isready -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" || exit 1'
+# Escape $ as $$ so systemd passes literal ${POSTGRES_USER}/${POSTGRES_DB}
+# to the container shell instead of expanding them from [Service] env.
+HealthCmd=/bin/sh -c 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}" || exit 1'
 HealthInterval=10s
 HealthTimeout=5s
 HealthRetries=5

@@ -190,9 +190,13 @@ func (f *Files) write(ctx context.Context, key string, reader io.Reader, limit i
 	}
 
 	tmp := path.Dir(key) + "/.write-" + uuid.NewString()
+	relPath := strings.TrimPrefix(key, strings.Split(key, "/")[0]+"/")
 
 	mode := os.FileMode(0o600)
-	if PublicPath(strings.TrimPrefix(key, strings.Split(key, "/")[0]+"/")) {
+	// Public artifacts and the private report-summary sidecar are written by the
+	// orchestrator and read by non-root platform-api; PublicPath still keeps
+	// report-summary.json off the public /files/ route.
+	if PublicPath(relPath) || relPath == ReportSummaryName {
 		mode = 0o644
 	}
 

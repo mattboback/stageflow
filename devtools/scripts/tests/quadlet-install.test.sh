@@ -100,6 +100,8 @@ EOF
 			failures=$((failures + 1))
 		fi
 	done
+	# shellcheck disable=SC2016
+	assert_contains "${temp_dir}/quadlets/stageflow-postgres.container" 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"' "postgres HealthCmd must escape \$ as \$\$ for systemd ExecStart"
 	assert_contains "$orchestrator" "AddCapability=CHOWN DAC_OVERRIDE FOWNER" "orchestrator must retain chown/dac/fowner caps for 65532 handoff"
 	assert_contains "$orchestrator" "ReadOnly=true" "orchestrator must run with a read-only rootfs"
 	assert_absent "$orchestrator" "podman.sock:z" "orchestrator must not relabel the host podman socket with :z"
