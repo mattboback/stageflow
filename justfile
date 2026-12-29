@@ -325,10 +325,10 @@ ci:
     done
 
     echo "==> Ensuring pinned quality tools..."
-    {{go}} install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2
-    {{go}} install golang.org/x/vuln/cmd/govulncheck@v1.1.4
-    {{go}} install github.com/zricethezav/gitleaks/v8@v8.30.1
-    export PATH="$({{go}} env GOPATH)/bin:$PATH"
+    GO={{go}} ./devtools/scripts/ensure-go-tool.sh golangci-lint github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2
+    GO={{go}} ./devtools/scripts/ensure-go-tool.sh govulncheck golang.org/x/vuln/cmd/govulncheck@v1.1.4
+    GO={{go}} ./devtools/scripts/ensure-go-tool.sh gitleaks github.com/zricethezav/gitleaks/v8@v8.30.1
+    export PATH="{{repo_root}}/.cache/bin:$({{go}} env GOPATH)/bin:$PATH"
 
     echo "==> Full Git history secrets scan..."
     if [[ "$(git rev-parse --is-shallow-repository)" == "true" ]]; then
@@ -338,8 +338,10 @@ ci:
     gitleaks git --redact --no-banner --log-opts=--all
 
     echo "==> Pre-commit hooks..."
-    python3 -m venv .cache/pre-commit
-    .cache/pre-commit/bin/python -m pip install --disable-pip-version-check 'pre-commit==4.6.0'
+    if [[ ! -x .cache/pre-commit/bin/pre-commit ]] || [[ "$(.cache/pre-commit/bin/pre-commit --version 2>/dev/null || true)" != "pre-commit 4.6.0" ]]; then
+        python3 -m venv .cache/pre-commit
+        .cache/pre-commit/bin/python -m pip install --disable-pip-version-check 'pre-commit==4.6.0'
+    fi
     .cache/pre-commit/bin/pre-commit run --all-files
 
     echo "==> Go build..."
@@ -467,11 +469,13 @@ shell-tests:
     bash devtools/scripts/tests/build-images.test.sh
     bash devtools/scripts/tests/demo-fixture.test.sh
     bash devtools/scripts/tests/dev-onboarding.test.sh
+    bash devtools/scripts/tests/ensure-go-tool.test.sh
     bash devtools/scripts/tests/quadlet-install.test.sh
     bash devtools/scripts/tests/markdown-links.test.sh
     bash devtools/scripts/tests/secrets-gate.test.sh
     node --test devtools/scripts/tests/check-knip.test.mjs
     bash qa/e2e/scan-helpers.test.sh
+    bash qa/e2e/fixtures-offline.test.sh
 
 [group('quality'), doc('Verify sanitized backups with local PostgreSQL server/client tools on PATH')]
 backup-tests:
@@ -486,8 +490,8 @@ backup-tests:
 dead-code:
     #!/usr/bin/env bash
     set -euo pipefail
-    {{go}} install golang.org/x/tools/cmd/deadcode@v0.47.0
-    export PATH="$({{go}} env GOPATH)/bin:$PATH"
+    GO={{go}} ./devtools/scripts/ensure-go-tool.sh deadcode golang.org/x/tools/cmd/deadcode@v0.47.0
+    export PATH="{{repo_root}}/.cache/bin:$({{go}} env GOPATH)/bin:$PATH"
     node devtools/scripts/check-knip.mjs
     ./devtools/scripts/check-go-deadcode.py --self-test
     ./devtools/scripts/check-go-deadcode.py

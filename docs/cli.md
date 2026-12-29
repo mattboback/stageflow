@@ -35,6 +35,7 @@ The repository ships a composite action. Deploy a public preview first, then com
 ```yaml
 - uses: actions/checkout@v7
 # Deploy a public preview using your hosting provider before this step.
+# Pin to a release tag or commit SHA from https://github.com/mattboback/stageflow/releases.
 - uses: mattboback/stageflow@v1.0.1
   with:
     baseline: qa/stageflow-baseline.json
@@ -58,7 +59,7 @@ Set `STAGEFLOW_API_URL` for a self-hosted API. `STAGEFLOW_API_KEY` is optional f
 | `stageflow auth capture`                                  | Capture Playwright storage state for an authenticated scan |
 | `stageflow completion <shell>`                            | Shell completion for bash, zsh, fish or PowerShell         |
 
-Use `stageflow --help` and `stageflow <command> --help` for exact flags. Exit codes are stable: `0` passes the selected gates, `1` means a finding or regression tripped a gate, and `2` means an error or incomplete scanner coverage. Reports with partial coverage always exit `2` unless the comparison explicitly allows partial coverage.
+Use `stageflow --help` and `stageflow <command> --help` for exact flags. Useful output and gating flags include `--format` (`text`, `markdown`, `json`, `sarif` on `scan`/`report`), `--gate-policy` (`raw` or `actionable`), `--scanner`, `--category`, `--severity`, `--page`, `--no-color`, and `--allow-partial`. Exit codes are stable: `0` passes the selected gates, `1` means a finding or regression tripped a gate, and `2` means an error or incomplete scanner coverage. Reports with partial coverage exit `2` on `scan`, `report`, and `diff` unless `--allow-partial` is passed.
 
 ## Authenticated scans
 

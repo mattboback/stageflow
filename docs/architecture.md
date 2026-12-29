@@ -18,7 +18,7 @@ StageFlow separates intake, durable job coordination and browser execution. The 
 | `libs/contracts`             | JSON Schemas with committed Go and TypeScript types, checked for drift in CI                                                       |
 | `clients/web`, `clients/cli` | The React Router app and the Go CLI                                                                                                |
 
-A job moves through `PENDING → EXTRACTING → READY_TO_SCAN → SCANNING → COMPLETING → DONE`, with `FAILED` reachable from any active state. URL jobs skip extraction. PostgreSQL holds the queue, job state and scanner attempts; the artifact volume holds private inputs, the extracted site, screenshots and the unified report. Only one job runs at a time and five may wait.
+A job moves through `PENDING → EXTRACTING → READY_TO_SCAN → SCANNING → COMPLETING → DONE`, with `FAILED` reachable from any active state. URL jobs skip extraction. PostgreSQL holds the queue, job state and scanner attempts; the artifact volume holds private inputs, the extracted site, screenshots and the unified report. The orchestrator admits jobs concurrently within `ORCHESTRATOR_MEMORY_BUDGET_MB` (default `10,240 MiB`), and up to five jobs may wait in the pending queue.
 
 `UnifiedReportV2` is one document per job: metadata, a summary with an optional 0–100 score, per-scanner status, per-page summaries with screenshot overlays, issues and structured errors. Each issue ID is a hash of its rule, page and element, so the same violation keeps its ID across runs for baselines and regression detection. JSON Schema files under `libs/contracts/` are the source of truth; `just generate-contracts` regenerates the committed types and CI fails on drift.
 

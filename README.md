@@ -37,6 +37,19 @@ stageflow scan https://example.com
 
 The CLI uses the hosted API by default. See the [CLI guide](docs/cli.md) for baseline comparisons, saved projects, exit codes and the composite GitHub Action.
 
+## Reviewing technical SEO
+
+Open **SEO & Previews** to compare URLs, filter coverage, and export the current
+table as CSV. Expand a priority group to see a suggested fix and open the
+affected URLs for evidence. When a comparison is available, new findings are
+marked in the list. Existing reports still open, with unknown values where a
+scanner did not record evidence.
+
+Googlebot crawl permission, page indexing directives and sitemap membership
+are separate signals. They cannot confirm actual search indexing. Account URLs
+with indexing restrictions and related metadata findings appear under
+**Review separately**. This grouping leaves scores and release gates unchanged.
+
 ## Architecture
 
 The stack combines a **Go API and orchestrator**, a **Node.js/TypeScript scanner runtime with Playwright**, a **React Router web client**, and a **PostgreSQL job queue**. Rootless Podman isolates each scan.

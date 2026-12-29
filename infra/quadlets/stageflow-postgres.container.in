@@ -5,7 +5,6 @@ Wants=network-online.target
 After=network-online.target
 
 [Service]
-EnvironmentFile=@APP_ENV_FILE@
 Restart=always
 RestartSec=2s
 TimeoutStartSec=900
@@ -13,9 +12,11 @@ MemoryMax=768M
 
 [Container]
 Image=docker.io/library/postgres:17-alpine
-EnvironmentFile=@APP_ENV_FILE@
+EnvironmentFile=@POSTGRES_ENV_FILE@
 Pod=stageflow.pod
 NoNewPrivileges=true
+DropCapability=ALL
+AddCapability=CHOWN DAC_OVERRIDE FOWNER SETGID SETUID
 Volume=stageflow_postgres_v2_data:/var/lib/postgresql/data
 HealthCmd=/bin/sh -c 'pg_isready -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" || exit 1'
 HealthInterval=10s

@@ -33,6 +33,11 @@ stageflow scan https://app.example.com/profile --auth-state ./auth/state.json
 
 Capture files are written with mode `0600`. Storage state is mounted only into the scanners that need it and is deleted when the job ends. Credential values stay in the live job row until terminal cleanup, which scrubs them from job and scanner errors. Public provenance, reports and screenshots of sensitive controls are redacted. A failed login becomes a critical `auth-hydration-failed` finding instead of a silent logged-out scan. Never submit a production or reused credential to the hosted demo; use a controlled self-hosted deployment and a throwaway test account.
 
-## Development dependency audit exception
+## Dependency audit exceptions
 
-The web and scanner development tools use `picomatch` for file matching. Both dependency audits exempt GHSA-fc5q-39xc-vjpf while an upstream fix is pending. CI installs each production dependency tree from its frozen lockfile and fails if either contains `picomatch`. Remove the exception and its check once both full audits pass with patched dependencies. [GitHub advisory](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)
+Two transitive dependencies are currently exempted in `just ci` while upstream upgrades are pending:
+
+- **`picomatch` (`GHSA-fc5q-39xc-vjpf`)** — development-only: used by web and scanner development tooling ([GitHub advisory](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)). `devtools/scripts/check-production-dependencies.sh` installs each production dependency tree from its frozen lockfile and fails if either ships `picomatch`.
+- **`@opentelemetry/core` (`GHSA-8988-4f7v-96qf`)** — transitive dependency of `lighthouse` (via `@sentry/node` in `services/scanner-runner`, [GitHub advisory](https://github.com/advisories/GHSA-8988-4f7v-96qf)). The advisory affects W3C Baggage propagation in OpenTelemetry servers; StageFlow's scanner containers run isolated single-job scans and do not initialize Sentry/OpenTelemetry or parse inbound W3C Baggage headers.
+
+Remove each exception (and the `picomatch` production-tree guard) once full audits pass with patched dependencies.

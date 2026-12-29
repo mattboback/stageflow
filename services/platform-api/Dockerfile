@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM docker.io/library/golang:1.26.11 AS builder
+FROM docker.io/library/golang:1.26.11-bookworm AS builder
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
 WORKDIR /src
@@ -21,7 +21,7 @@ COPY services/platform-api ./services/platform-api
 RUN --mount=type=cache,target=/go/pkg/mod,sharing=locked \
     --mount=type=cache,target=/root/.cache/go-build,sharing=locked \
     mkdir -p /go/pkg/mod /root/.cache/go-build && \
-    CGO_ENABLED=1 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
+    CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
     go build -ldflags="-s -w" -o /out/platform-api ./services/platform-api/cmd/server && \
     CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
     go build -ldflags="-s -w" -o /out/platform-api-healthcheck ./services/platform-api/cmd/healthcheck

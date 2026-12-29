@@ -7,15 +7,13 @@
 # which then picks the `bun` export condition for react-dom/server and resolves
 # to server.bun.js, which does not export renderToPipeableStream and breaks the
 # react-router SSR/prerender pass.
-FROM docker.io/library/node:24-bookworm-slim AS builder
+FROM docker.io/oven/bun:1.3.8@sha256:371d30538b69303ced927bb5915697ac7e2fa8cb409ee332c66009de64de5aa3 AS bun-bin
+
+FROM docker.io/library/node:24.18.0-bookworm-slim AS builder
 WORKDIR /app
 
-# Install bun for the frozen-lockfile install (bun.lock is bun-specific)
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl unzip \
-    && curl -fsSL https://bun.sh/install | bash -s "bun-v1.3.8" \
-    && ln -s /root/.bun/bin/bun /usr/local/bin/bun \
-    && rm -rf /var/lib/apt/lists/*
+# Copy bun from a digest-pinned image stage (no curl|bash installer)
+COPY --from=bun-bin /usr/local/bin/bun /usr/local/bin/bun
 
 # Copy package files first for better caching
 COPY clients/web/package.json clients/web/bun.lock ./
@@ -55,17 +53,32 @@ RUN node ./node_modules/.bin/vite build --config vite.offline.config.ts \
 # Stage 2: Production server
 FROM docker.io/library/nginx:1.29-alpine AS runner
 
-# Pull in security upgrades
-RUN apk upgrade --no-cache
-
-# Remove default nginx content and config
-RUN rm -rf /usr/share/nginx/html/* /etc/nginx/conf.d/default.conf
+# Pull in security upgrades and configure non-root nginx (uid/gid 101) to keep
+# all runtime PID and temp files under /tmp so the root filesystem stays read-only.
+RUN apk upgrade --no-cache \
+    && rm -rf /usr/share/nginx/html/* /etc/nginx/conf.d/default.conf \
+    && awk ' \
+        /^[[:space:]]*user[[:space:]]+/ { next } \
+        /^[[:space:]]*pid[[:space:]]+/ { print "pid        /tmp/nginx.pid;"; next } \
+        { print } \
+        /^[[:space:]]*http[[:space:]]*\{/ { \
+            print "    client_body_temp_path /tmp/client_temp;"; \
+            print "    proxy_temp_path       /tmp/proxy_temp;"; \
+            print "    fastcgi_temp_path     /tmp/fastcgi_temp;"; \
+            print "    uwsgi_temp_path       /tmp/uwsgi_temp;"; \
+            print "    scgi_temp_path        /tmp/scgi_temp;"; \
+        } \
+    ' /etc/nginx/nginx.conf > /tmp/nginx.conf \
+    && mv /tmp/nginx.conf /etc/nginx/nginx.conf \
+    && chown -R 101:101 /var/cache/nginx /var/log/nginx /etc/nginx/conf.d /usr/share/nginx/html
 
 # Copy the repo-owned nginx config
-COPY clients/web/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --chown=101:101 clients/web/nginx.conf /etc/nginx/conf.d/default.conf
 
 # Copy built assets from builder (React Router SPA output)
-COPY --from=builder /app/build/client /usr/share/nginx/html
+COPY --from=builder --chown=101:101 /app/build/client /usr/share/nginx/html
+
+USER 101:101
 
 # Expose port
 EXPOSE 3020
@@ -74,5 +87,6 @@ EXPOSE 3020
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
     CMD wget --no-verbose --tries=1 --spider http://127.0.0.1:3020/ || exit 1
 
-# Start nginx
-CMD ["nginx", "-g", "daemon off;"]
+# Bypass /docker-entrypoint.sh scripts that try to modify /etc/nginx on read-only rootfs.
+ENTRYPOINT ["nginx"]
+CMD ["-g", "daemon off;"]

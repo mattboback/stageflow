@@ -1,4 +1,10 @@
 #!/usr/bin/env bash
+# Live full-stack ZIP scan-and-diff golden check (requires a running StageFlow
+# stack with Podman job images). The committed goldens under
+# qa/fixtures/scan-diff-golden/ stay at the last live-captured axe run (v2.2.0)
+# until explicitly refreshed with `UPDATE_GOLDENS=1 just scan-diff-golden`.
+# Fast offline schema validation and v2.3.0 multi-scanner diff checks live in
+# qa/e2e/fixtures-offline.test.sh (run via `just shell-tests`).
 set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

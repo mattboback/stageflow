@@ -1,27 +1,30 @@
 # Wave 3 Plan: Deeper SEO Suite, Full-Site Utility (100+ Pages) & Behavioral Test Expansion
 
+> [!NOTE]
+> **Historical design plan.** Pillar 1 (the `content-seo` scanner and Wave 3 SEO/link rules), Pillar 2 capacity increases (`100` hosted / `250` self-hosted pages), and Pillar 3 behavioral tests were implemented; several planned CLI power-user flags mentioned below (`--sitemap`, `--max-pages`, `--include`/`--exclude`, `-o`/`--output`, `--baseline`, `--format ai-prompt`, `stageflow.yaml`) remain unimplemented. See [docs/cli.md](../cli.md) for the live CLI surface.
+
 [Overview](../../README.md) · [Wave 1 & 2 Plan](reports-speed-seo-plan.md) · [Architecture](../architecture.md) · [CLI](../cli.md)
 
-## Empirical Baseline: Complete 38-Page Audit of `https://www.mnbsecurity.com`
+## Empirical Baseline: Complete 38-Page Audit of an Example Site (`https://www.example-site.example`)
 
-Scanning all **38 URLs** from `https://www.mnbsecurity.com/sitemap.xml` across all 8 active scanners (`03d41ae7-8b94-4779-86b0-674d85fa400f` for pages `1–25` + `5e0b9ec6-003b-434c-9667-00f77745d9e8` for `/` + pages `26–38`, **6,985 checks passed**) surfaced both actionable site findings and concrete StageFlow engine upgrades:
+Scanning all **38 URLs** from `https://www.example-site.example/sitemap.xml` across all 8 active scanners (two batched runs covering pages `1–25` and `/` + pages `26–38`, **6,985 checks passed**) surfaced both actionable site findings and concrete StageFlow engine upgrades:
 
-### A. Full-Site Findings on `mnbsecurity.com` (All 38 Pages)
-- **Core Web Vitals (`lighthouse`)**: All 38 pages pass in the **Good** tier (`LCP 124–386 ms`, slowest `/brands/lenels2-mercury` at `386 ms`; `CLS 0.00` on 37/38 pages and `0.0038` on `/services`; `TBT 0–13.5 ms`; `TTFB 30–255 ms`).
+### A. Full-Site Findings on the 38-Page Dogfood Site
+- **Core Web Vitals (`lighthouse`)**: All 38 pages pass in the **Good** tier (`LCP 124–386 ms`, slowest `/brands/partner-a` at `386 ms`; `CLS 0.00` on 37/38 pages and `0.0038` on `/services`; `TBT 0–13.5 ms`; `TTFB 30–255 ms`).
 - **SERP Meta Description Pixel Overflow (`marketing-seo`)**: **35 of 38 pages** render at `921.5px–1,022.5px` in `14px Arial` (exceeding Google's `920px` desktop snippet budget), even though 37/38 pass naive `<= 160`-char checks.
-- **Boilerplate Social Card Reuse (`marketing-seo`)**: **10 landing pages** (`/services/fiber-optics`, `/services/fire-alarm`, `/industries`, `/work`, `/about`, `/partners`, `/subcontractors`, `/quote`, `/faq`, `/privacy`) reuse generic `mnb-social-card.png` despite pages like `/services/fiber-optics`, `/about`, and `/partners` having unique field photos.
+- **Boilerplate Social Card Reuse (`marketing-seo`)**: **10 landing pages** (`/services/fiber-optics`, `/services/fire-alarm`, `/industries`, `/work`, `/about`, `/partners`, `/subcontractors`, `/quote`, `/faq`, `/privacy`) reuse generic `site-social-card.png` despite pages like `/services/fiber-optics`, `/about`, and `/partners` having unique field photos.
 - **Slug ↔ `<title>` / `<h1>` / Intro Alignment (`marketing-seo` & `seo`)**: **13 pages** omit primary slug keywords from `<title>`/`<h1>`/opening copy (`/services/video-surveillance`, `/industries/automotive`, `/industries/industrial-logistics`, `/industries/multi-residential`, `/partners`, `/industries`, `/services`, `/work`), `/privacy` has a 29-char `<title>`, and `/services/gate-barrier-systems` has a 62-char `<title>`.
-- **Schema.org / Rich Results (`schema-seo`)**: Shared layout `LocalBusiness` omits `streetAddress`/`postalCode`, `priceRange`, and `sameAs`; uses `"(647) 995-4215"` instead of E.164 `"+1-647-995-4215"`; and nested `hasOfferCatalog` `Service` items omit `description`, `provider`, and `areaServed`.
+- **Schema.org / Rich Results (`schema-seo`)**: Shared layout `LocalBusiness` omits `streetAddress`/`postalCode`, `priceRange`, and `sameAs`; uses `"(555) 010-0199"` instead of E.164 `"+1-555-010-0199"`; and nested `hasOfferCatalog` `Service` items omit `description`, `provider`, and `areaServed`.
 - **Origin Redirects, Sitemap & `llms.txt` Hygiene**:
-  - `http://mnbsecurity.com/` takes **2 redirect hops** (`http://mnbsecurity.com/` → `308 https://mnbsecurity.com/` → `308 https://www.mnbsecurity.com/`) instead of 1 direct hop.
+  - `http://example-site.example/` takes **2 redirect hops** (`http://example-site.example/` → `308 https://example-site.example/` → `308 https://www.example-site.example/`) instead of 1 direct hop.
   - `sitemap.xml` uses uniform build-stamped `<lastmod>2026-12-02</lastmod>` + `<priority>` across all 38 `<url>` entries.
-  - `llms.txt` links to `https://www.mnbsecurity.com/quote#for=service` and `/sitemap.xml` while omitting `/privacy`.
-- **CSP & Asset Delivery (`lighthouse`)**: `errors-in-console` on **all 38 pages** (Cloudflare `beacon.min.js` blocked by `script-src 'self'`), `image-delivery-insight` on **29/38 pages**, and `forced-reflow-insight` on `/services/alarm-systems`.
+  - `llms.txt` links to `https://www.example-site.example/quote#for=service` and `/sitemap.xml` while omitting `/privacy`.
+- **CSP & Asset Delivery (`lighthouse`)**: `errors-in-console` on **all 38 pages** (analytics script blocked by `script-src 'self'`), `image-delivery-insight` on **29/38 pages**, and `forced-reflow-insight` on `/services/alarm-systems`.
 
 ### B. StageFlow Engine Friction Discovered During the 38-Page Dogfood Run
 1. **25-Page Hosted Cap Split the Site in Two**: `PLATFORM_API_MAX_PAGES=25` in [`infra/quadlets/stageflow-platform-api.container.in`](../../infra/quadlets/stageflow-platform-api.container.in) + `MAX_SCAN_PAGES = 25` in [`clients/web/app/lib/scan-policy.ts`](../../clients/web/app/lib/scan-policy.ts) cut off 13 critical pages (`/about`, `/quote`, `/faq`, `/partners`, `/subcontractors`, `/privacy`, and 7 `/brands/*` pages).
 2. **False `auth-wall-detected` × 7 Scanners on `/subcontractors`**: `/subcontractors` is an `86 KB` public onboarding landing page containing a trade-roster signup form (`autocomplete="new-password"`, `contactName`, `companyName`, `phone`) with `final_url === requested_url`, yet [`services/scanner-runner/src/core/auth-wall.ts`](../../services/scanner-runner/src/core/auth-wall.ts) treated `<input type="password">` as a login wall and emitted 7 duplicate `auth-wall-detected` issues across all 7 DOM scanners.
-3. **Global Layout `@id` Schema Multiplication**: Because `LocalBusiness` (`@id: "https://www.mnbsecurity.com/#business"`) is in the shared `<head>` layout, 5 missing properties spawned `5 × 38 = 190` findings instead of rolling up identical site-wide `@id` entities (`scope: "origin"`).
+3. **Global Layout `@id` Schema Multiplication**: Because `LocalBusiness` (`@id: "https://www.example-site.example/#business"`) is in the shared `<head>` layout, 5 missing properties spawned `5 × 38 = 190` findings instead of rolling up identical site-wide `@id` entities (`scope: "origin"`).
 4. **CLI `--format json` Silently Truncated at `DefaultMaxIssues = 200`**: Dropped issues `#201–#448` on Batch 1 and causes `stageflow diff` to reject the saved baseline unless `--max-issues 0` is manually passed.
 5. **Precision Gaps**: `apple-touch-icon.png` appeared in `candidatePageImages`, `/faq` didn't match `"Frequently asked questions"`, `seo-title-length`/`seo-description-length` weren't suppressed when `marketing-seo` pixel checks ran, [`clients/web/app/components/report/SeoPreviewPanel.tsx`](../../clients/web/app/components/report/SeoPreviewPanel.tsx) checked only Lighthouse's `robots-txt` ID, [`clients/web/app/offline/OfflineAudit.tsx`](../../clients/web/app/offline/OfflineAudit.tsx) omitted `sourceUrlMode="label"`, and [`services/scanner-runner/src/core/dom-suite-runner.ts`](../../services/scanner-runner/src/core/dom-suite-runner.ts) blocked `image` loading whenever `axe` was omitted.
 

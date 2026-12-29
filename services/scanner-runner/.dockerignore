@@ -1,26 +1,42 @@
+# Ignore file for services/scanner-runner/Dockerfile (built with repo root context).
+
 # Git
 .git
 .gitignore
 
-# Node
-node_modules
+# Unrelated workspaces and repo directories
+clients/
+qa/
+infra/
+devtools/
+internal/
+assets/
+services/platform-api/
+services/orchestrator/
+services/archive-extractor/
+
+# Node dependencies and logs
+**/node_modules
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+pnpm-debug.log*
 
 # Build output (will be rebuilt)
-dist
+**/dist
+**/build
+**/.react-router
 *.tsbuildinfo
 
-# Tests
-tests
-testdata
-*.test.ts
-__tests__
-coverage
-.nyc_output
-playwright-report
-test-results
+# Tests and coverage
+**/tests
+**/testdata
+**/*.test.ts
+**/*.test.tsx
+**/__tests__
+**/coverage
+**/playwright-report
+**/test-results
 
 # IDE
 .vscode
@@ -30,18 +46,20 @@ test-results
 
 # Documentation
 *.md
-docs
+docs/
 
-# Config
+# Local config and tooling state
 .env
 .env.*
 *.local
+.*/**
+.local
 .cache
 artifacts
 output
 .patchright-cli
 .playwright-cli
-eslint.config.*
+**/eslint.config.*
 
 # OS files
 .DS_Store

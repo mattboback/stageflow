@@ -14,7 +14,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: actions/setup-go@v7
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
         go-version-file: ${{ github.action_path }}/go.mod
         cache: false
@@ -26,15 +26,27 @@ runs:
         STAGEFLOW_PROFILE: ${{ inputs.profile }}
       run: |
         set -euo pipefail
+        if [[ "$STAGEFLOW_PROFILE" != "production" && "$STAGEFLOW_PROFILE" != "staging" ]]; then
+          echo "Invalid profile '$STAGEFLOW_PROFILE': expected production or staging." >&2
+          exit 2
+        fi
         cli="$(mktemp "$RUNNER_TEMP/stageflow-cli.XXXXXX")"
         current="$(mktemp "$RUNNER_TEMP/stageflow-current.XXXXXX.json")"
         trap 'rm -f "$cli" "$current"' EXIT
-        go build -C "$GITHUB_ACTION_PATH" -o "$cli" ./clients/cli/cmd/stageflow
+        CGO_ENABLED=0 go build -C "$GITHUB_ACTION_PATH" -o "$cli" ./clients/cli/cmd/stageflow
         scan_status=0
-        "$cli" scan "$STAGEFLOW_TARGET" --profile "$STAGEFLOW_PROFILE" --format json --max-issues 0 > "$current" || scan_status=$?
+        "$cli" scan --profile "$STAGEFLOW_PROFILE" --format json --max-issues 0 -- "$STAGEFLOW_TARGET" > "$current" || scan_status=$?
         if [[ ! -s "$current" ]]; then
           printf '## StageFlow\n\nScan failed before a report was available. See the step logs.\n' >> "$GITHUB_STEP_SUMMARY"
           if (( scan_status == 0 )); then scan_status=2; fi
           exit "$scan_status"
         fi
-        "$cli" diff "$STAGEFLOW_BASELINE" "$current" --fail-on-new=any --format markdown >> "$GITHUB_STEP_SUMMARY"
+        if (( scan_status == 2 )); then
+          printf '## StageFlow\n\nScan completed with incomplete scanner coverage (exit 2). See the step logs.\n' >> "$GITHUB_STEP_SUMMARY"
+          exit 2
+        fi
+        if (( scan_status != 0 )); then
+          printf '## StageFlow\n\nScan exited with unexpected status %d. See the step logs.\n' "$scan_status" >> "$GITHUB_STEP_SUMMARY"
+          exit "$scan_status"
+        fi
+        "$cli" diff --fail-on-new=any --format markdown -- "$STAGEFLOW_BASELINE" "$current" >> "$GITHUB_STEP_SUMMARY"

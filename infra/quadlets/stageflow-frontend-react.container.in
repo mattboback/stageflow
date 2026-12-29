@@ -14,11 +14,12 @@ MemoryMax=128M
 [Container]
 Image=localhost/stageflow/frontend-react:@IMAGE_TAG@
 Pod=stageflow.pod
+User=101
+Group=101
 NoNewPrivileges=true
+DropCapability=ALL
 ReadOnly=true
-Tmpfs=/tmp:rw,noexec,nosuid,nodev,size=64m
-Tmpfs=/var/cache/nginx:rw,noexec,nosuid,nodev,size=32m
-Tmpfs=/var/run:rw,noexec,nosuid,nodev,size=8m
+Tmpfs=/tmp:rw,noexec,nosuid,nodev,mode=1777,size=64m
 HealthCmd=/bin/sh -c 'wget -q --spider http://127.0.0.1:3020/ || exit 1'
 HealthInterval=30s
 HealthTimeout=5s

@@ -6,7 +6,6 @@ After=network-online.target stageflow-postgres.service stageflow-jobs-network.se
 Requires=stageflow-postgres.service stageflow-jobs-network.service
 
 [Service]
-EnvironmentFile=@APP_ENV_FILE@
 Restart=always
 RestartSec=2s
 TimeoutStartSec=900
@@ -17,12 +16,15 @@ Image=localhost/stageflow/orchestrator:@IMAGE_TAG@
 Volume=stageflow_data:/data
 User=0
 Group=0
-EnvironmentFile=@APP_ENV_FILE@
+EnvironmentFile=@ORCHESTRATOR_ENV_FILE@
 Pod=stageflow.pod
 NoNewPrivileges=true
+DropCapability=ALL
+AddCapability=CHOWN DAC_OVERRIDE FOWNER
+ReadOnly=true
 Tmpfs=/tmp:rw,noexec,nosuid,nodev,size=64m
 SecurityLabelDisable=true
-Volume=%t/podman/podman.sock:/run/user/1000/podman/podman.sock:z
+Volume=%t/podman/podman.sock:/run/user/1000/podman/podman.sock
 Environment=PODMAN_SOCKET=/run/user/1000/podman/podman.sock
 Environment=EXTRACTION_IMAGE=localhost/stageflow/extractor:@IMAGE_TAG@
 Environment=SCANNER_IMAGE=localhost/stageflow/scanner-runner:@IMAGE_TAG@

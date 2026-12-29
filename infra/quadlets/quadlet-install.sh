@@ -13,6 +13,9 @@ SKIP_STAGEFLOW_TARGET_BACKUP="${SKIP_STAGEFLOW_TARGET_BACKUP:-0}"
 
 ENV_FILE="${ENV_FILE:-${XDG_CONFIG_HOME:-${HOME}/.config}/stageflow/production.env}"
 APP_ENV_FILE="${APP_ENV_FILE:-${ENV_FILE}}"
+POSTGRES_ENV_FILE="${POSTGRES_ENV_FILE:-${APP_ENV_FILE}}"
+API_ENV_FILE="${API_ENV_FILE:-${APP_ENV_FILE}}"
+ORCHESTRATOR_ENV_FILE="${ORCHESTRATOR_ENV_FILE:-${APP_ENV_FILE}}"
 NETWORK_NAME="${STAGEFLOW_NETWORK_NAME:-${NETWORK_NAME:-stageflow_net}}"
 JOBS_NETWORK_NAME="${STAGEFLOW_JOBS_NETWORK_NAME:-stageflow_jobs}"
 
@@ -30,15 +33,12 @@ if [[ ! "${IMAGE_TAG}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
   exit 1
 fi
 
-if [[ ! -f "${ENV_FILE}" ]]; then
-  echo "quadlet-install: missing env file: ${ENV_FILE}" >&2
-  exit 1
-fi
-
-if [[ ! -f "${APP_ENV_FILE}" ]]; then
-  echo "quadlet-install: missing app env file: ${APP_ENV_FILE}" >&2
-  exit 1
-fi
+for required_env_file in "${POSTGRES_ENV_FILE}" "${API_ENV_FILE}" "${ORCHESTRATOR_ENV_FILE}"; do
+  if [[ ! -f "${required_env_file}" ]]; then
+    echo "quadlet-install: missing env file: ${required_env_file}" >&2
+    exit 1
+  fi
+done
 
 mkdir -p "${OUTPUT_DIR}"
 
@@ -67,10 +67,74 @@ escape_sed() {
   printf '%s' "$1" | sed -e 's/[&|]/\\&/g'
 }
 
+read_env_value() {
+  local file="$1"
+  local target_key="$2"
+  local line key value found="" found_any=0
+
+  [[ -f "$file" ]] || return 1
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+    if [[ "$line" =~ ^[[:space:]]*export[[:space:]]+(.*)$ ]]; then
+      line="${BASH_REMATCH[1]}"
+    fi
+    [[ "$line" == *=* ]] || continue
+    key="${line%%=*}"
+    value="${line#*=}"
+    key="${key#"${key%%[![:space:]]*}"}"
+    key="${key%"${key##*[![:space:]]}"}"
+    [[ "$key" == "$target_key" ]] || continue
+    if [[ ${#value} -ge 2 ]]; then
+      if [[ "$value" == \"*\" && "$value" == *\" ]]; then
+        value="${value:1:${#value}-2}"
+      elif [[ "$value" == \'*\' && "$value" == *\' ]]; then
+        value="${value:1:${#value}-2}"
+      fi
+    fi
+    found="$value"
+    found_any=1
+  done < "$file"
+
+  (( found_any == 1 )) || return 1
+  printf '%s' "$found"
+}
+
+resolve_api_policy() {
+  local key="$1"
+  local default_value="$2"
+  local value
+
+  if [[ -v "$key" && -n "${!key}" ]]; then
+    printf '%s' "${!key}"
+    return 0
+  fi
+  if value="$(read_env_value "${API_ENV_FILE}" "$key")" && [[ -n "$value" ]]; then
+    printf '%s' "$value"
+    return 0
+  fi
+  if [[ "${APP_ENV_FILE}" != "${API_ENV_FILE}" ]] && \
+     value="$(read_env_value "${APP_ENV_FILE}" "$key")" && [[ -n "$value" ]]; then
+    printf '%s' "$value"
+    return 0
+  fi
+  printf '%s' "$default_value"
+}
+
+PLATFORM_API_ALLOW_PRIVATE_TARGETS_VAL="$(resolve_api_policy PLATFORM_API_ALLOW_PRIVATE_TARGETS false)"
+PLATFORM_API_MAX_PAGES_VAL="$(resolve_api_policy PLATFORM_API_MAX_PAGES 100)"
+PLATFORM_API_ZIP_UPLOAD_ENABLED_VAL="$(resolve_api_policy PLATFORM_API_ZIP_UPLOAD_ENABLED false)"
+
 APP_ENV_FILE_ESC="$(escape_sed "${APP_ENV_FILE}")"
+POSTGRES_ENV_FILE_ESC="$(escape_sed "${POSTGRES_ENV_FILE}")"
+API_ENV_FILE_ESC="$(escape_sed "${API_ENV_FILE}")"
+ORCHESTRATOR_ENV_FILE_ESC="$(escape_sed "${ORCHESTRATOR_ENV_FILE}")"
 NETWORK_NAME_ESC="$(escape_sed "${NETWORK_NAME}")"
 JOBS_NETWORK_NAME_ESC="$(escape_sed "${JOBS_NETWORK_NAME}")"
 IMAGE_TAG_ESC="$(escape_sed "${IMAGE_TAG}")"
+PLATFORM_API_ALLOW_PRIVATE_TARGETS_ESC="$(escape_sed "${PLATFORM_API_ALLOW_PRIVATE_TARGETS_VAL}")"
+PLATFORM_API_MAX_PAGES_ESC="$(escape_sed "${PLATFORM_API_MAX_PAGES_VAL}")"
+PLATFORM_API_ZIP_UPLOAD_ENABLED_ESC="$(escape_sed "${PLATFORM_API_ZIP_UPLOAD_ENABLED_VAL}")"
 
 for template in "${TEMPLATE_DIR}"/*.in; do
   filename="$(basename "${template}")"
@@ -78,9 +142,15 @@ for template in "${TEMPLATE_DIR}"/*.in; do
   output_path="${OUTPUT_DIR}/${filename%.in}"
   sed \
     -e "s|@APP_ENV_FILE@|${APP_ENV_FILE_ESC}|g" \
+    -e "s|@POSTGRES_ENV_FILE@|${POSTGRES_ENV_FILE_ESC}|g" \
+    -e "s|@API_ENV_FILE@|${API_ENV_FILE_ESC}|g" \
+    -e "s|@ORCHESTRATOR_ENV_FILE@|${ORCHESTRATOR_ENV_FILE_ESC}|g" \
     -e "s|@NETWORK_NAME@|${NETWORK_NAME_ESC}|g" \
     -e "s|@JOBS_NETWORK_NAME@|${JOBS_NETWORK_NAME_ESC}|g" \
     -e "s|@IMAGE_TAG@|${IMAGE_TAG_ESC}|g" \
+    -e "s|@PLATFORM_API_ALLOW_PRIVATE_TARGETS@|${PLATFORM_API_ALLOW_PRIVATE_TARGETS_ESC}|g" \
+    -e "s|@PLATFORM_API_MAX_PAGES@|${PLATFORM_API_MAX_PAGES_ESC}|g" \
+    -e "s|@PLATFORM_API_ZIP_UPLOAD_ENABLED@|${PLATFORM_API_ZIP_UPLOAD_ENABLED_ESC}|g" \
     "${template}" > "${output_path}"
   echo "Installed ${output_path}"
 done

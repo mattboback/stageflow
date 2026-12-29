@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM docker.io/library/golang:1.26.11 AS builder
+FROM docker.io/library/golang:1.26.11-bookworm AS builder
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
 WORKDIR /src
@@ -21,7 +21,7 @@ COPY services/orchestrator ./services/orchestrator
 RUN --mount=type=cache,target=/go/pkg/mod,sharing=locked \
     --mount=type=cache,target=/root/.cache/go-build,sharing=locked \
     mkdir -p /go/pkg/mod /root/.cache/go-build && \
-    CGO_ENABLED=1 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
+    CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
     go build -ldflags="-s -w" -o /out/orchestrator ./services/orchestrator/cmd/orchestrator && \
     CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
     go build -ldflags="-s -w" -o /out/orchestrator-healthcheck ./services/orchestrator/cmd/healthcheck

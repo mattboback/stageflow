@@ -33,6 +33,14 @@ services:
           memory: 128M
     restart: unless-stopped
     init: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
     security_opt:
       - no-new-privileges:true
     networks:
@@ -87,6 +95,8 @@ services:
     stop_grace_period: 30s
     restart: unless-stopped
     init: true
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
     networks:
@@ -106,15 +116,25 @@ services:
     image: localhost/stageflow/orchestrator:${IMAGE_TAG:-latest}
     # Rootless container root maps to the host socket owner.
     user: "0:0"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
     security_opt:
-      # label=disable is required so the container can access the relabeled
-      # rootless Podman socket; SELinux confinement cannot be scoped per-mount in
-      # compose. Self-hosters on a non-SELinux host can drop this line.
+      # label=disable is required so the container can access the rootless
+      # Podman socket without relabeling the host socket; SELinux confinement
+      # cannot be scoped per-mount in compose. Self-hosters on a non-SELinux
+      # host can drop this line.
       - label=disable
       - no-new-privileges:true
     volumes:
       - stageflow_data:/data
-      - ${XDG_RUNTIME_DIR}/podman/podman.sock:/run/podman/podman.sock:z
+      - ${XDG_RUNTIME_DIR}/podman/podman.sock:/run/podman/podman.sock
     environment:
       PODMAN_SOCKET: "/run/podman/podman.sock"
       # Podman control-plane budget. Creating a pod writes the pod record, creates
@@ -173,6 +193,12 @@ services:
         VITE_SITE_URL: ${VITE_SITE_URL:-http://localhost:${FRONTEND_PORT:-3000}}
         VITE_DEPLOYMENT_MODE: ${VITE_DEPLOYMENT_MODE:-self-hosted}
     image: localhost/stageflow/frontend-react:${IMAGE_TAG:-latest}
+    user: "101:101"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=64m
+    cap_drop:
+      - ALL
     healthcheck:
       test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3020/ || exit 1"]
       interval: 30s
