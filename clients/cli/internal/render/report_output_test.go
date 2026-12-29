@@ -670,7 +670,7 @@ func TestRenderUnifiedReport_TerminalGroupingSubScoresAndANSI(t *testing.T) {
 
 	var ansiBuf bytes.Buffer
 
-	_, filters, err := ValidatedIssueSelection(doc, Options{MaxIssues: 10})
+	_, _, filters, err := validatedFilteredIssues(doc, Options{MaxIssues: 10})
 	testsupport.RequireNoErr(t, err)
 	testsupport.RequireNoErr(
 		t,
@@ -991,4 +991,87 @@ func TestRenderUnifiedReport_JSONNotTruncatedByDefaultOver200Issues(t *testing.T
 	if !strings.Contains(textBuf.String(), "Issues: 200 returned (truncated from 250; max=200)") {
 		t.Fatalf("expected human text format to retain DefaultMaxIssues=200:\n%s", textBuf.String())
 	}
+}
+
+func TestRenderUnifiedReport_ActionableFailOnEvaluatedBeforeMaxIssuesTruncation(t *testing.T) {
+	status := apiclient.JobStatus{ID: "job-actionable-trunc", State: apiclient.JobStateDone}
+	doc := testsupport.SampleReport(status.ID)
+
+	seo := "seo"
+	a11y := "accessibility"
+	doc.Assessment = &report.ReportAssessment{
+		Profile:       report.ScanProfileStaging,
+		Actionable:    2,
+		Expected:      1,
+		PolicyVersion: "1.0",
+		DispositionByIssue: map[string]report.FindingDisposition{
+			"seo-expected":   report.FindingDispositionExpected,
+			"seo-actionable": report.FindingDispositionActionable,
+			"a11y-critical":  report.FindingDispositionActionable,
+		},
+	}
+	doc.Issues = []report.IssueDetail{
+		{
+			Id:           "seo-expected",
+			Scanner:      "seo",
+			RuleId:       "seo-noindex",
+			Severity:     report.IssueSeverityCritical,
+			Title:        "Expected staging noindex",
+			Description:  "Noindex directive detected on staging.",
+			Category:     &seo,
+			PageId:       "page-1",
+			PageUrl:      "https://staging.example.com/",
+			ElementCount: 1,
+		},
+		{
+			Id:           "seo-actionable",
+			Scanner:      "seo",
+			RuleId:       "seo-meta-description",
+			Severity:     report.IssueSeverityModerate,
+			Title:        "Missing meta description",
+			Description:  "Page is missing a meta description.",
+			Category:     &seo,
+			PageId:       "page-1",
+			PageUrl:      "https://staging.example.com/",
+			ElementCount: 1,
+		},
+		{
+			Id:           "a11y-critical",
+			Scanner:      "axe",
+			RuleId:       "image-alt",
+			Severity:     report.IssueSeverityCritical,
+			Title:        "Missing alt text",
+			Description:  "Image is missing an alt attribute.",
+			Category:     &a11y,
+			PageId:       "page-1",
+			PageUrl:      "https://staging.example.com/",
+			ElementCount: 1,
+		},
+	}
+
+	var buf bytes.Buffer
+
+	err := UnifiedReport(&buf, "https://stageflow.org/prefix/", status, doc, Options{
+		Format:       FormatJSON,
+		MaxIssues:    1,
+		Categories:   []string{"seo"},
+		GatePolicy:   "actionable",
+		FailSeverity: "moderate",
+	})
+
+	var ece exitcode.Error
+	if !errors.As(err, &ece) || ece.Code != 1 {
+		t.Fatalf("expected exitcode.Error(1) even when truncated to max-issues=1, got %v", err)
+	}
+
+	var payload ReportEnvelope
+	testsupport.RequireNoErr(t, json.Unmarshal(buf.Bytes(), &payload))
+	testsupport.RequireEqual(t, len(payload.Report.Issues), 1, "rendered output still truncated to 1")
+	testsupport.RequireEqual(t, payload.Report.Issues[0].Id, "seo-expected", "highest severity rendered first")
+	testsupport.RequireEqual(
+		t,
+		payload.Links.Job,
+		"https://stageflow.org/prefix/api/v1/jobs/job-actionable-trunc",
+		"job link preserves base path prefix",
+	)
 }

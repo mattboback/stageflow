@@ -35,6 +35,10 @@ func newDiffCmd(root *rootOptions) *cobra.Command {
 		DisableFlagsInUseLine: true,
 		Args:                  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if timeout <= 0 {
+				return exitcode.Error{Code: 2, Err: errors.New("--timeout must be positive")}
+			}
+
 			return runDiffCommand(
 				cmd,
 				root,
@@ -125,7 +129,7 @@ func runDiffCommand(
 		return exitcode.Error{Code: 2, Err: err}
 	}
 
-	d.Regressed = diffrender.IsRegressed(d)
+	d.Regressed = diffrender.IsRegressed(gateResult)
 
 	format, err := root.renderFormat()
 	if err != nil {
@@ -253,6 +257,7 @@ func runLiveDiffScan(
 	req := apiclient.SubmitJobRequest{
 		URLs:                urls,
 		Modules:             diffScanModules(baselineEnv),
+		Screenshot:          true,
 		AllowPrivateTargets: allowPrivateTargets,
 	}
 

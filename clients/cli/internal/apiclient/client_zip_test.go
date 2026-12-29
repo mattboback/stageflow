@@ -2,13 +2,16 @@ package apiclient
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 )
 
 // writeSiteZip creates a single-page ZIP fixture at path for upload tests.
@@ -132,5 +135,44 @@ func TestSubmitZipJobServerError(t *testing.T) {
 	_, err := client.SubmitZipJob(context.Background(), zipPath, nil, false)
 	if err == nil {
 		t.Fatal("expected error on 400 response")
+	}
+}
+
+type closeSignalArchive struct {
+	*bytes.Reader
+	once   sync.Once
+	closed chan struct{}
+}
+
+func (a *closeSignalArchive) Close() error {
+	a.once.Do(func() { close(a.closed) })
+
+	return nil
+}
+
+func TestSubmitZipArchiveRequestErrorClosesPipeWithoutLeaking(t *testing.T) {
+	archive := &closeSignalArchive{
+		Reader: bytes.NewReader([]byte("zipbytes")),
+		closed: make(chan struct{}),
+	}
+
+	client := NewClient("http://stageflow.test", "", nil)
+
+	_, err := client.submitZipArchive(
+		context.Background(),
+		"://invalid-url",
+		archive,
+		"site.zip",
+		[]string{"axe"},
+		true,
+	)
+	if err == nil {
+		t.Fatal("expected request construction error for invalid URL")
+	}
+
+	select {
+	case <-archive.closed:
+	case <-time.After(time.Second):
+		t.Fatal("zipUploadBody goroutine leaked without closing archive after NewRequestWithContext error")
 	}
 }

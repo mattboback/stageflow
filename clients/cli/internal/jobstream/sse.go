@@ -33,6 +33,7 @@ type jobStreamUpdate struct {
 	PagesScanned  *int        `json:"pages_scanned,omitempty"`
 	Violations    *int        `json:"violations,omitempty"`
 	Timing        *scanTiming `json:"timing,omitempty"`
+	Failed        bool        `json:"failed,omitempty"`
 }
 
 type streamState struct {
@@ -69,11 +70,7 @@ func sseJobState(ctx context.Context, c *apiclient.Client, jobID string, out io.
 		return fmt.Errorf("stream failed: %w", err)
 	}
 
-	defer func() {
-		if drainErr := drainAndCloseResponseBody(resp.Body); drainErr != nil {
-			return
-		}
-	}()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("stream failed (%d): %s", resp.StatusCode, http.StatusText(resp.StatusCode))
@@ -82,17 +79,6 @@ func sseJobState(ctx context.Context, c *apiclient.Client, jobID string, out io.
 	reader := bufio.NewReaderSize(resp.Body, 1024*1024)
 
 	return consumeSSEUpdates(ctx, reader, out)
-}
-
-func drainAndCloseResponseBody(body io.ReadCloser) error {
-	_, copyErr := io.Copy(io.Discard, body)
-	closeErr := body.Close()
-
-	if copyErr != nil {
-		return copyErr
-	}
-
-	return closeErr
 }
 
 func readNextSSEEvent(r *bufio.Reader) (eventType, data string, err error) {
@@ -163,9 +149,45 @@ func handleSSEEvent(eventType, data string, out io.Writer, state *streamState) (
 		return true, nil
 	case "update":
 		return handleUpdateEvent(data, out, state)
+	case "error":
+		return false, fmt.Errorf("stream error: %s", parseSSEErrorMessage(data))
 	default:
 		return false, nil
 	}
+}
+
+func parseSSEErrorMessage(data string) string {
+	trimmed := strings.TrimSpace(data)
+	if trimmed == "" {
+		return "unknown stream error"
+	}
+
+	var flat struct {
+		Error   string `json:"error"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &flat); err == nil {
+		if msg := strings.TrimSpace(flat.Error); msg != "" {
+			return msg
+		}
+
+		if msg := strings.TrimSpace(flat.Message); msg != "" {
+			return msg
+		}
+	}
+
+	var nested struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &nested); err == nil {
+		if msg := strings.TrimSpace(nested.Error.Message); msg != "" {
+			return msg
+		}
+	}
+
+	return trimmed
 }
 
 func isTerminalEvent(eventType string) bool {
@@ -365,7 +387,12 @@ func formatScannerCompletion(update jobStreamUpdate, remaining []string) string 
 		details = append(details, fmt.Sprintf("%d issue%s", *update.Violations, pluralize(*update.Violations)))
 	}
 
-	message := fmt.Sprintf("scanner: %s complete", update.ScannerType)
+	outcome := "complete"
+	if update.Failed {
+		outcome = "failed"
+	}
+
+	message := fmt.Sprintf("scanner: %s %s", update.ScannerType, outcome)
 	if len(details) > 0 {
 		message = fmt.Sprintf("%s (%s)", message, strings.Join(details, ", "))
 	}

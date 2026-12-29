@@ -19,7 +19,14 @@ func TestAuthCaptureHelpExplainsPackageAcquisition(t *testing.T) {
 		t.Fatalf("exit=%d stdout=%q stderr=%q", exitCode, stdout, stderr)
 	}
 
-	for _, explanation := range []string{"npx --yes", "may fetch", "npm cache without prompting", "npx playwright install chromium"} {
+	for _, explanation := range []string{
+		"npx --yes",
+		pinnedPlaywrightPackage,
+		"Node.js (>= 24)",
+		"may fetch",
+		"npm cache without prompting",
+		"npx playwright install chromium",
+	} {
 		if !strings.Contains(stdout, explanation) {
 			t.Fatalf("help is missing %q: %q", explanation, stdout)
 		}
@@ -151,5 +158,103 @@ func TestAuthCaptureFailsWhenRunnerErrors(t *testing.T) {
 
 	if exitErr.Code != 2 {
 		t.Fatalf("exit code = %d, want 2", exitErr.Code)
+	}
+}
+
+func TestAuthCapturePreCreatesFileWithMode0600BeforeRunner(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("0600 mode test is POSIX-specific")
+	}
+
+	tmp := t.TempDir()
+	out := filepath.Join(tmp, "nested", "state.json")
+
+	var seenMode os.FileMode
+
+	stubRunner := func(_ *cobra.Command, _, output string, _ []string) error {
+		info, err := os.Stat(output)
+		if err != nil {
+			return err
+		}
+
+		seenMode = info.Mode().Perm()
+
+		return os.WriteFile(output, []byte(`{"cookies":[],"origins":[]}`), 0o600)
+	}
+
+	cmd := newAuthCaptureCmd(stubRunner)
+	rootCmd := &cobra.Command{Use: "stageflow"}
+	rootCmd.AddCommand(cmd)
+	rootCmd.SetArgs([]string{"capture", "--output", out, "https://app.example.com/login"})
+
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+
+	if seenMode != 0o600 {
+		t.Fatalf("pre-created file mode seen by runner = %o, want 0600", seenMode)
+	}
+}
+
+func TestAuthCaptureTightensPermissionsWhenRunnerFails(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("0600 mode test is POSIX-specific")
+	}
+
+	tmp := t.TempDir()
+	out := filepath.Join(tmp, "state.json")
+
+	stubRunner := func(_ *cobra.Command, _, output string, _ []string) error {
+		// Simulate Playwright replacing the file with permissive mode and exiting non-zero.
+		if err := os.Remove(output); err != nil {
+			return err
+		}
+
+		if err := os.WriteFile(output, []byte(`{"cookies":[{"name":"sid"}]}`), 0o644); err != nil {
+			return err
+		}
+
+		return exitcode.Error{Code: 2, Err: errors.New("browser crashed")}
+	}
+
+	cmd := newAuthCaptureCmd(stubRunner)
+	rootCmd := &cobra.Command{Use: "stageflow"}
+	rootCmd.AddCommand(cmd)
+	rootCmd.SetArgs([]string{"capture", "--output", out, "https://app.example.com/login"})
+
+	err := rootCmd.Execute()
+	if err == nil {
+		t.Fatal("expected error from failing runner")
+	}
+
+	info, statErr := os.Stat(out)
+	if statErr != nil {
+		t.Fatalf("stat output file: %v", statErr)
+	}
+
+	if got, want := info.Mode().Perm(), os.FileMode(0o600); got != want {
+		t.Fatalf("output file mode after runner failure = %o, want %o", got, want)
+	}
+}
+
+func TestAuthCaptureNPXArgsPinsPlaywrightVersion(t *testing.T) {
+	args := authCaptureNPXArgs("/tmp/state.json", "https://app.example.com/login", []string{"--browser=chromium"})
+	want := []string{
+		"--yes",
+		"playwright@1.64.1",
+		"open",
+		"--save-storage=/tmp/state.json",
+		"--browser=chromium",
+		"https://app.example.com/login",
+	}
+
+	if len(args) != len(want) {
+		t.Fatalf("args = %v, want %v", args, want)
+	}
+
+	for i := range want {
+		if args[i] != want[i] {
+			t.Fatalf("args[%d] = %q, want %q (all=%v)", i, args[i], want[i], args)
+		}
 	}
 }

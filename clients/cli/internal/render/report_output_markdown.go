@@ -776,11 +776,25 @@ func markdownInlineCode(value string) string {
 }
 
 func markdownFenceFor(code string) string {
-	if strings.Contains(code, "```") {
-		return "````"
+	longest := 0
+	current := 0
+
+	for i := range len(code) {
+		if code[i] == '`' {
+			current++
+			if current > longest {
+				longest = current
+			}
+		} else {
+			current = 0
+		}
 	}
 
-	return "```"
+	if longest < 3 {
+		return "```"
+	}
+
+	return strings.Repeat("`", longest+1)
 }
 
 func indentBlock(text, prefix string) string {

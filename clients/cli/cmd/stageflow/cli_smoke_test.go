@@ -288,19 +288,58 @@ func TestCLIScanPartialReportOutranksFailOn(t *testing.T) {
 	}
 }
 
-func TestCLIReportPartialWarnsAndExitsZero(t *testing.T) {
+func TestCLIReportPartialExitsTwoAndHonorsAllowPartial(t *testing.T) {
 	jobID := "job-partial-report"
 
 	server := newCLIAPIServerWithReport(t, jobID, partialSampleReport(jobID))
 	defer server.Close()
 
 	stdout, stderr, code := runCLI(t, "stageflow", "--api", server.URL, "report", jobID, "--summary-only")
-	if code != 0 {
-		t.Fatalf("exitCode=%d, want 0: report is also used for display; stderr=%q", code, stderr)
+	if code != 2 {
+		t.Fatalf("exitCode=%d, want 2 for a partial report; stderr=%q", code, stderr)
 	}
 
-	if !strings.Contains(stdout, "Job: "+jobID) || !strings.Contains(stderr, "Warning: partial report") {
-		t.Fatalf("stdout=%q stderr=%q, want the report and a warning", stdout, stderr)
+	if !strings.Contains(stdout, "Job: "+jobID) {
+		t.Fatalf("the report should still be written: %q", stdout)
+	}
+
+	for _, want := range []string{
+		"Warning: partial report",
+		"partial report: lighthouse did not finish; pass --allow-partial",
+	} {
+		if !strings.Contains(stderr, want) {
+			t.Fatalf("stderr missing %q: %q", want, stderr)
+		}
+	}
+
+	_, stderr, code = runCLI(
+		t, "stageflow", "--api", server.URL, "report", jobID, "--summary-only", "--fail-on", "critical",
+	)
+	if code != 2 {
+		t.Fatalf("exitCode=%d, want 2 (partial) over 1 (--fail-on); stderr=%q", code, stderr)
+	}
+
+	_, stderr, code = runCLI(
+		t, "stageflow", "--api", server.URL, "report", jobID, "--summary-only", "--allow-partial",
+	)
+	if code != 0 || !strings.Contains(stderr, "Warning: partial report") {
+		t.Fatalf("with --allow-partial: exitCode=%d stderr=%q, want 0 and warning", code, stderr)
+	}
+
+	_, stderr, code = runCLI(
+		t,
+		"stageflow",
+		"--api",
+		server.URL,
+		"report",
+		jobID,
+		"--summary-only",
+		"--allow-partial",
+		"--fail-on",
+		"critical",
+	)
+	if code != 1 {
+		t.Fatalf("with --allow-partial --fail-on critical: exitCode=%d stderr=%q, want 1", code, stderr)
 	}
 }
 

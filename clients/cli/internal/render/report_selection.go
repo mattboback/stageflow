@@ -9,17 +9,17 @@ import (
 
 const issueSortOrder = "severity_desc, scanner_asc, rule_id_asc, page_url_asc, id_asc"
 
-func ValidatedIssueSelection(
+func validatedFilteredIssues(
 	doc report.UnifiedReportV2,
 	opts Options,
-) ([]report.IssueDetail, IssueFilters, error) {
+) (selected, filtered []report.IssueDetail, filters IssueFilters, err error) {
 	if opts.FailSeverity != "" {
-		if _, err := normalizeSeverities([]string{opts.FailSeverity}); err != nil {
-			return nil, IssueFilters{}, err
+		if _, err = normalizeSeverities([]string{opts.FailSeverity}); err != nil {
+			return nil, nil, IssueFilters{}, err
 		}
 	}
 
-	docFiltered, filters, err := FilterReport(doc, FilterOptions{
+	filtered, baseFilters, err := filterReportIssues(doc, FilterOptions{
 		MaxIssues:  opts.MaxIssues,
 		Severities: opts.Severities,
 		Categories: opts.Categories,
@@ -27,10 +27,16 @@ func ValidatedIssueSelection(
 		Page:       opts.Page,
 	})
 	if err != nil {
-		return nil, IssueFilters{}, err
+		return nil, nil, IssueFilters{}, err
 	}
 
-	return docFiltered.Issues, filters, nil
+	selected, filters = selectIssues(filtered, opts.MaxIssues)
+	filters.Severities = baseFilters.Severities
+	filters.Categories = baseFilters.Categories
+	filters.Scanners = baseFilters.Scanners
+	filters.Page = baseFilters.Page
+
+	return selected, filtered, filters, nil
 }
 
 func ShouldFailForSeverity(issues []report.IssueDetail, threshold string) (bool, error) {

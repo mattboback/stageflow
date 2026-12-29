@@ -32,11 +32,23 @@ func (c *Client) SubmitZipJob(
 		return SubmitJobResponse{}, fmt.Errorf("open archive: %w", err)
 	}
 
-	bodyReader, contentType := zipUploadBody(file, filepath.Base(zipPath), modules, screenshot, fields...)
+	return c.submitZipArchive(ctx, reqURL.String(), file, filepath.Base(zipPath), modules, screenshot, fields...)
+}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL.String(), bodyReader)
+func (c *Client) submitZipArchive(
+	ctx context.Context,
+	reqURL string,
+	archive io.ReadCloser,
+	filename string,
+	modules []string,
+	screenshot bool,
+	fields ...map[string]string,
+) (SubmitJobResponse, error) {
+	bodyReader, contentType := zipUploadBody(archive, filename, modules, screenshot, fields...)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bodyReader)
 	if err != nil {
-		_ = file.Close()
+		_ = bodyReader.Close()
 
 		return SubmitJobResponse{}, err
 	}
@@ -45,6 +57,8 @@ func (c *Client) SubmitZipJob(
 
 	resp, err := c.Do(req)
 	if err != nil {
+		_ = bodyReader.Close()
+
 		return SubmitJobResponse{}, fmt.Errorf("failed to execute request: %w", err)
 	}
 
@@ -66,7 +80,7 @@ func zipUploadBody(
 	modules []string,
 	screenshot bool,
 	fields ...map[string]string,
-) (io.Reader, string) {
+) (io.ReadCloser, string) {
 	pr, pw := io.Pipe()
 	writer := multipart.NewWriter(pw)
 

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -12,7 +13,10 @@ import (
 )
 
 func newReportCmd(root *rootOptions) *cobra.Command {
-	var reportOpts render.ReportFlags
+	var (
+		allowPartial bool
+		reportOpts   render.ReportFlags
+	)
 
 	cmd := &cobra.Command{
 		Use:                   "report <job-id>",
@@ -54,15 +58,29 @@ func newReportCmd(root *rootOptions) *cobra.Command {
 				render.UnifiedReport(cmd.OutOrStdout(), root.apiURL, status, doc, reportOpts.RenderOptions(format)),
 			)
 
-			// Only a warning here: reports are also rendered for display, where
-			// a partial one is still worth showing.
-			if _, warnErr := render.WarnIfPartial(cmd.ErrOrStderr(), doc); warnErr != nil {
+			incomplete, warnErr := render.WarnIfPartial(cmd.ErrOrStderr(), doc)
+			if warnErr != nil {
 				return exitcode.Error{Code: 2, Err: warnErr}
+			}
+
+			// A partial report cannot pass a --fail-on gate: the missing scanner's
+			// findings were never checked. That outranks the gate's own result.
+			if len(incomplete) > 0 && !allowPartial {
+				return exitcode.Error{Code: 2, Err: fmt.Errorf(
+					"partial report: %s did not finish; pass --allow-partial to accept it",
+					strings.Join(incomplete, ", "),
+				)}
 			}
 
 			return renderErr
 		},
 	}
+	cmd.Flags().BoolVar(
+		&allowPartial,
+		"allow-partial",
+		false,
+		"Exit 0 even when a scanner did not finish (by default a partial report exits 2)",
+	)
 	render.BindReportFlags(cmd, &reportOpts, false)
 
 	return cmd

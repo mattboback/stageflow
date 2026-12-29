@@ -44,6 +44,10 @@ func newScanCmd(root *rootOptions) *cobra.Command {
 		DisableFlagsInUseLine: true,
 		Args:                  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if timeout <= 0 {
+				return exitcode.Error{Code: 2, Err: errors.New("--timeout must be positive")}
+			}
+
 			opts := scanCommandOptions{
 				scanners:       scanners,
 				screenshot:     screenshot,

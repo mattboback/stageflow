@@ -100,8 +100,20 @@ func IsLoopbackHost(rawURL string) (bool, error) {
 	return false, nil
 }
 
+var extraPrivateIPPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("::/96"),
+	netip.MustParsePrefix("::ffff:0:0:0/96"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2001::/32"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("fec0::/10"),
+}
+
 // ContainsPrivateTargets reports whether any of the URLs resolve to a
-// private/loopback literal host.
+// private, loopback, link-local, unspecified, or reserved literal host.
 func ContainsPrivateTargets(urls []string) bool {
 	for _, raw := range urls {
 		trimmed := strings.TrimSpace(raw)
@@ -125,7 +137,11 @@ func ContainsPrivateTargets(urls []string) bool {
 
 		host = strings.Trim(host, "[]")
 
-		if strings.EqualFold(host, "localhost") {
+		if isLocalhostHostname(host) {
+			return true
+		}
+
+		if addr, parseErr := netip.ParseAddr(host); parseErr == nil && isPrivateAddr(addr) {
 			return true
 		}
 
@@ -135,6 +151,12 @@ func ContainsPrivateTargets(urls []string) bool {
 	}
 
 	return false
+}
+
+func isLocalhostHostname(host string) bool {
+	normalized := strings.TrimRight(strings.ToLower(strings.TrimSpace(host)), ".")
+
+	return normalized == "localhost" || strings.HasSuffix(normalized, ".localhost")
 }
 
 func isPrivateLiteralIP(ip net.IP) bool {
@@ -147,13 +169,28 @@ func isPrivateLiteralIP(ip net.IP) bool {
 		return false
 	}
 
+	return isPrivateAddr(addr)
+}
+
+func isPrivateAddr(addr netip.Addr) bool {
+	addr = addr.WithZone("")
 	if addr.Is4In6() {
 		addr = addr.Unmap()
 	}
 
-	if addr.IsLoopback() {
+	if addr.IsLoopback() ||
+		addr.IsPrivate() ||
+		addr.IsLinkLocalUnicast() ||
+		addr.IsLinkLocalMulticast() ||
+		addr.IsUnspecified() {
 		return true
 	}
 
-	return addr.IsPrivate()
+	for _, prefix := range extraPrivateIPPrefixes {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+
+	return false
 }

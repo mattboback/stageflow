@@ -44,6 +44,7 @@ func TestDiffLiveTarget_NormalizesAndAllowsPrivateTargetsForLocalAPI(t *testing.
 
 	testsupport.RequireEqual(t, captured.hits, 1, "captured.hits")
 	testsupport.RequireDeepEqual(t, captured.body.URLs, []string{"http://127.0.0.1:5173"}, "captured.body.URLs")
+	testsupport.RequireEqual(t, captured.body.Screenshot, true, "captured.body.Screenshot")
 	testsupport.RequireEqual(t, captured.body.AllowPrivateTargets, true, "captured.body.AllowPrivateTargets")
 }
 
@@ -391,4 +392,105 @@ func TestDiffMarkdownListsNewAndFixedWithReportLink(t *testing.T) {
 			t.Fatalf("markdown diff stdout missing %q:\n%s", want, stdout)
 		}
 	}
+}
+
+func TestDiffActionableGatePolicyAlignsRegressedField(t *testing.T) {
+	baseline := render.ReportEnvelope{
+		Schema: "stageflow-cli/report@v1",
+		Report: testsupport.SampleReport("baseline"),
+	}
+	baseline.Report.Issues = baseline.Report.Issues[:1]
+	baseline.Report.Summary.TotalIssues = 1
+	baseline.Report.Assessment = &report.ReportAssessment{
+		Profile:       report.ScanProfileStaging,
+		Score:         productGateScore(90),
+		Actionable:    1,
+		PolicyVersion: "1.0",
+		DispositionByIssue: map[string]report.FindingDisposition{
+			"issue-critical": report.FindingDispositionActionable,
+		},
+	}
+
+	current := render.ReportEnvelope{
+		Schema: "stageflow-cli/report@v1",
+		Report: testsupport.SampleReport("current"),
+	}
+	// Raw summary score drops, and a new issue appears, but the new issue is
+	// expected/needs-review and the assessment score does not drop.
+	rawDropped := *baseline.Report.Summary.Score - 10
+	current.Report.Summary.Score = &rawDropped
+	current.Report.Issues = append(current.Report.Issues, report.IssueDetail{
+		Id:          "issue-review",
+		Scanner:     "axe",
+		RuleId:      "color-contrast",
+		Severity:    report.IssueSeverityModerate,
+		Title:       "Needs review issue",
+		Description: "Manual check",
+		PageId:      "page-1",
+		PageUrl:     "https://example.com/",
+	})
+	current.Report.Summary.TotalIssues = len(current.Report.Issues)
+	current.Report.Assessment = &report.ReportAssessment{
+		Profile:       report.ScanProfileStaging,
+		Score:         productGateScore(90),
+		Actionable:    1,
+		Expected:      1,
+		NeedsReview:   1,
+		PolicyVersion: "1.0",
+		DispositionByIssue: map[string]report.FindingDisposition{
+			"issue-critical": report.FindingDispositionActionable,
+			"issue-minor":    report.FindingDispositionExpected,
+			"issue-review":   report.FindingDispositionNeedsReview,
+		},
+	}
+
+	dir := t.TempDir()
+	basePath := filepath.Join(dir, "baseline.json")
+	curPath := filepath.Join(dir, "current.json")
+
+	for path, env := range map[string]render.ReportEnvelope{basePath: baseline, curPath: current} {
+		data, err := json.Marshal(env)
+		testsupport.RequireNoErr(t, err)
+		testsupport.RequireNoErr(t, os.WriteFile(path, data, 0o600))
+	}
+
+	stdout, stderr, exit := runCLI(
+		t,
+		"stageflow",
+		"diff",
+		basePath,
+		curPath,
+		"--gate-policy",
+		"actionable",
+		"--fail-on-regression",
+		"--fail-on-new=any",
+		"--format",
+		"json",
+	)
+	if exit != 0 {
+		t.Fatalf("actionable diff exit=%d, want 0; stderr=%q", exit, stderr)
+	}
+
+	var actionableResult diffrender.Envelope
+	testsupport.RequireNoErr(t, json.Unmarshal([]byte(stdout), &actionableResult))
+	testsupport.RequireEqual(t, actionableResult.Regressed, false, "actionable regressed")
+
+	rawStdout, rawStderr, rawExit := runCLI(
+		t,
+		"stageflow",
+		"diff",
+		basePath,
+		curPath,
+		"--gate-policy",
+		"raw",
+		"--format",
+		"json",
+	)
+	if rawExit != 0 {
+		t.Fatalf("raw diff exit=%d, want 0; stderr=%q", rawExit, rawStderr)
+	}
+
+	var rawResult diffrender.Envelope
+	testsupport.RequireNoErr(t, json.Unmarshal([]byte(rawStdout), &rawResult))
+	testsupport.RequireEqual(t, rawResult.Regressed, true, "raw regressed")
 }

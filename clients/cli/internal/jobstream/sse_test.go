@@ -6,7 +6,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/mattboback/stageflow/clients/cli/internal/apiclient"
 )
@@ -28,34 +30,292 @@ func (b *closeTrackingBody) Close() error {
 	return nil
 }
 
-type readErrorBody struct {
-	err    error
-	closed bool
+type noDrainSSEBody struct {
+	chunk      []byte
+	readCalls  int
+	closed     bool
+	readErrMsg string
 }
 
-func (b *readErrorBody) Read(_ []byte) (int, error) {
-	return 0, b.err
+func (b *noDrainSSEBody) Read(p []byte) (int, error) {
+	b.readCalls++
+	if b.readCalls == 1 {
+		n := copy(p, b.chunk)
+
+		return n, nil
+	}
+
+	return 0, errors.New(b.readErrMsg)
 }
 
-func (b *readErrorBody) Close() error {
+func (b *noDrainSSEBody) Close() error {
 	b.closed = true
 
 	return nil
 }
 
-func TestDrainAndCloseResponseBodyClosesAfterDrainError(t *testing.T) {
+func TestSSEJobStateClosesBodyWithoutDrainingUnreadBytes(t *testing.T) {
 	t.Parallel()
 
-	readErr := errors.New("drain failed")
-	body := &readErrorBody{err: readErr}
+	body := &noDrainSSEBody{
+		chunk:      []byte("event: done\ndata: {}\n\n"),
+		readErrMsg: "unexpected drain read after terminal SSE event",
+	}
 
-	err := drainAndCloseResponseBody(body)
-	if !errors.Is(err, readErr) {
-		t.Fatalf("expected drain error %v, got %v", readErr, err)
+	client := apiclient.NewClient(
+		"http://stageflow.test",
+		"",
+		&http.Client{
+			Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     make(http.Header),
+					Body:       body,
+				}, nil
+			}),
+		},
+	)
+
+	var out bytes.Buffer
+	if err := sseJobState(context.Background(), client, "job-1", &out); err != nil {
+		t.Fatalf("sseJobState() error = %v", err)
 	}
 
 	if !body.closed {
-		t.Fatal("expected response body to be closed after drain error")
+		t.Fatal("expected SSE response body to be closed")
+	}
+
+	if body.readCalls != 1 {
+		t.Fatalf("expected exactly 1 read (no post-terminal drain), got %d reads", body.readCalls)
+	}
+}
+
+func TestHandleSSEEvent_ErrorEvent(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		data        string
+		wantContain string
+	}{
+		{
+			name:        "json error string",
+			data:        `{"error":"failed to build initial job status"}`,
+			wantContain: "failed to build initial job status",
+		},
+		{
+			name:        "json message string",
+			data:        `{"message":"stream disconnected"}`,
+			wantContain: "stream disconnected",
+		},
+		{
+			name:        "nested json error message",
+			data:        `{"error":{"message":"backend unavailable"}}`,
+			wantContain: "backend unavailable",
+		},
+		{
+			name:        "raw text payload",
+			data:        "upstream proxy reset",
+			wantContain: "upstream proxy reset",
+		},
+		{
+			name:        "empty payload",
+			data:        "",
+			wantContain: "unknown stream error",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			state := newStreamState()
+			out := &bytes.Buffer{}
+
+			done, err := handleSSEEvent("error", tc.data, out, state)
+			if err == nil {
+				t.Fatalf("expected error for SSE error event %q, got nil", tc.data)
+			}
+
+			if done {
+				t.Fatal("error event should return done=false")
+			}
+
+			if !strings.Contains(err.Error(), tc.wantContain) {
+				t.Fatalf("error = %q, want to contain %q", err.Error(), tc.wantContain)
+			}
+		})
+	}
+}
+
+func TestHandleSSEEvent_PrintsFailedScannerSummary(t *testing.T) {
+	t.Parallel()
+
+	state := newStreamState()
+	out := &bytes.Buffer{}
+
+	statusPayload := `{"id":"job-1","state":"SCANNING","expected_scanners":["axe","lighthouse"],"completed_scanners":[],"remaining_scanners":["axe","lighthouse"]}`
+	if _, err := handleSSEEvent("status", statusPayload, out, state); err != nil {
+		t.Fatalf("handle status: %v", err)
+	}
+
+	updatePayload := `{"type":"scanner_complete","state":"SCANNING","scanner_type":"axe","failed":true,"pages_scanned":0,"violations":0,"timing":{"total_ms":1500}}`
+
+	done, err := handleSSEEvent("update", updatePayload, out, state)
+	if err != nil {
+		t.Fatalf("handle update: %v", err)
+	}
+
+	if done {
+		t.Fatal("scanner_complete update should not terminate stream")
+	}
+
+	output := out.String()
+	want := "scanner: axe failed (1.5s, 0 pages, 0 issues); remaining: lighthouse"
+
+	if !strings.Contains(output, want) {
+		t.Fatalf("expected output to contain %q, got %q", want, output)
+	}
+
+	if strings.Contains(output, "scanner: axe complete") {
+		t.Fatalf("failed scanner must not print complete: %q", output)
+	}
+}
+
+func TestPollJobStateRetriesTransientErrorsAndRecovers(t *testing.T) {
+	t.Parallel()
+
+	attempts := 0
+	client := apiclient.NewClient(
+		"http://stageflow.test",
+		"",
+		&http.Client{
+			Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+				attempts++
+				switch attempts {
+				case 1, 2:
+					return nil, errors.New("temporary network glitch")
+				case 3:
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader(`{"id":"job-1","state":"SCANNING"}`)),
+					}, nil
+				case 4, 5:
+					return &http.Response{
+						StatusCode: http.StatusBadGateway,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("bad gateway")),
+					}, nil
+				default:
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader(`{"id":"job-1","state":"DONE"}`)),
+					}, nil
+				}
+			}),
+		},
+	)
+
+	cfg := pollConfig{
+		interval:             time.Millisecond,
+		maxConsecutiveErrors: 3,
+		initialErrorBackoff:  time.Millisecond,
+		maxErrorBackoff:      2 * time.Millisecond,
+	}
+
+	var out bytes.Buffer
+	if err := pollJobStateWithConfig(context.Background(), client, "job-1", &out, cfg); err != nil {
+		t.Fatalf("expected recovery after transient poll errors, got %v", err)
+	}
+
+	if attempts != 6 {
+		t.Fatalf("attempts = %d, want 6", attempts)
+	}
+
+	if got, want := out.String(), "state: SCANNING\nstate: DONE\n"; got != want {
+		t.Fatalf("output = %q, want %q", got, want)
+	}
+}
+
+func TestPollJobStateExhaustsConsecutiveErrorBudget(t *testing.T) {
+	t.Parallel()
+
+	attempts := 0
+	client := apiclient.NewClient(
+		"http://stageflow.test",
+		"",
+		&http.Client{
+			Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+				attempts++
+
+				return nil, errors.New("persistent outage")
+			}),
+		},
+	)
+
+	cfg := pollConfig{
+		interval:             time.Millisecond,
+		maxConsecutiveErrors: 5,
+		initialErrorBackoff:  time.Millisecond,
+		maxErrorBackoff:      2 * time.Millisecond,
+	}
+
+	var out bytes.Buffer
+
+	err := pollJobStateWithConfig(context.Background(), client, "job-1", &out, cfg)
+	if err == nil {
+		t.Fatal("expected error once consecutive poll error budget is exhausted")
+	}
+
+	if !strings.Contains(err.Error(), "persistent outage") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if attempts != 5 {
+		t.Fatalf("attempts = %d, want 5", attempts)
+	}
+}
+
+func TestPollJobStateRespectsContextCancelDuringBackoff(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	attempts := 0
+	client := apiclient.NewClient(
+		"http://stageflow.test",
+		"",
+		&http.Client{
+			Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+				attempts++
+
+				go func() {
+					time.Sleep(5 * time.Millisecond)
+					cancel()
+				}()
+
+				return nil, errors.New("transient error")
+			}),
+		},
+	)
+
+	cfg := pollConfig{
+		interval:             time.Second,
+		maxConsecutiveErrors: 5,
+		initialErrorBackoff:  10 * time.Second,
+		maxErrorBackoff:      10 * time.Second,
+	}
+
+	var out bytes.Buffer
+
+	err := pollJobStateWithConfig(ctx, client, "job-1", &out, cfg)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+
+	if attempts != 1 {
+		t.Fatalf("attempts = %d, want 1", attempts)
 	}
 }
 

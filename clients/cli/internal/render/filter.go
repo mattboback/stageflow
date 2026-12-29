@@ -119,23 +119,21 @@ func normalizeScanners(values []string) ([]string, error) {
 	return normalized, nil
 }
 
-// FilterReport validates filter options, filters issues in doc, and returns a
-// shallow copy of doc with sorted/truncated issues alongside filter metadata.
-func FilterReport(
+func filterReportIssues(
 	doc report.UnifiedReportV2,
 	opts FilterOptions,
-) (report.UnifiedReportV2, IssueFilters, error) {
+) ([]report.IssueDetail, IssueFilters, error) {
 	if _, err := normalizeSeverities(opts.Severities); err != nil {
-		return report.UnifiedReportV2{}, IssueFilters{}, err
+		return nil, IssueFilters{}, err
 	}
 
 	if _, err := normalizeCategories(opts.Categories); err != nil {
-		return report.UnifiedReportV2{}, IssueFilters{}, err
+		return nil, IssueFilters{}, err
 	}
 
 	scanners, err := normalizeScanners(opts.Scanners)
 	if err != nil {
-		return report.UnifiedReportV2{}, IssueFilters{}, err
+		return nil, IssueFilters{}, err
 	}
 
 	pageFilter := strings.TrimSpace(opts.Page)
@@ -157,16 +155,12 @@ func FilterReport(
 		filtered = filterByPage(filtered, doc.Pages, pageFilter)
 	}
 
-	selectedIssues, filters := selectIssues(filtered, opts.MaxIssues)
-	filters.Severities = opts.Severities
-	filters.Categories = opts.Categories
-	filters.Scanners = scanners
-	filters.Page = pageFilter
-
-	docFiltered := doc
-	docFiltered.Issues = selectedIssues
-
-	return docFiltered, filters, nil
+	return filtered, IssueFilters{
+		Severities: opts.Severities,
+		Categories: opts.Categories,
+		Scanners:   scanners,
+		Page:       pageFilter,
+	}, nil
 }
 
 func filterBySeverity(issues []report.IssueDetail, severities []string) []report.IssueDetail {

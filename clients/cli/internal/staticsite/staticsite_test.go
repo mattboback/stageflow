@@ -2,8 +2,10 @@ package staticsite
 
 import (
 	"archive/zip"
+	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mattboback/stageflow/clients/cli/internal/testsupport"
@@ -109,5 +111,44 @@ func TestIsPathTarget(t *testing.T) {
 
 	for _, tc := range cases {
 		testsupport.RequireEqual(t, IsPathTarget(tc.arg), tc.want, tc.arg)
+	}
+}
+
+func TestWriteDirArchiveEnforcesByteLimitFast(t *testing.T) {
+	dir := t.TempDir()
+
+	// Generate deterministic incompressible bytes so deflate output exceeds the test cap.
+	payload := make([]byte, 8192)
+	state := uint64(0x9e3779b97f4a7c15)
+
+	for i := range payload {
+		state ^= state << 13
+		state ^= state >> 7
+		state ^= state << 17
+		payload[i] = byte(state)
+	}
+
+	testsupport.RequireNoErr(t, os.WriteFile(filepath.Join(dir, "index.html"), payload, 0o600))
+
+	const maxBytes int64 = 512
+
+	var out bytes.Buffer
+
+	_, err := writeDirArchive(&out, dir, maxBytes)
+	if err == nil {
+		t.Fatal("expected writeDirArchive to fail when compressed output exceeds cap")
+	}
+
+	if !strings.Contains(err.Error(), "up to 512 bytes") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if int64(out.Len()) > maxBytes {
+		t.Fatalf("wrote %d bytes past cap %d", out.Len(), maxBytes)
+	}
+
+	if _, pkgErr := packageDirectoryWithLimit(dir, maxBytes); pkgErr == nil ||
+		!strings.Contains(pkgErr.Error(), "up to 512 bytes") {
+		t.Fatalf("packageDirectoryWithLimit error = %v, want size limit error", pkgErr)
 	}
 }

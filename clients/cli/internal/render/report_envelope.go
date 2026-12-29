@@ -3,7 +3,6 @@ package render
 import (
 	"fmt"
 	"net/url"
-	"strings"
 
 	"github.com/mattboback/stageflow/clients/cli/internal/apiclient"
 	"github.com/mattboback/stageflow/clients/cli/internal/buildinfo"
@@ -105,17 +104,12 @@ func currentCLIMeta() CLIMeta {
 }
 
 func buildAPILink(baseURL, apiPath string) (string, error) {
-	base, err := url.Parse(strings.TrimSpace(baseURL))
+	joined, err := apiclient.JoinURL(baseURL, apiPath)
 	if err != nil {
-		return "", fmt.Errorf("invalid API URL %q: %w", baseURL, err)
+		return "", err
 	}
 
-	ref, err := url.Parse(apiPath)
-	if err != nil {
-		return "", fmt.Errorf("invalid API path %q: %w", apiPath, err)
-	}
-
-	return base.ResolveReference(ref).String(), nil
+	return joined.String(), nil
 }
 
 func collectReportURLs(doc report.UnifiedReportV2) []string {

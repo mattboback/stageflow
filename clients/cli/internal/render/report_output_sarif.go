@@ -237,8 +237,9 @@ func buildSARIFRuleHelp(issue report.IssueDetail) *sarifMultiformatMessage {
 	}
 
 	if remCode != "" {
+		fence := markdownFenceFor(remCode)
 		textParts = append(textParts, remCode)
-		mdParts = append(mdParts, fmt.Sprintf("```%s\n%s\n```", remLang, remCode))
+		mdParts = append(mdParts, fmt.Sprintf("%s%s\n%s\n%s", fence, remLang, remCode, fence))
 	}
 
 	return &sarifMultiformatMessage{

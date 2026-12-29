@@ -169,8 +169,8 @@ func ComputeCategoryDeltas(
 	return deltas
 }
 
-// BuildReportURL constructs a `/scan/<jobID>/report` URL when both baseURL and
-// jobID are non-empty.
+// BuildReportURL constructs a `<base>/scan/<jobID>/report` URL when both
+// baseURL and jobID are non-empty, preserving any path prefix on baseURL.
 func BuildReportURL(baseURL, jobID string) string {
 	trimmedBase := strings.TrimSpace(baseURL)
 	trimmedJob := strings.TrimSpace(jobID)
@@ -184,12 +184,22 @@ func BuildReportURL(baseURL, jobID string) string {
 		return ""
 	}
 
-	ref, err := url.Parse("/scan/" + url.PathEscape(trimmedJob) + "/report")
-	if err != nil {
-		return ""
+	joined := *parsedBase
+	basePath := strings.TrimRight(parsedBase.Path, "/")
+	baseRawPath := strings.TrimRight(parsedBase.EscapedPath(), "/")
+	joined.Path = basePath + "/scan/" + trimmedJob + "/report"
+	joined.RawPath = ""
+
+	joinedRawPath := baseRawPath + "/scan/" + url.PathEscape(trimmedJob) + "/report"
+	if joinedRawPath != joined.EscapedPath() {
+		joined.RawPath = joinedRawPath
 	}
 
-	return parsedBase.ResolveReference(ref).String()
+	joined.RawQuery = ""
+	joined.ForceQuery = false
+	joined.Fragment = ""
+
+	return joined.String()
 }
 
 // IsRegressed reports whether a diff envelope indicates the score dropped or

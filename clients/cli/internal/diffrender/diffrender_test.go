@@ -354,3 +354,45 @@ func TestIncompatibleIdentityPropagatesAndRenders(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildReportURLPreservesBasePathPrefix(t *testing.T) {
+	cases := []struct {
+		name    string
+		baseURL string
+		jobID   string
+		want    string
+	}{
+		{
+			name:    "bare host",
+			baseURL: "https://stageflow.org",
+			jobID:   "job-1",
+			want:    "https://stageflow.org/scan/job-1/report",
+		},
+		{
+			name:    "trailing slash",
+			baseURL: "https://stageflow.org/",
+			jobID:   "job-1",
+			want:    "https://stageflow.org/scan/job-1/report",
+		},
+		{
+			name:    "subpath prefix without trailing slash",
+			baseURL: "https://example.com/stageflow",
+			jobID:   "job-1",
+			want:    "https://example.com/stageflow/scan/job-1/report",
+		},
+		{
+			name:    "subpath prefix with trailing slash and escaped job id",
+			baseURL: "https://example.com/stageflow/",
+			jobID:   "a/b",
+			want:    "https://example.com/stageflow/scan/a%2Fb/report",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := BuildReportURL(tc.baseURL, tc.jobID); got != tc.want {
+				t.Fatalf("BuildReportURL(%q, %q) = %q, want %q", tc.baseURL, tc.jobID, got, tc.want)
+			}
+		})
+	}
+}

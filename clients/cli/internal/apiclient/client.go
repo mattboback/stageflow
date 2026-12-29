@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -18,21 +20,28 @@ type Client struct {
 }
 
 func NewClient(baseURL, apiKey string, httpClient *http.Client) *Client {
-	if httpClient == nil {
-		httpClient = http.DefaultClient
+	var cloned http.Client
+	if httpClient != nil {
+		cloned = *httpClient
+	} else {
+		cloned = *http.DefaultClient
 	}
+
+	cloned.CheckRedirect = wrapCheckRedirect(cloned.CheckRedirect)
 
 	return &Client{
 		BaseURL:    baseURL,
 		APIKey:     apiKey,
-		HTTPClient: httpClient,
+		HTTPClient: &cloned,
 	}
 }
 
-func (c *Client) BuildURL(apiPath string) (*url.URL, error) {
-	parsedBase, err := url.Parse(c.BaseURL)
+// JoinURL resolves apiPath against baseURL while preserving any path prefix on
+// baseURL and existing percent-encoding (such as %2F in escaped path segments).
+func JoinURL(baseURL, apiPath string) (*url.URL, error) {
+	parsedBase, err := url.Parse(strings.TrimSpace(baseURL))
 	if err != nil {
-		return nil, fmt.Errorf("invalid API URL %q: %w", c.BaseURL, err)
+		return nil, fmt.Errorf("invalid API URL %q: %w", baseURL, err)
 	}
 
 	pathURL, err := url.Parse(apiPath)
@@ -40,7 +49,88 @@ func (c *Client) BuildURL(apiPath string) (*url.URL, error) {
 		return nil, fmt.Errorf("invalid path %q: %w", apiPath, err)
 	}
 
-	return parsedBase.ResolveReference(pathURL), nil
+	if pathURL.IsAbs() {
+		return parsedBase.ResolveReference(pathURL), nil
+	}
+
+	joined := *parsedBase
+	basePath := strings.TrimRight(parsedBase.Path, "/")
+	baseRawPath := strings.TrimRight(parsedBase.EscapedPath(), "/")
+
+	if pathURL.Path != "" {
+		joined.Path = basePath + "/" + strings.TrimLeft(pathURL.Path, "/")
+		joined.RawPath = ""
+
+		joinedRawPath := baseRawPath + "/" + strings.TrimLeft(pathURL.EscapedPath(), "/")
+		if joinedRawPath != joined.EscapedPath() {
+			joined.RawPath = joinedRawPath
+		}
+	}
+
+	joined.RawQuery = pathURL.RawQuery
+	joined.ForceQuery = pathURL.ForceQuery
+	joined.Fragment = pathURL.Fragment
+
+	return &joined, nil
+}
+
+func (c *Client) BuildURL(apiPath string) (*url.URL, error) {
+	return JoinURL(c.BaseURL, apiPath)
+}
+
+func wrapCheckRedirect(
+	base func(req *http.Request, via []*http.Request) error,
+) func(req *http.Request, via []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		if base != nil {
+			if err := base(req, via); err != nil {
+				return err
+			}
+		} else if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+
+		for _, prev := range via {
+			if !sameOrigin(prev.URL, req.URL) {
+				req.Header.Del("X-Api-Key")
+
+				break
+			}
+		}
+
+		return nil
+	}
+}
+
+func sameOrigin(a, b *url.URL) bool {
+	if a == nil || b == nil {
+		return false
+	}
+
+	schemeA := strings.ToLower(a.Scheme)
+	schemeB := strings.ToLower(b.Scheme)
+
+	if schemeA == "" || schemeA != schemeB {
+		return false
+	}
+
+	return canonicalHostPort(schemeA, a) == canonicalHostPort(schemeB, b)
+}
+
+func canonicalHostPort(scheme string, u *url.URL) string {
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+
+	if port == "" {
+		switch scheme {
+		case "http":
+			port = "80"
+		case "https":
+			port = "443"
+		}
+	}
+
+	return net.JoinHostPort(host, port)
 }
 
 func (c *Client) Do(req *http.Request) (*http.Response, error) {

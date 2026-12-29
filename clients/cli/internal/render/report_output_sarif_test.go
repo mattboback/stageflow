@@ -144,3 +144,51 @@ func TestRenderUnifiedReport_SARIF(t *testing.T) {
 		t.Fatalf("expected contextRegion snippet %q, got %+v", contextSnippet, loc.PhysicalLocation.ContextRegion)
 	}
 }
+
+func TestRenderUnifiedReport_SARIFDynamicMarkdownFence(t *testing.T) {
+	status := apiclient.JobStatus{
+		ID:    "job-sarif-fence",
+		State: apiclient.JobStateDone,
+	}
+
+	doc := testsupport.SampleReport(status.ID)
+	afterCode := "Example snippet:\n```html\n<title>Fixed</title>\n```"
+	lang := "markdown"
+
+	doc.Issues = []report.IssueDetail{
+		{
+			Id:          "iss-fence",
+			Scanner:     "seo",
+			RuleId:      "seo-title",
+			Severity:    report.IssueSeverityModerate,
+			Title:       "Missing title",
+			Description: "Add a title element.",
+			PageId:      "p1",
+			PageUrl:     "https://example.com/",
+			Remediation: &report.IssueRemediation{
+				AfterCode: &afterCode,
+				Language:  &lang,
+			},
+		},
+	}
+
+	var buf bytes.Buffer
+
+	err := UnifiedReport(&buf, "https://stageflow.org", status, doc, Options{
+		Format: FormatSARIF,
+	})
+	testsupport.RequireNoErr(t, err)
+
+	var parsed sarifLog
+	testsupport.RequireNoErr(t, json.Unmarshal(buf.Bytes(), &parsed))
+
+	rule := parsed.Runs[0].Tool.Driver.Rules[0]
+	if rule.Help == nil {
+		t.Fatal("expected rule help")
+	}
+
+	wantBlock := "````markdown\n" + afterCode + "\n````"
+	if !strings.Contains(rule.Help.Markdown, wantBlock) {
+		t.Fatalf("SARIF help markdown did not use dynamic 4-backtick fence:\n%s", rule.Help.Markdown)
+	}
+}

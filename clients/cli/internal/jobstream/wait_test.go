@@ -37,6 +37,13 @@ func TestWaitJobStateUsesSSEAndFallsBackWhenUnavailable(t *testing.T) {
 			wantPaths:    []string{"/api/v1/jobs/job-1/stream", "/api/v1/jobs/job-1"},
 			wantOutput:   "stream lost, falling back to polling...\nstate: DONE\n",
 		},
+		{
+			name:         "stream error event falls back to polling",
+			streamStatus: http.StatusOK,
+			streamBody:   "event: error\ndata: {\"error\":\"failed to build initial job status\"}\n\n",
+			wantPaths:    []string{"/api/v1/jobs/job-1/stream", "/api/v1/jobs/job-1"},
+			wantOutput:   "stream lost, falling back to polling...\nstate: DONE\n",
+		},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()

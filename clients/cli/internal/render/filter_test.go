@@ -222,21 +222,21 @@ func TestFilterReport_ScannerAndPage(t *testing.T) {
 		},
 	}
 
-	byScanner, filters, err := FilterReport(doc, FilterOptions{
+	byScanner, filters, err := filterReportIssues(doc, FilterOptions{
 		Scanners: []string{"seo, security-headers"},
 	})
 	testsupport.RequireNoErr(t, err)
-	testsupport.RequireEqual(t, len(byScanner.Issues), 2, "scanner filter count")
+	testsupport.RequireEqual(t, len(byScanner), 2, "scanner filter count")
 	testsupport.RequireDeepEqual(t, filters.Scanners, []string{"seo", "security-headers"}, "filters.Scanners")
 
-	byRoot, _, err := FilterReport(doc, FilterOptions{Page: "/"})
+	byRoot, _, err := filterReportIssues(doc, FilterOptions{Page: "/"})
 	testsupport.RequireNoErr(t, err)
-	testsupport.RequireEqual(t, len(byRoot.Issues), 1, "root page filter count")
-	testsupport.RequireEqual(t, byRoot.Issues[0].Id, "i1", "root page issue")
+	testsupport.RequireEqual(t, len(byRoot), 1, "root page filter count")
+	testsupport.RequireEqual(t, byRoot[0].Id, "i1", "root page issue")
 
-	bySubpath, pageFilters, err := FilterReport(doc, FilterOptions{Page: "/about"})
+	bySubpath, pageFilters, err := filterReportIssues(doc, FilterOptions{Page: "/about"})
 	testsupport.RequireNoErr(t, err)
-	testsupport.RequireEqual(t, len(bySubpath.Issues), 2, "about page filter count")
+	testsupport.RequireEqual(t, len(bySubpath), 2, "about page filter count")
 	testsupport.RequireEqual(t, pageFilters.Page, "/about", "filters.Page")
 }
 

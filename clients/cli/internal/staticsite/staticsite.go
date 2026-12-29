@@ -91,7 +91,41 @@ func packageExistingZip(path string, size int64) (Target, error) {
 	return Target{ZipPath: path, HasRootIndex: hasIndex, Cleanup: func() {}}, nil
 }
 
+var errArchiveTooLarge = errors.New("archive exceeds maximum upload size")
+
+type limitedWriter struct {
+	w       io.Writer
+	max     int64
+	written int64
+}
+
+func (l *limitedWriter) Write(p []byte) (int, error) {
+	if l.max > 0 && l.written+int64(len(p)) > l.max {
+		return 0, errArchiveTooLarge
+	}
+
+	n, err := l.w.Write(p)
+	l.written += int64(n)
+
+	return n, err
+}
+
+func formatArchiveError(dir string, maxBytes int64, err error) error {
+	if errors.Is(err, errArchiveTooLarge) {
+		return fmt.Errorf(
+			"zipped %s exceeds limit; the API accepts ZIP uploads up to %d bytes",
+			dir, maxBytes,
+		)
+	}
+
+	return fmt.Errorf("zip %s: %w", dir, err)
+}
+
 func packageDirectory(dir string) (Target, error) {
+	return packageDirectoryWithLimit(dir, MaxUploadBytes)
+}
+
+func packageDirectoryWithLimit(dir string, maxBytes int64) (Target, error) {
 	tmp, err := os.CreateTemp("", "stageflow-site-*.zip")
 	if err != nil {
 		return Target{}, fmt.Errorf("create temp archive: %w", err)
@@ -99,7 +133,7 @@ func packageDirectory(dir string) (Target, error) {
 
 	cleanup := func() { _ = os.Remove(tmp.Name()) }
 
-	hasIndex, err := writeDirArchive(tmp, dir)
+	hasIndex, err := writeDirArchive(tmp, dir, maxBytes)
 	if err != nil {
 		_ = tmp.Close()
 
@@ -121,32 +155,52 @@ func packageDirectory(dir string) (Target, error) {
 		return Target{}, fmt.Errorf("stat archive: %w", err)
 	}
 
-	if stat.Size() > MaxUploadBytes {
+	if stat.Size() > maxBytes {
 		cleanup()
 
 		return Target{}, fmt.Errorf(
 			"zipped %s is %d bytes; the API accepts ZIP uploads up to %d bytes",
-			dir, stat.Size(), MaxUploadBytes,
+			dir, stat.Size(), maxBytes,
 		)
 	}
 
 	return Target{ZipPath: tmp.Name(), HasRootIndex: hasIndex, Cleanup: cleanup}, nil
 }
 
-func writeDirArchive(out io.Writer, dir string) (bool, error) {
+func writeDirArchive(out io.Writer, dir string, maxBytes int64) (bool, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return false, fmt.Errorf("open %s: %w", dir, err)
 	}
 	defer func() { _ = root.Close() }()
 
-	zw := zip.NewWriter(out)
-	hasIndex := false
-	fileCount := 0
+	limited := &limitedWriter{w: out, max: maxBytes}
+	zw := zip.NewWriter(limited)
 
-	walkErr := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+	hasIndex, fileCount, walkErr := walkDirIntoZip(root, zw, dir)
+	if walkErr != nil {
+		_ = zw.Close()
+
+		return false, formatArchiveError(dir, maxBytes, walkErr)
+	}
+
+	if fileCount == 0 {
+		_ = zw.Close()
+
+		return false, errors.New(dir + " contains no files to scan")
+	}
+
+	if err = zw.Close(); err != nil {
+		return false, formatArchiveError(dir, maxBytes, err)
+	}
+
+	return hasIndex, nil
+}
+
+func walkDirIntoZip(root *os.Root, zw *zip.Writer, dir string) (hasIndex bool, fileCount int, err error) {
+	err = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
 		}
 
 		if entry.IsDir() {
@@ -176,23 +230,8 @@ func writeDirArchive(out io.Writer, dir string) (bool, error) {
 
 		return nil
 	})
-	if walkErr != nil {
-		_ = zw.Close()
 
-		return false, fmt.Errorf("zip %s: %w", dir, walkErr)
-	}
-
-	if fileCount == 0 {
-		_ = zw.Close()
-
-		return false, errors.New(dir + " contains no files to scan")
-	}
-
-	if err = zw.Close(); err != nil {
-		return false, fmt.Errorf("zip %s: %w", dir, err)
-	}
-
-	return hasIndex, nil
+	return hasIndex, fileCount, err
 }
 
 // addZipEntry writes the file at path (relative to root/dir) into zw, using

@@ -10,15 +10,115 @@ import (
 )
 
 func TestClientBuildURLResolvesAPIPaths(t *testing.T) {
-	client := NewClient("https://api.example.com/root/", "", nil)
-
-	got, err := client.BuildURL("/api/v1/jobs/a%2Fb")
-	if err != nil {
-		t.Fatalf("BuildURL() error = %v", err)
+	cases := []struct {
+		name    string
+		baseURL string
+		apiPath string
+		want    string
+	}{
+		{
+			name:    "bare host",
+			baseURL: "https://api.example.com",
+			apiPath: "/api/v1/jobs/a%2Fb",
+			want:    "https://api.example.com/api/v1/jobs/a%2Fb",
+		},
+		{
+			name:    "trailing slash",
+			baseURL: "https://api.example.com/",
+			apiPath: "/api/v1/jobs/a%2Fb",
+			want:    "https://api.example.com/api/v1/jobs/a%2Fb",
+		},
+		{
+			name:    "subpath prefix without trailing slash",
+			baseURL: "https://api.example.com/root",
+			apiPath: "/api/v1/jobs/a%2Fb",
+			want:    "https://api.example.com/root/api/v1/jobs/a%2Fb",
+		},
+		{
+			name:    "subpath prefix with trailing slash",
+			baseURL: "https://api.example.com/root/",
+			apiPath: "/api/v1/jobs/a%2Fb",
+			want:    "https://api.example.com/root/api/v1/jobs/a%2Fb",
+		},
+		{
+			name:    "nested subpath preserves escaped slash and question mark",
+			baseURL: "https://api.example.com/a/b/",
+			apiPath: "/api/v1/jobs/job%2Fwith%3Freserved/stream",
+			want:    "https://api.example.com/a/b/api/v1/jobs/job%2Fwith%3Freserved/stream",
+		},
 	}
 
-	if got.String() != "https://api.example.com/api/v1/jobs/a%2Fb" {
-		t.Fatalf("BuildURL() = %q", got.String())
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			client := NewClient(tc.baseURL, "", nil)
+
+			got, err := client.BuildURL(tc.apiPath)
+			if err != nil {
+				t.Fatalf("BuildURL() error = %v", err)
+			}
+
+			if got.String() != tc.want {
+				t.Fatalf("BuildURL(%q) = %q, want %q", tc.apiPath, got.String(), tc.want)
+			}
+		})
+	}
+}
+
+func TestClientStripsAPIKeyOnCrossOriginRedirect(t *testing.T) {
+	var (
+		crossOriginKey string
+		sameOriginKey  string
+	)
+
+	targetServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		crossOriginKey = r.Header.Get("X-Api-Key")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer targetServer.Close()
+
+	var originServer *httptest.Server
+
+	originServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/cross":
+			http.Redirect(w, r, targetServer.URL+"/landed", http.StatusFound)
+		case "/api/v1/same":
+			http.Redirect(w, r, originServer.URL+"/api/v1/final", http.StatusFound)
+		case "/api/v1/final":
+			sameOriginKey = r.Header.Get("X-Api-Key")
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer originServer.Close()
+
+	client := NewClient(originServer.URL, "top-secret-key", nil)
+
+	if http.DefaultClient.CheckRedirect != nil {
+		t.Fatal("NewClient must not mutate http.DefaultClient.CheckRedirect")
+	}
+
+	var resp struct {
+		OK bool `json:"ok"`
+	}
+
+	if err := client.GetJSON(context.Background(), "/api/v1/cross", &resp); err != nil {
+		t.Fatalf("cross-origin GetJSON() error = %v", err)
+	}
+
+	if crossOriginKey != "" {
+		t.Fatalf("cross-origin redirect leaked X-Api-Key = %q, want empty", crossOriginKey)
+	}
+
+	if err := client.GetJSON(context.Background(), "/api/v1/same", &resp); err != nil {
+		t.Fatalf("same-origin GetJSON() error = %v", err)
+	}
+
+	if sameOriginKey != "top-secret-key" {
+		t.Fatalf("same-origin redirect X-Api-Key = %q, want top-secret-key", sameOriginKey)
 	}
 }
 

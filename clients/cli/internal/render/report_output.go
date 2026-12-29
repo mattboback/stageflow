@@ -40,7 +40,7 @@ func UnifiedReport(
 		return errors.New("--gate-policy must be raw or actionable")
 	}
 
-	selectedIssues, filters, err := ValidatedIssueSelection(doc, opts)
+	selectedIssues, filteredIssues, filters, err := validatedFilteredIssues(doc, opts)
 	if err != nil {
 		return err
 	}
@@ -52,14 +52,12 @@ func UnifiedReport(
 		return renderErr
 	}
 
-	gateIssues := selectedIssues
-
+	// Evaluate --fail-on against display-filtered issues BEFORE --max-issues
+	// truncation so higher-severity non-actionable findings cannot push
+	// actionable findings past the display limit.
+	gateIssues := filteredIssues
 	if opts.GatePolicy == "actionable" {
-		if hasDisplayFilters(opts) {
-			gateIssues = ActionableIssues(doc, selectedIssues)
-		} else {
-			gateIssues = ActionableIssues(doc, doc.Issues)
-		}
+		gateIssues = ActionableIssues(doc, filteredIssues)
 	}
 
 	fail, err := ShouldFailForSeverity(gateIssues, opts.FailSeverity)
@@ -72,13 +70,6 @@ func UnifiedReport(
 	}
 
 	return nil
-}
-
-func hasDisplayFilters(opts Options) bool {
-	return len(opts.Severities) > 0 ||
-		len(opts.Categories) > 0 ||
-		len(opts.Scanners) > 0 ||
-		strings.TrimSpace(opts.Page) != ""
 }
 
 func writeRenderedReport(
