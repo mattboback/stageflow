@@ -256,6 +256,13 @@ export interface PageOverviewElement {
  * via the `definition` "PageSEOSnapshot".
  */
 export interface PageSEOSnapshot {
+  statusCode?: number;
+  googlebotAllowed?: boolean;
+  googlebotNoindex?: boolean;
+  bingbotNoindex?: boolean;
+  inSitemap?: boolean;
+  sitemapGap?: boolean;
+  coverageNotes?: string[];
   title?: string;
   description?: string;
   canonical?: string;

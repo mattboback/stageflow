@@ -958,8 +958,14 @@ func (j *PageSEOHeading) UnmarshalJSON(value []byte) error {
 }
 
 type PageSEOSnapshot struct {
+	// BingbotNoindex corresponds to the JSON schema field "bingbotNoindex".
+	BingbotNoindex *bool `json:"bingbotNoindex,omitempty"`
+
 	// Canonical corresponds to the JSON schema field "canonical".
 	Canonical *string `json:"canonical,omitempty"`
+
+	// CoverageNotes corresponds to the JSON schema field "coverageNotes".
+	CoverageNotes []string `json:"coverageNotes,omitempty"`
 
 	// Description corresponds to the JSON schema field "description".
 	Description *string `json:"description,omitempty"`
@@ -967,8 +973,17 @@ type PageSEOSnapshot struct {
 	// ExternalLinks corresponds to the JSON schema field "externalLinks".
 	ExternalLinks *int `json:"externalLinks,omitempty"`
 
+	// GooglebotAllowed corresponds to the JSON schema field "googlebotAllowed".
+	GooglebotAllowed *bool `json:"googlebotAllowed,omitempty"`
+
+	// GooglebotNoindex corresponds to the JSON schema field "googlebotNoindex".
+	GooglebotNoindex *bool `json:"googlebotNoindex,omitempty"`
+
 	// Headings corresponds to the JSON schema field "headings".
 	Headings []PageSEOHeading `json:"headings,omitempty"`
+
+	// InSitemap corresponds to the JSON schema field "inSitemap".
+	InSitemap *bool `json:"inSitemap,omitempty"`
 
 	// InternalLinks corresponds to the JSON schema field "internalLinks".
 	InternalLinks *int `json:"internalLinks,omitempty"`
@@ -981,6 +996,12 @@ type PageSEOSnapshot struct {
 
 	// Robots corresponds to the JSON schema field "robots".
 	Robots *string `json:"robots,omitempty"`
+
+	// SitemapGap corresponds to the JSON schema field "sitemapGap".
+	SitemapGap *bool `json:"sitemapGap,omitempty"`
+
+	// StatusCode corresponds to the JSON schema field "statusCode".
+	StatusCode *int `json:"statusCode,omitempty"`
 
 	// StructuredDataTypes corresponds to the JSON schema field "structuredDataTypes".
 	StructuredDataTypes []string `json:"structuredDataTypes,omitempty"`
@@ -1007,6 +1028,12 @@ func (j *PageSEOSnapshot) UnmarshalJSON(value []byte) error {
 	}
 	if plain.InternalLinks != nil && 0 > *plain.InternalLinks {
 		return fmt.Errorf("field %s: must be >= %v", "internalLinks", 0)
+	}
+	if plain.StatusCode != nil && 599 < *plain.StatusCode {
+		return fmt.Errorf("field %s: must be <= %v", "statusCode", 599)
+	}
+	if plain.StatusCode != nil && 100 > *plain.StatusCode {
+		return fmt.Errorf("field %s: must be >= %v", "statusCode", 100)
 	}
 	if plain.WordCount != nil && 0 > *plain.WordCount {
 		return fmt.Errorf("field %s: must be >= %v", "wordCount", 0)

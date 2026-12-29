@@ -1152,6 +1152,32 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
+        },
+        "googlebotAllowed": {
+          "type": "boolean"
+        },
+        "googlebotNoindex": {
+          "type": "boolean"
+        },
+        "bingbotNoindex": {
+          "type": "boolean"
+        },
+        "inSitemap": {
+          "type": "boolean"
+        },
+        "sitemapGap": {
+          "type": "boolean"
+        },
+        "coverageNotes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "title": {
           "type": "string"
         },
