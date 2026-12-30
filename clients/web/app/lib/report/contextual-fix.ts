@@ -6,7 +6,7 @@ import type {
 } from '../types/unified-report';
 import { suggestAccessibleColors } from '../utils/contrast';
 
-import { getContrastData } from './contrast-verify';
+import { getContrastData, targetContrastRatio } from './contrast-verify';
 
 /** One block of an axe failure summary: every check must pass, or any one of them. */
 export interface FailureCheckGroup {
@@ -127,7 +127,7 @@ export function generateContextualFix(
 		if (data?.contrastRatio && data?.expectedContrastRatio) {
 			const fg = data.fgColor ? ` (foreground ${data.fgColor})` : '';
 			const bg = data.bgColor ? ` against ${data.bgColor}` : '';
-			return `Current contrast ratio is ${data.contrastRatio}:1${fg}${bg}. Adjust foreground or background to reach at least ${data.expectedContrastRatio}:1.`;
+			return `Current contrast ratio is ${data.contrastRatio}:1${fg}${bg}. Adjust foreground or background to reach at least ${targetContrastRatio(data)}:1.`;
 		}
 		return 'Adjust foreground or background colors to meet WCAG contrast minimums (4.5:1 for normal text, 3:1 for large text).';
 	}
@@ -347,7 +347,7 @@ export function resolveIssueRemediation(
 
 	if (ruleId.includes('color-contrast') || ruleId === 'contrast') {
 		const data = getContrastData(issue);
-		const target = Number(data?.expectedContrastRatio) || 4.5;
+		const target = targetContrastRatio(data);
 		if (data?.fgColor && data.bgColor) {
 			const suggested = suggestAccessibleColors(data.fgColor, data.bgColor, target);
 			const nextHex = suggested?.target?.hex ?? suggested?.aa?.hex;

@@ -14,6 +14,7 @@ import { IssueDetailModal } from './IssueDetailModal';
 import { IssueRowCard } from './IssueRowCard';
 import { LighthouseSummary } from './LighthouseSummary';
 import { ManualChecksPanel } from './ManualChecksPanel';
+import { ReportBreakdown } from './ReportBreakdown';
 import { ReportHeader } from './ReportHeader';
 import { ScannerText } from './ScannerText';
 import { SeverityBar, SeverityLegend } from './SeverityBar';
@@ -59,15 +60,14 @@ describe('ReportHeader', () => {
 		expect(totals.textContent).not.toContain('critical');
 	});
 
-	it('turns severity counts and scanner chips into findings filters', () => {
+	it('turns severity counts and scanner names into findings filters', () => {
 		const onReviewSeverity = vi.fn();
 		const onSelectScanner = vi.fn();
 		render(
-			<ReportHeader
-				report={report}
-				onReviewSeverity={onReviewSeverity}
-				onSelectScanner={onSelectScanner}
-			/>
+			<>
+				<ReportHeader report={report} onReviewSeverity={onReviewSeverity} />
+				<ReportBreakdown report={report} onSelectScanner={onSelectScanner} />
+			</>
 		);
 
 		const critical = report.summary.bySeverity.critical ?? 0;
@@ -116,7 +116,7 @@ describe('ReportHeader', () => {
 		const demo = JSON.parse(
 			readFileSync(path.resolve('public/demo/report.json'), 'utf8')
 		) as UnifiedReport;
-		const view = render(<ReportHeader report={demo} scoreModel={explainScore(demo)} />);
+		const view = render(<ReportBreakdown report={demo} scoreModel={explainScore(demo)} />);
 		fireEvent.click(screen.getByText('How is this scored?'));
 		const table = screen.getByRole('table', { name: 'What’s lowering the score' });
 		const rows = within(table)
@@ -127,22 +127,22 @@ describe('ReportHeader', () => {
 		expect(rows).toHaveLength(5);
 
 		// The contract fixture's recorded score does not follow from its findings.
-		view.rerender(<ReportHeader report={report} scoreModel={explainScore(report)} />);
+		view.rerender(<ReportBreakdown report={report} scoreModel={explainScore(report)} />);
 		expect(screen.getByText(/starts at 100/)).toBeTruthy();
-		expect(screen.queryByRole('table')).toBeNull();
+		expect(screen.queryByRole('table', { name: 'What’s lowering the score' })).toBeNull();
 	});
 
 	it('says expected staging observations are left out only when the score leaves them out', () => {
 		const demo = JSON.parse(
 			readFileSync(path.resolve('public/demo/report.json'), 'utf8')
 		) as UnifiedReport;
-		const view = render(<ReportHeader report={demo} />);
+		const view = render(<ReportBreakdown report={demo} />);
 		expect(screen.getByText(/Expected staging observations and findings/)).toBeTruthy();
 
 		// An older report scores from its summary, which counts them.
 		const legacy: UnifiedReport = { ...demo };
 		delete legacy.assessment;
-		view.rerender(<ReportHeader report={legacy} />);
+		view.rerender(<ReportBreakdown report={legacy} />);
 		expect(screen.queryByText(/Expected staging observations/)).toBeNull();
 		expect(screen.getByText(/Findings that need a human check are left out/)).toBeTruthy();
 	});

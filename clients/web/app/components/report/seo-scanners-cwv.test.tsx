@@ -25,7 +25,7 @@ import { OfflineAudit } from '../../offline/OfflineAudit';
 import Home from '../../routes/home';
 import Playground from '../../routes/playground';
 import { IssueDetailModal } from './IssueDetailModal';
-import { IssueFilterSidebar } from './IssueFilterSidebar';
+import { IssueFilterBar } from './IssueFilterBar';
 import { LighthouseSummary } from './LighthouseSummary';
 import { ReportSectionNav } from './ReportSectionNav';
 import { SeoPreviewPanel } from './SeoPreviewPanel';
@@ -504,7 +504,7 @@ describe('Domain sub-scores, filters & structured evidence cards for new scanner
 
 		const onDomainChange = vi.fn();
 		render(
-			<IssueFilterSidebar
+			<IssueFilterBar
 				scanners={reportWithPerf.scanners}
 				pages={reportWithPerf.pages}
 				categories={['performance', 'seo']}

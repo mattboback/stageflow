@@ -202,6 +202,7 @@ export function VisualReviewPanel({
 			? tabOverride.tab
 			: defaultRightTab;
 	const locationTabBaseId = useId();
+	const pickerId = useId();
 	const moveLocationTab = useRovingTabList(2, (index) => {
 		if (!selectedPage) return;
 		setTabOverride({ pageId: selectedPage.id, tab: index === 0 ? 'pinned' : 'pagelevel' });
@@ -377,7 +378,25 @@ export function VisualReviewPanel({
 				</ul>
 			</aside>
 
-			<section className="vrev__stage">
+			<section className="vrev__stage" aria-label="Page screenshot">
+				{/* The page list, where there is no room for one (visual-review.css). */}
+				<div className="vrev__picker">
+					<label className="label" htmlFor={pickerId}>
+						Page
+					</label>
+					<select
+						id={pickerId}
+						className="ifilter__select"
+						value={selectedPage.id}
+						onChange={(event) => onSelectPage(event.target.value)}
+					>
+						{report.pages.map((page) => (
+							<option key={page.id} value={page.id}>
+								{page.path ?? page.url} ({issuesByPage[page.id]?.length ?? 0})
+							</option>
+						))}
+					</select>
+				</div>
 				{canRenderScreenshot && (
 					<div className="vrev__stage-bar">
 						<div className="vrev__zoom" role="group" aria-label="Zoom">

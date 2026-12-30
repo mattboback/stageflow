@@ -189,12 +189,19 @@ test('report actions can save locally and delete the hosted job', async ({ page,
 	});
 
 	await page.goto(`/scan/${JOB_ID}/report`);
+	const more = page.getByRole('button', { name: 'More actions' });
+	await more.click();
 	await page.getByRole('button', { name: 'Copy share link' }).click();
 	await expect(page.getByRole('button', { name: 'Link copied' })).toBeVisible();
 
+	await page.keyboard.press('Escape');
+	await expect(more).toBeFocused();
+
+	await page.getByRole('button', { name: 'Save to project' }).click();
 	await page.getByRole('button', { name: 'Save in this browser' }).click();
 	await expect(page.getByText(/Saved in this browser/)).toBeVisible();
 
+	await more.click();
 	await page.getByRole('button', { name: 'Delete this scan' }).click();
 	const dialog = page.getByRole('dialog');
 	await expect(dialog.getByText(/job record and hosted files at once/)).toBeVisible();
@@ -220,6 +227,7 @@ test.describe('delete conflict', () => {
 		});
 
 		await page.goto(`/scan/${JOB_ID}/report`);
+		await page.getByRole('button', { name: 'More actions' }).click();
 		await page.getByRole('button', { name: 'Delete this scan' }).click();
 		await page.getByRole('dialog').getByRole('button', { name: 'Delete scan' }).click();
 		await expect(page.getByRole('alert')).toHaveText(/still running/i);
@@ -245,12 +253,18 @@ test('report page renders the fixture report end to end', async ({ page }) => {
 	).toBeVisible();
 	await expect(totals.getByText('Human review')).toHaveCount(0);
 
-	// Review landing: review-next CTA, filter toolbar, three-panel visual review.
+	// Overview, where ?section=overview has always landed: what needs a person.
 	await expect(page.getByText(/findings need review|findings reviewed/)).toBeVisible();
 	// The severity legend is text, and each entry filters Findings.
 	await expect(totals.getByRole('button', { name: /^\d+ critical$/ })).toBeVisible();
-	await expect(page.getByRole('heading', { name: 'Pages', exact: true })).toBeVisible();
+
+	// Visual review: a page picker beside the findings, and a page list where it fits.
+	await page.getByRole('tab', { name: 'Visual review' }).click();
 	await expect(page.getByRole('heading', { name: 'Findings on this page' })).toBeVisible();
+	await expect(page.getByLabel('Page', { exact: true })).toBeVisible();
+	await page.setViewportSize({ width: 1920, height: 1000 });
+	await expect(page.getByRole('heading', { name: 'Pages', exact: true })).toBeVisible();
+	await expect(page.getByLabel('Page', { exact: true })).toBeHidden();
 
 	expect(pageErrors).toEqual([]);
 });
@@ -275,6 +289,7 @@ test('review queue records contrast and generic human decisions', async ({ page 
 	await expect(totals.getByText('Human review')).toHaveCount(0);
 	await expect(totals.getByText(/need a human check/)).toHaveCount(0);
 	await expect(page.getByText('needs review', { exact: true })).toHaveCount(0);
+	await page.getByRole('tab', { name: 'Visual review' }).click();
 	// This fixture has no screenshot pins; its findings live in the page-level tab.
 	await page.getByRole('tab', { name: /^Page-level/ }).click();
 	// Both reviewed findings are attached to the selected page.
@@ -398,9 +413,7 @@ test('every width can reach all three theme choices', async ({ page }) => {
 test.describe('mobile report (390×844)', () => {
 	test.use({ viewport: { width: 390, height: 844 } });
 
-	test('review tab leads with confirmed fixes and keeps human checks secondary', async ({
-		page
-	}) => {
+	test('overview leads with confirmed fixes and keeps human checks secondary', async ({ page }) => {
 		await mockReportRoutes(page);
 		const pageErrors = collectPageErrors(page);
 

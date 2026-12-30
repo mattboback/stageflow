@@ -25,6 +25,7 @@
 
 .remediation__pane {
 	display: grid;
+	align-content: start;
 	gap: 0.35rem;
 	min-width: 0;
 }

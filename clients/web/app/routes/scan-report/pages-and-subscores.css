@@ -127,99 +127,121 @@
 	overflow: hidden;
 }
 
-/* ---- Phase 4: Domain Sub-Scores & Passed Checks in ReportHeader -------- */
-.rhead__passed-pill {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.3rem;
-	padding: 0.28rem 0.65rem;
-	border-radius: var(--r-pill);
-	border: 1px solid var(--sev-pass-edge);
-	background: var(--sev-pass-wash);
-	color: var(--sev-pass-ink);
-	font-size: var(--fs-2);
-	font-weight: 600;
-	line-height: 1;
-	white-space: nowrap;
+/* ---- overview: the work on the left, the numbers behind it on the right ---- */
+.roverview {
+	container-type: inline-size;
+	display: grid;
+	gap: var(--sp-4);
+	margin-top: var(--sp-4);
+}
+.roverview__grid,
+.roverview__main,
+.roverview__side {
+	display: grid;
+	gap: var(--sp-4);
+	align-content: start;
+	min-width: 0;
+}
+@container (min-width: 60rem) {
+	.roverview__grid {
+		grid-template-columns: minmax(0, 1fr) 21rem;
+	}
 }
 
-.rhead__domains {
-	display: flex;
-	flex-wrap: wrap;
-	gap: var(--sp-2);
-	margin-top: var(--sp-3);
-}
-
-.rhead__domain-pill {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.45rem;
-	padding: 0.32rem 0.65rem;
+/* ---- score breakdown (ReportBreakdown.tsx) ---- */
+.rbreak {
 	border: 1px solid var(--line);
-	border-radius: var(--r-sm);
-	background: var(--surface-sunk);
-	font-family: inherit;
+	border-radius: var(--r-md);
+	background: var(--surface);
+	overflow: hidden;
+}
+.rbreak h2 {
+	margin: 0;
+	padding: var(--sp-3) var(--sp-4) var(--sp-1);
+	font-size: var(--fs-5);
+}
+.rbreak__text {
+	margin: 0;
+	padding: 0 var(--sp-4);
 	font-size: var(--fs-3);
-	color: var(--ink);
-	transition:
-		border-color var(--dur-1) var(--ease),
-		background-color var(--dur-1) var(--ease);
+	color: var(--ink-muted);
 }
-
-button.rhead__domain-pill {
-	cursor: pointer;
+.rbreak > .btn {
+	margin: var(--sp-3) var(--sp-4) var(--sp-4);
 }
-
-button.rhead__domain-pill:hover {
-	border-color: var(--signal);
-	background: var(--signal-wash);
+.rbreak .table {
+	font-size: var(--fs-3);
 }
-
-.rhead__domain-label {
+.rbreak .table th,
+.rbreak .table td {
+	padding-block: 0.4rem;
+}
+.rbreak__name {
+	padding: 0;
+	border: 0;
+	background: none;
+	font: inherit;
+	color: var(--ink-strong);
+	font-weight: 500;
+	text-align: left;
+}
+button.rbreak__name:hover {
+	color: var(--signal-ink);
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+.rbreak__led {
+	display: inline-block;
+	width: 0.5rem;
+	height: 0.5rem;
+	margin-right: var(--sp-2);
+	border-radius: 50%;
+	background: var(--ink-faint);
+}
+.rbreak__led[data-tone='success'] {
+	background: var(--sev-pass);
+}
+.rbreak__led[data-tone='warning'] {
+	background: var(--sev-moderate);
+}
+.rbreak__led[data-tone='danger'] {
+	background: var(--sev-critical);
+}
+.rbreak__failed {
+	color: var(--sev-critical-ink);
+}
+.rbreak__grade {
+	display: inline-block;
+	min-width: 1.6rem;
+	margin-left: var(--sp-1);
 	font-weight: 600;
 	color: var(--ink-muted);
 }
-
-button.rhead__domain-pill:hover .rhead__domain-label {
-	color: var(--signal-ink);
-}
-
-.rhead__domain-score {
-	font-weight: 600;
-	color: var(--ink-strong);
-}
-
-.rhead__domain-grade {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	padding: 0.12rem 0.42rem;
-	border-radius: var(--r-xs);
-	font-size: var(--fs-1);
-	font-weight: 600;
-	background: var(--surface);
-	color: var(--ink-strong);
-	border: 1px solid var(--line);
-}
-
-.rhead__domain-grade[data-tone='strong'] {
+.rbreak__grade[data-tone='strong'] {
 	color: var(--sev-pass-ink);
-	background: var(--sev-pass-wash);
-	border-color: var(--sev-pass-edge);
 }
-
-.rhead__domain-grade[data-tone='watch'],
-.rhead__domain-grade[data-tone='needs-work'] {
+.rbreak__grade[data-tone='watch'],
+.rbreak__grade[data-tone='needs-work'] {
 	color: var(--sev-moderate-ink);
-	background: var(--sev-moderate-wash);
-	border-color: var(--sev-moderate-edge);
 }
-
-.rhead__domain-grade[data-tone='high-risk'],
-.rhead__domain-grade[data-tone='failing'] {
+.rbreak__grade[data-tone='high-risk'],
+.rbreak__grade[data-tone='failing'] {
 	color: var(--sev-critical-ink);
-	background: var(--sev-critical-wash);
-	border-color: var(--sev-critical-edge);
+}
+.rtriage {
+	margin: 0;
+	padding: 0 var(--sp-4) var(--sp-2);
+	list-style: none;
+	font-size: var(--fs-3);
+}
+.rtriage li {
+	display: flex;
+	justify-content: space-between;
+	gap: var(--sp-3);
+	padding-block: 0.4rem;
+}
+.rtriage li + li {
+	border-top: 1px solid var(--line);
 }
 
 /* ---- Phase 4: PagesView pin overlays, badges & filter footer ----------- */

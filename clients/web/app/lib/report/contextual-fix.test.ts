@@ -158,3 +158,15 @@ describe('generateContextualFix', () => {
 		expect(generateContextualFix(issue('region'), null)).toBeNull();
 	});
 });
+
+describe('contrast guidance', () => {
+	it.each([
+		['4.5:1', '4.5:1'],
+		['3:1', '3:1'],
+		[4.5, '4.5:1']
+	])('asks for the ratio axe recorded as %s', (expectedContrastRatio, target) => {
+		const finding = issue('color-contrast');
+		finding.scannerData = { contrastData: { contrastRatio: 2.07, expectedContrastRatio } };
+		expect(generateContextualFix(finding, null)).toContain(`to reach at least ${target}.`);
+	});
+});

@@ -17,7 +17,7 @@ import {
 } from '../../lib/report';
 
 import type { ReviewVerdict } from '../../lib/report/review-verdict';
-import { IssueFilterSidebar } from './IssueFilterSidebar';
+import { IssueFilterBar } from './IssueFilterBar';
 import { IssueGroupRow } from './IssueGroupRow';
 import { IssueRowCard } from './IssueRowCard';
 
@@ -240,7 +240,7 @@ export function IssuesView({
 		});
 
 	const sidebar = (
-		<IssueFilterSidebar
+		<IssueFilterBar
 			scanners={report.scanners}
 			pages={report.pages}
 			categories={categories}
@@ -272,7 +272,7 @@ export function IssuesView({
 			<div className="iview__toolbar">
 				<input
 					type="search"
-					className="isidebar__search"
+					className="ifilter__search"
 					placeholder="Search findings…"
 					value={searchQuery}
 					onChange={(e) => onSearchChange(e.target.value)}
@@ -367,7 +367,7 @@ export function IssuesView({
 						<label className="ilist__sort">
 							<span>Sort</span>
 							<select
-								className="isidebar__select ilist__sort-select"
+								className="ifilter__select ilist__sort-select"
 								value={sortKey}
 								onChange={(e) => {
 									const next = e.target.value;

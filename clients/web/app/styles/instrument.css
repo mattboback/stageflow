@@ -624,12 +624,11 @@ pre {
 @media (max-width: 640px) {
 	/* Touch targets: guarantee ~44px hit areas */
 	.nav a.navlink,
-	.nav .btn--sm,
-	.btn,
-	.btn--sm {
+	/* The element is in the selector so these outrank the sizes defined later. */
+	:is(a, button, label).btn {
 		min-height: 44px;
 	}
-	.btn--icon {
+	:is(a, button).btn--icon {
 		min-width: 44px;
 		min-height: 44px;
 	}

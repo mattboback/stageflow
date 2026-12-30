@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { loadAllScansFixture } from '../../test/load-fixture';
 import { ReportView, type ReportViewProps } from './ReportView';
 
-function renderView(overrides: Partial<ReportViewProps> = {}) {
+function renderView(overrides: Partial<ReportViewProps> = {}, entry = '/') {
 	const Stub = createRoutesStub([
 		{
 			path: '/',
@@ -23,7 +23,7 @@ function renderView(overrides: Partial<ReportViewProps> = {}) {
 			)
 		}
 	]);
-	return render(<Stub />);
+	return render(<Stub initialEntries={[entry]} />);
 }
 
 describe('ReportView acquisition states', () => {
@@ -102,5 +102,35 @@ describe('report source address', () => {
 		renderView({ report, sourceUrlMode: 'label' });
 		expect(screen.getByText('Example site · https://sample.stageflow.org/')).toBeTruthy();
 		expect(screen.queryByRole('link', { name: /https:\/\/sample\.stageflow\.org/ })).toBeNull();
+	});
+});
+
+describe('report links', () => {
+	const report = loadAllScansFixture();
+	const pageId = report.pages[0]!.id;
+
+	it.each([
+		['/', 'overview'],
+		// Saved before the tabs were split: both named what is now the landing tab.
+		['/?section=overview', 'overview'],
+		['/?section=review', 'overview'],
+		// A bare page id has always opened that page's screenshot.
+		[`/?page=${pageId}`, 'visual'],
+		['/?section=visual', 'visual'],
+		[`/?section=issues&page=${pageId}`, 'issues'],
+		['/?section=artifacts', 'artifacts'],
+		['/?section=unknown', 'overview']
+	])('%s opens the %s tab', (entry, section) => {
+		const { container } = renderView({ report }, entry);
+		expect(container.querySelector(`#report-tab-${section}`)?.getAttribute('aria-selected')).toBe(
+			'true'
+		);
+		expect(container.querySelector(`#report-panel-${section}`)).toBeTruthy();
+	});
+
+	it('returns to Overview from a page without falling back into Visual review', () => {
+		const { container } = renderView({ report }, `/?page=${pageId}`);
+		fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
+		expect(container.querySelector('#report-panel-overview')).toBeTruthy();
 	});
 });

@@ -1,11 +1,30 @@
-/* ---- visual review: three equal-height panels fill the viewport ---- */
+/* ---- visual review ----
+   Equal-height panes that fill the viewport once the tabs reach the top bar.
+   The page list is a pane only where the screenshot can spare the width;
+   otherwise it is the picker above the screenshot. Measured on the container,
+   because the app's sidebar changes what a viewport width leaves. */
+.rsection-visual {
+	container-type: inline-size;
+}
 .vrev {
-	--vrev-h: max(480px, calc(100dvh - 11.25rem));
+	--vrev-h: max(480px, calc(100dvh - var(--chrome-top) - 5rem));
 	display: grid;
-	grid-template-columns: minmax(15rem, 16.25rem) minmax(0, 1fr) minmax(22rem, 25rem);
-	gap: var(--sp-4);
+	grid-template-columns: 15rem minmax(0, 1fr) 22rem;
+	gap: var(--sp-3);
 	margin-top: var(--sp-4);
 	align-items: stretch;
+}
+.vrev__picker {
+	display: none;
+	align-items: center;
+	gap: var(--sp-2);
+	padding: var(--sp-2) var(--sp-3);
+	border-bottom: 1px solid var(--line);
+}
+.vrev__picker select {
+	flex: 1;
+	min-width: 0;
+	max-width: 28rem;
 }
 .vrev__pages,
 .vrev__issues {
@@ -28,17 +47,13 @@
 }
 .vrev__pages-head h2,
 .vrev__issues-head h2 {
-	font-size: var(--fs-6);
+	font-size: var(--fs-5);
 	color: var(--ink-strong);
 	margin: 0;
 }
 .vrev__issues-count {
 	font-size: var(--fs-3);
-	font-weight: 600;
-	color: var(--ink-strong);
-	padding: 0.14rem 0.55rem;
-	background: var(--surface-sunk);
-	border-radius: var(--r-pill);
+	color: var(--ink-muted);
 	font-variant-numeric: tabular-nums;
 }
 .vrev__pages-list {
@@ -85,7 +100,7 @@
 	align-items: center;
 	gap: var(--sp-2);
 	width: 100%;
-	padding: var(--sp-3) var(--sp-4);
+	padding: var(--sp-2) var(--sp-4);
 	background: transparent;
 	border: 0;
 	border-bottom: 1px solid var(--line);
@@ -278,8 +293,8 @@
 	gap: 0.25rem;
 	margin-left: auto;
 	padding: 0.35rem 0.7rem;
-	border: 1px solid var(--line-strong);
-	border-radius: var(--r-pill);
+	border: 1px solid var(--line-control);
+	border-radius: var(--r-sm);
 	background: var(--surface);
 	color: var(--ink-strong);
 	font-size: var(--fs-3);
@@ -412,8 +427,35 @@
 	padding: var(--sp-4);
 }
 
+@container (max-width: 77.5rem) {
+	.vrev {
+		grid-template-columns: minmax(0, 1fr) 21rem;
+	}
+	.vrev__pages {
+		display: none;
+	}
+	.vrev__picker {
+		display: flex;
+	}
+}
+/* Stacked, the page owns vertical scroll: no lists that scroll on their own. */
+@container (max-width: 52rem) {
+	.vrev {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.vrev__stage,
+	.vrev__issues {
+		height: auto;
+		max-height: none;
+	}
+	.vrev__viewport {
+		max-height: 70vh;
+	}
+}
+
 /* Phones: every screenshot control keeps a 44px target. */
 @media (max-width: 640px) {
+	.vrev__picker select,
 	.vrev__stage-bar .seg button,
 	.vrev__stage-bar .btn {
 		min-height: 44px;

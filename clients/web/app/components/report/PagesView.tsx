@@ -75,7 +75,7 @@ export function PagesView({ report, screenshots, onSelectPage, onFilterPage }: P
 				<label className="pgrid__sort">
 					<span>Sort by</span>
 					<select
-						className="isidebar__select pgrid__sort-select"
+						className="ifilter__select pgrid__sort-select"
 						value={sort}
 						onChange={(e) => setSort(e.target.value as PageSort)}
 						aria-label="Sort pages"

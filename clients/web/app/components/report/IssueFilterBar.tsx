@@ -40,7 +40,7 @@ const DOMAIN_OPTIONS = [
 	{ value: 'best-practices', label: 'Best Practices' }
 ] as const;
 
-export function IssueFilterSidebar({
+export function IssueFilterBar({
 	scanners,
 	pages,
 	categories,
@@ -75,12 +75,12 @@ export function IssueFilterSidebar({
 		searchQuery.trim().length > 0;
 
 	return (
-		<aside className="iview__panel isidebar" aria-label="Finding filters">
-			<div className="isidebar__group">
+		<aside className="ifilter" aria-label="Finding filters">
+			<div className="ifilter__group">
 				<h3>Search</h3>
 				<input
 					type="search"
-					className="isidebar__search"
+					className="ifilter__search"
 					placeholder="Title · rule · selector · HTML…"
 					value={searchQuery}
 					onChange={(e) => onSearchChange(e.target.value)}
@@ -88,9 +88,9 @@ export function IssueFilterSidebar({
 				/>
 			</div>
 
-			<div className="isidebar__group" aria-label="Filter by severity">
+			<div className="ifilter__group" aria-label="Filter by severity">
 				<h3>Severity</h3>
-				<div className="isidebar__chips">
+				<div className="ifilter__chips">
 					<button
 						type="button"
 						className={`sev-chip${!activeSeverity ? ' active' : ''}`}
@@ -117,10 +117,10 @@ export function IssueFilterSidebar({
 			</div>
 
 			{onDomainChange && (
-				<div className="isidebar__group">
+				<div className="ifilter__group">
 					<h3>Domain</h3>
 					<select
-						className="isidebar__select"
+						className="ifilter__select"
 						value={activeDomain ?? ''}
 						onChange={(e) => onDomainChange(e.target.value || null)}
 						aria-label="Filter by domain"
@@ -135,10 +135,10 @@ export function IssueFilterSidebar({
 				</div>
 			)}
 
-			<div className="isidebar__group">
+			<div className="ifilter__group">
 				<h3>Scanner</h3>
 				<select
-					className="isidebar__select"
+					className="ifilter__select"
 					value={activeScanner ?? ''}
 					onChange={(e) => onScannerChange(e.target.value || null)}
 					aria-label="Filter by scanner"
@@ -156,10 +156,10 @@ export function IssueFilterSidebar({
 			</div>
 
 			{pages.length > 1 && (
-				<div className="isidebar__group">
+				<div className="ifilter__group">
 					<h3>Page</h3>
 					<select
-						className="isidebar__select"
+						className="ifilter__select"
 						value={activePage ?? ''}
 						onChange={(e) => onPageChange(e.target.value || null)}
 						aria-label="Filter by page"
@@ -175,10 +175,10 @@ export function IssueFilterSidebar({
 			)}
 
 			{categories.length > 0 && (
-				<div className="isidebar__group">
+				<div className="ifilter__group">
 					<h3>Category</h3>
 					<select
-						className="isidebar__select"
+						className="ifilter__select"
 						value={activeCategory ?? ''}
 						onChange={(e) => onCategoryChange(e.target.value || null)}
 						aria-label="Filter by category"
@@ -194,10 +194,10 @@ export function IssueFilterSidebar({
 			)}
 
 			{onDispositionChange && (
-				<div className="isidebar__group">
+				<div className="ifilter__group">
 					<h3>Disposition</h3>
 					<select
-						className="isidebar__select"
+						className="ifilter__select"
 						value={activeDisposition ?? ''}
 						onChange={(e) => onDispositionChange(e.target.value || null)}
 						aria-label="Filter by disposition"
@@ -211,10 +211,10 @@ export function IssueFilterSidebar({
 			)}
 
 			{onVerdictChange && (
-				<div className="isidebar__group">
+				<div className="ifilter__group">
 					<h3>Review Verdict</h3>
 					<select
-						className="isidebar__select"
+						className="ifilter__select"
 						value={activeVerdict ?? ''}
 						onChange={(e) => onVerdictChange(e.target.value || null)}
 						aria-label="Filter by review verdict"
@@ -227,16 +227,12 @@ export function IssueFilterSidebar({
 				</div>
 			)}
 
-			<div className="isidebar__group isidebar__group--footer">
-				<p className="isidebar__tally">
+			<div className="ifilter__group ifilter__group--footer">
+				<p className="ifilter__tally">
 					Showing <b className="num">{filteredCount}</b> of {totalCount}
 				</p>
 				{hasActiveFilters && (
-					<button
-						type="button"
-						className="btn btn--quiet btn--sm isidebar__clear"
-						onClick={onClear}
-					>
+					<button type="button" className="btn btn--quiet btn--sm" onClick={onClear}>
 						Reset filters
 					</button>
 				)}

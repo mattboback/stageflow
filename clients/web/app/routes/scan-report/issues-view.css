@@ -1,17 +1,13 @@
-/* ---- issues view: sidebar + list grid ---- */
+/* ---- findings: a filter bar over one list ---- */
 .iview {
 	display: grid;
-	grid-template-columns: 18rem minmax(0, 1fr);
-	gap: var(--sp-5);
-	margin-top: var(--sp-5);
-	align-items: start;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--sp-3);
+	margin-top: var(--sp-4);
 }
-/* Desktop keeps the sidebar in the grid; the toolbar/sheet are mobile-only. */
+/* The filters sit above the list; the toolbar and sheet are for phones. */
 .iview__toolbar {
 	display: none;
-}
-.iview__side {
-	display: contents;
 }
 .iview__sheet-done {
 	display: none;
@@ -52,45 +48,28 @@
 	padding: var(--sp-4);
 }
 
-/* ---- filter sidebar ---- */
-.isidebar {
-	position: sticky;
-	/* Clears the top bar and the sticky section tabs beneath it, which
-	   the filters would otherwise slide under. */
-	top: calc(var(--chrome-top) + 60px);
-	display: grid;
-	gap: var(--sp-5);
+/* ---- filter bar ---- */
+.ifilter {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--sp-2);
 }
-.isidebar__group h3 {
-	font-family: var(--sans);
-	font-size: var(--fs-3);
-	color: var(--ink-muted);
+.ifilter__group h3 {
 	margin: 0 0 var(--sp-2);
+	font-size: var(--fs-3);
 	font-weight: 600;
+	color: var(--ink-muted);
 }
-.isidebar__chips {
-	display: grid;
-	grid-template-columns: 1fr 1fr;
-	gap: 6px;
+.ifilter__chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
 }
-.isidebar__search {
-	width: 100%;
-	padding: 0.6rem 0.8rem;
-	font-size: var(--fs-4);
-	border: 1px solid var(--line-strong);
-	border-radius: var(--r-sm);
-	background: var(--surface);
-	color: var(--ink-strong);
-	font-family: inherit;
-}
-.isidebar__search:focus-visible {
-	outline: none;
-	border-color: var(--signal);
-	box-shadow: 0 0 0 3px var(--signal-wash);
-}
-.isidebar__select {
-	width: 100%;
-	padding: 0.55rem 0.7rem;
+.ifilter__search,
+.ifilter__select {
+	min-height: 34px;
+	padding: 0.3rem 0.65rem;
 	font-size: var(--fs-4);
 	border: 1px solid var(--line-strong);
 	border-radius: var(--r-sm);
@@ -98,22 +77,39 @@
 	color: var(--ink);
 	font-family: inherit;
 }
-/* .btn--quiet stretched across the sidebar; the dashed border marks it as a
-   reset rather than another filter */
-.isidebar__clear {
+.ifilter__search {
 	width: 100%;
-	border: 1px dashed var(--line-strong);
+	color: var(--ink-strong);
 }
-.isidebar__group--footer {
-	margin-top: auto;
-}
-.isidebar__tally {
-	margin: 0 0 0.6rem;
+.ifilter__tally {
+	margin: 0;
 	font-size: var(--fs-3);
 	color: var(--ink-muted);
 }
-.isidebar__tally b {
+.ifilter__tally b {
 	color: var(--ink-strong);
+}
+@media (min-width: 881px) {
+	.ifilter__group:first-child {
+		flex: 1 1 14rem;
+		max-width: 24rem;
+	}
+	/* Each control's first option already says what it filters. */
+	.ifilter__group h3 {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		margin: -1px;
+		overflow: hidden;
+		clip: rect(0, 0, 0, 0);
+	}
+	.ifilter__select {
+		max-width: 11rem;
+	}
+	/* The list's own head has the count. */
+	.ifilter__tally {
+		display: none;
+	}
 }
 
 /* ---- issue list ---- */
@@ -123,8 +119,6 @@
 	justify-content: space-between;
 	gap: var(--sp-3);
 	flex-wrap: wrap;
-	padding: var(--sp-2) 0 var(--sp-3);
-	margin-bottom: var(--sp-2);
 	border-bottom: 1px solid var(--line);
 }
 .ilist__head-count {
@@ -142,6 +136,9 @@
 	font-size: var(--fs-3);
 	color: var(--ink-muted);
 }
+label.ilist__sort {
+	flex-wrap: nowrap;
+}
 .ilist__group-toggle {
 	display: inline-flex;
 	align-items: center;
@@ -156,9 +153,10 @@
 /* The findings list runs flush to the card edge; the head keeps its inset. */
 .iview__panel--flush {
 	padding: 0;
+	overflow: hidden;
 }
 .iview__panel--flush .ilist__head {
-	padding: 0.7rem 1.1rem 0.85rem;
+	padding: var(--sp-2) var(--sp-4);
 }
 
 /* ---- single issue row ---- */
@@ -167,7 +165,7 @@
 	grid-template-columns: auto minmax(0, 1fr) auto;
 	gap: var(--sp-3);
 	align-items: start;
-	padding: var(--sp-4);
+	padding: var(--sp-3) var(--sp-4);
 	border-top: 1px solid var(--line);
 	transition: background-color 0.12s;
 }
@@ -198,9 +196,9 @@ button.irow {
 	font-family: var(--sans);
 	font-weight: 600;
 	color: var(--ink-strong);
-	font-size: var(--fs-5);
-	margin: 0 0 var(--sp-1);
-	line-height: 1.35;
+	font-size: var(--fs-4);
+	margin: 0 0 0.15rem;
+	line-height: 1.4;
 }
 .irow__meta {
 	display: flex;
@@ -228,10 +226,10 @@ button.irow {
 }
 .irow__desc {
 	color: var(--ink-muted);
-	font-size: var(--fs-4);
-	line-height: 1.55;
-	margin: var(--sp-2) 0 0;
-	max-width: 72ch;
+	font-size: var(--fs-3);
+	line-height: 1.5;
+	margin: var(--sp-1) 0 0;
+	max-width: 90ch;
 }
 .irow__right {
 	display: flex;
@@ -242,7 +240,6 @@ button.irow {
 	text-align: right;
 }
 .irow__count {
-	font-size: var(--fs-6);
 	font-weight: 600;
 	color: var(--ink-strong);
 	font-variant-numeric: tabular-nums;
@@ -259,17 +256,14 @@ button.irow {
 .igroup:first-child {
 	border-top: 0;
 }
-.igroup {
-	margin-bottom: 8px;
-}
 .igroup__head {
 	width: 100%;
 	display: grid;
 	grid-template-columns: 1.3rem minmax(0, 1fr) auto;
 	gap: var(--sp-3);
 	align-items: center;
-	padding: var(--sp-4);
-	background: var(--surface-sunk);
+	padding: 0.65rem var(--sp-4);
+	background: none;
 	font-weight: 600;
 	border: 0;
 	font-family: inherit;
@@ -294,7 +288,7 @@ button.irow {
 .igroup__title {
 	font-weight: 600;
 	color: var(--ink-strong);
-	font-size: var(--fs-5);
+	font-size: var(--fs-4);
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -307,17 +301,7 @@ button.irow {
 	font-size: var(--fs-3);
 	color: var(--ink-muted);
 }
-/* The scanner name identifies which tool produced the group, so it is
-   informative rather than decorative. Was inline `--ink-faint`, which fell to
-   4.35:1 once .igroup__head hovers to --surface-sunk. */
 .igroup__sitewide {
-	font-size: var(--fs-1);
-	font-weight: 600;
-	padding: 0.15rem 0.55rem;
-	border-radius: var(--r-pill);
-	background: var(--signal-wash);
-	color: var(--signal-ink);
-	border: 1px solid var(--signal-edge);
 	white-space: nowrap;
 }
 .igroup__review {
@@ -363,7 +347,7 @@ button.irow {
 	gap: var(--sp-3);
 	align-items: center;
 	/* indented to the group title, past the caret */
-	padding: var(--sp-3) var(--sp-4) var(--sp-3) calc(var(--sp-4) + 1.3rem + var(--sp-3));
+	padding: var(--sp-2) var(--sp-4) var(--sp-2) calc(var(--sp-4) + 1.3rem + var(--sp-3));
 	border-top: 1px solid var(--line);
 	font-size: var(--fs-4);
 	transition: background-color 0.12s;
@@ -416,10 +400,6 @@ button.irow {
 .igroup__occ-selector {
 	font-family: var(--mono);
 	font-size: var(--fs-1);
-	padding: 0.1rem 0.45rem;
-	border-radius: var(--r-pill);
-	background: var(--surface-sunk);
-	border: 1px solid var(--line);
 	color: var(--ink);
 	max-width: 22rem;
 	overflow: hidden;

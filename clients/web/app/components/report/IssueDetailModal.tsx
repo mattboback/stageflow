@@ -12,6 +12,7 @@ import {
 	formatIssueMarkdown,
 	generateContextualFix,
 	getContrastData,
+	targetContrastRatio,
 	getIssueKind,
 	getIssueKindLabel,
 	getPageOverviewUrl,
@@ -604,7 +605,7 @@ export function IssueDetailModal({
 										<ContrastSuggestionSwatches
 											fg={contrastData.fgColor}
 											bg={contrastData.bgColor}
-											targetRatio={Number(contrastData.expectedContrastRatio) || 4.5}
+											targetRatio={targetContrastRatio(contrastData)}
 										/>
 									)}
 								</section>

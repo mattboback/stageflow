@@ -2,7 +2,7 @@ import type { UnifiedReport } from '../../lib/types/unified-report';
 import { useRovingTabList } from '../../lib/hooks/useRovingTabList';
 import { hasSeoPreviewSection } from '../../lib/report';
 
-export type ReportSection = 'review' | 'pages' | 'seo' | 'issues' | 'artifacts';
+export type ReportSection = 'overview' | 'visual' | 'pages' | 'seo' | 'issues' | 'artifacts';
 
 interface Props {
 	report: UnifiedReport;
@@ -34,8 +34,8 @@ export function ReportSectionNav({ report, section, onSectionChange }: Props) {
 	const issues = report.summary.totalIssues ?? 0;
 
 	const tabs: TabSpec[] = [
-		/* No count: the masthead and the Pages tab already give the page count. */
-		{ id: 'review', label: 'Review', count: null },
+		{ id: 'overview', label: 'Overview', count: null },
+		{ id: 'visual', label: 'Visual review', count: null },
 		/* Hidden below two pages: a single-page scan has nothing to compare and a
 		   tab that always reads "1" is furniture. */
 		...(report.pages.length > 1

@@ -28,6 +28,11 @@ export function getContrastData(issue: Pick<IssueDetail, 'scannerData'>): AxeCon
 	return raw;
 }
 
+/** The ratio a finding asks for. axe writes it as "4.5:1"; a bare number is accepted too. */
+export function targetContrastRatio(data: AxeContrastData | null | undefined): number {
+	return Number.parseFloat(String(data?.expectedContrastRatio ?? '')) || 4.5;
+}
+
 export function getDefaultLargeText(data: AxeContrastData | null): boolean | null {
 	const px = parseAxeFontSize(data?.fontSize ?? null);
 	if (px === null) return null;

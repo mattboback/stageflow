@@ -41,7 +41,7 @@
 	.sidebar,
 	.site-header,
 	.site-footer,
-	.report-job-actions,
+	.ractions,
 	.offline-audit-banner__actions,
 	.offline-audit-banner .themepick,
 	.rnav,
@@ -79,7 +79,7 @@
 	/* Disable sticky positioning & viewport scroll clipping */
 	.rhead,
 	.iview,
-	.isidebar,
+	.ifilter,
 	.vrev,
 	.vrev__pages,
 	.vrev__stage,

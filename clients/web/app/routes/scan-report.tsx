@@ -53,7 +53,8 @@ import {
 	type LocalRun
 } from '../lib/projects';
 import { baselineCoverageProblem } from '../lib/report/baseline-coverage';
-import { pageTitle, SITE_NAME } from '../lib/site-metadata';
+import { reportRetentionNote } from '../lib/hosted-retention';
+import { IS_HOSTED_DEMO, pageTitle, SITE_NAME } from '../lib/site-metadata';
 import type { IssueDetail, UnifiedReport } from '../lib/types/unified-report';
 
 export const links = () => [
@@ -369,16 +370,18 @@ function ScanReportSession({ id, requestedProjectId }: ScanReportSessionProps) {
 
 	/* Raw, not occurrence-expanded: LocalBaselineComparison and saveLocalBaseline
 	   both persist and diff the report exactly as it arrived from the API. */
-	const toolbar = report ? (
+	const canSave =
+		report !== null && !localProject && report.meta.scanContext?.purpose !== 'verification';
+	const actions = report ? (
 		<ReportJobActions
 			jobId={id}
 			report={report}
-			archived={viewingArchived}
 			canDelete={!viewingArchived}
-			showSave={!localProject && report.meta.scanContext?.purpose !== 'verification'}
+			showSave={canSave}
 			onSaveProject={saveOneOffProject}
-			exportAction={
+			exportAction={(onMessage) => (
 				<PortableAuditExportButton
+					onMessage={onMessage}
 					jobId={id}
 					report={report}
 					{...(localRun?.verification ? { verification: localRun.verification } : {})}
@@ -399,7 +402,7 @@ function ScanReportSession({ id, requestedProjectId }: ScanReportSessionProps) {
 							}
 						: {})}
 				/>
-			}
+			)}
 		/>
 	) : null;
 	const comparisonPanel =
@@ -411,7 +414,6 @@ function ScanReportSession({ id, requestedProjectId }: ScanReportSessionProps) {
 				report={report}
 				comparison={comparison}
 				promoting={promotingBaseline}
-				message={projectMessage}
 				onPromote={() => void promoteAsBaseline()}
 				onOpenIssue={openIssue}
 			/>
@@ -427,19 +429,23 @@ function ScanReportSession({ id, requestedProjectId }: ScanReportSessionProps) {
 			: [{ label: 'Scan status', to: `/scan/${encodeURIComponent(id)}` }, { label: 'Report' }];
 
 	return (
-		<AppShell {...(localProject ? { section: 'projects' as const } : {})} breadcrumbs={breadcrumbs}>
-			{!archivedWithoutReport && (
-				<VerificationResultBanner
-					report={report}
-					jobId={id}
-					status={status}
-					{...(localRun?.verification ? { context: localRun.verification } : {})}
-				/>
-			)}
-			<ReviewVerdictProvider
-				store={reviewSession?.store ?? getBrowserReviewStore()}
-				{...(reviewSession ? { context: reviewSession.context } : {})}
+		<ReviewVerdictProvider
+			store={reviewSession?.store ?? getBrowserReviewStore()}
+			{...(reviewSession ? { context: reviewSession.context } : {})}
+		>
+			<AppShell
+				{...(localProject ? { section: 'projects' as const } : {})}
+				breadcrumbs={breadcrumbs}
+				actions={actions}
 			>
+				{!archivedWithoutReport && (
+					<VerificationResultBanner
+						report={report}
+						jobId={id}
+						status={status}
+						{...(localRun?.verification ? { context: localRun.verification } : {})}
+					/>
+				)}
 				{archivedWithoutReport && localRun ? (
 					<main id="main" className="report">
 						<div className="wrap wrap--app">
@@ -480,7 +486,23 @@ function ScanReportSession({ id, requestedProjectId }: ScanReportSessionProps) {
 						reportError={reportError}
 						onRetryReport={retryReport}
 						onRetryStatus={retryStatus}
-						toolbar={toolbar}
+						toolbar={
+							projectMessage ? (
+								<p className="note rmessage" role="status">
+									{projectMessage}
+								</p>
+							) : null
+						}
+						note={
+							report
+								? reportRetentionNote({
+										completedAt: report.meta.completedAt ?? report.meta.scannedAt,
+										archived: viewingArchived,
+										hosted: IS_HOSTED_DEMO
+									})
+								: null
+						}
+						canSave={canSave}
 						comparisonPanel={comparisonPanel}
 						artifactsPanel={
 							<ArtifactsView jobId={viewingArchived ? '' : id} job={viewingArchived ? null : job} />
@@ -511,15 +533,15 @@ function ScanReportSession({ id, requestedProjectId }: ScanReportSessionProps) {
 						</div>
 					</main>
 				)}
-			</ReviewVerdictProvider>
-			{report && verificationIssue && (
-				<VerifyFindingDialog
-					report={report}
-					issue={verificationIssue}
-					onClose={() => setVerificationIssue(null)}
-				/>
-			)}
-		</AppShell>
+				{report && verificationIssue && (
+					<VerifyFindingDialog
+						report={report}
+						issue={verificationIssue}
+						onClose={() => setVerificationIssue(null)}
+					/>
+				)}
+			</AppShell>
+		</ReviewVerdictProvider>
 	);
 }
 

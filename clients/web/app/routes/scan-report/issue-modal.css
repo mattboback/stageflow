@@ -13,7 +13,7 @@
 	background: var(--surface);
 	border-radius: var(--r-lg);
 	width: 100%;
-	max-width: 76rem;
+	max-width: 64rem;
 	max-height: 85vh;
 	display: flex;
 	flex-direction: column;

@@ -32,7 +32,7 @@ test('hosted export embeds the bundled viewer without requesting obsolete asset 
 	);
 	await page.goto(`/scan/${jobId}/report`);
 	const downloaded = page.waitForEvent('download');
-	await page.getByRole('button', { name: 'Download interactive audit' }).click();
+	await page.getByRole('button', { name: 'Export audit' }).click();
 	const filename = await (await downloaded).path();
 	expect(filename).toBeTruthy();
 	const [html, javascript, css] = await Promise.all([
@@ -124,7 +124,9 @@ test('interactive HTML opens without a network and preserves edits after downloa
 		await expect(page.getByText('Interactive offline audit', { exact: true })).toBeVisible();
 		// The viewer bundle has to carry the report stylesheets, not just the tokens:
 		// without them the review workspace and the modal render as plain flow text.
+		await page.getByRole('tab', { name: 'Visual review' }).click();
 		await expect(page.locator('.vrev')).toHaveCSS('display', 'grid');
+		await page.getByRole('tab', { name: 'Overview' }).click();
 		await page.getByRole('button', { name: /Review human checks/ }).click();
 		await expect(page.getByRole('dialog')).toBeVisible();
 		await expect(page.locator('.imodal__backdrop')).toHaveCSS('position', 'fixed');

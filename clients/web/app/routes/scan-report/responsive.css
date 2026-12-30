@@ -1,33 +1,5 @@
 /* ---- responsive ---- */
 @media (max-width: 1100px) {
-	.vrev {
-		grid-template-columns: 1fr;
-	}
-	/* the page owns vertical scroll — no nested scrolling lists on mobile */
-	.vrev__pages,
-	.vrev__stage,
-	.vrev__issues {
-		height: auto;
-		max-height: none;
-	}
-	.vrev__pages-list {
-		display: flex;
-		overflow-x: auto;
-	}
-	.vrev__pages-list li {
-		flex: 1 0 auto;
-		max-width: 16rem;
-	}
-	.vrev__page-btn {
-		border-bottom: 0;
-		border-right: 1px solid var(--line);
-	}
-	.vrev__page-btn--active {
-		box-shadow: inset 0 -3px 0 var(--signal);
-	}
-	.vrev__viewport {
-		max-height: 70vh;
-	}
 	.vfy__grid {
 		grid-template-columns: 1fr;
 		gap: var(--sp-5);
@@ -36,32 +8,18 @@
 
 @media (max-width: 880px) {
 	.rhead {
-		grid-template-columns: 1fr;
-		/* Second-biggest contributor to the pre-tabs column, after the baseline
-		   banner. The score and stats both stay; only the padding gives. */
-		padding: var(--sp-3) var(--sp-4);
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--sp-3);
 	}
 	.rhead__totals {
-		padding-left: 0;
+		min-width: 0;
+		padding: var(--sp-3) 0 0;
 		border-left: 0;
-		padding-top: var(--sp-3);
 		border-top: 1px solid var(--line);
-	}
-	/* scanner filters live in the findings filter sheet on small screens */
-	.rhead__scanners {
-		display: none;
-	}
-	.rhead__score {
-		flex-wrap: wrap;
-		gap: var(--sp-4);
 	}
 
 	/* Let the list and its sort controls shrink inside narrow phone viewports. */
-	/* Issues tab: filters become a bottom sheet behind one button */
-	.iview {
-		grid-template-columns: minmax(0, 1fr);
-	}
+	/* Findings: filters become a bottom sheet behind one button */
 	.ilist__sort {
 		flex-wrap: wrap;
 	}
@@ -71,7 +29,7 @@
 		flex-wrap: wrap;
 		gap: var(--sp-2);
 	}
-	.iview__toolbar .isidebar__search {
+	.iview__toolbar .ifilter__search {
 		flex: 1;
 		min-width: 0;
 		min-height: 44px;
@@ -95,15 +53,23 @@
 		box-shadow: var(--shadow-pop);
 		padding: var(--sp-5) var(--sp-4) calc(var(--sp-5) + env(safe-area-inset-bottom, 0px));
 	}
-	.iview__side--open .isidebar {
-		position: static;
+	.iview__side--open .ifilter {
+		display: grid;
+		gap: var(--sp-4);
+		align-items: stretch;
+		padding: 0;
+		border: 0;
+	}
+	.ifilter__select {
+		width: 100%;
+		min-height: 44px;
 	}
 	.iview__side--open .iview__sheet-done {
 		display: inline-flex;
 		justify-content: center;
 	}
 	/* mobile sheet has its own search in the toolbar already */
-	.iview__side--open .isidebar__group:has(.isidebar__search) {
+	.iview__side--open .ifilter__group:has(.ifilter__search) {
 		display: none;
 	}
 	.iview__backdrop {
@@ -114,17 +80,6 @@
 		background: var(--scrim-soft);
 		border: 0;
 		cursor: default;
-	}
-	.isidebar {
-		position: static;
-	}
-
-	.rnext {
-		align-items: stretch;
-		flex-direction: column;
-	}
-	.rnext .btn {
-		justify-content: center;
 	}
 	.vrev__stage-open-lab {
 		display: none;
@@ -201,9 +156,6 @@
 	}
 }
 
-/* Phones: a smaller dial beside the site name instead of alone above it. The
-   URL and everything after it run full width underneath, where a long URL
-   has room. Without a dial the stacked layout above stays. */
 @media (max-width: 520px) {
 	/* The mode switch plus two 44px zoom buttons do not fit on one line on a
 	   phone. Wrap inside the toolbar instead of clipping its last controls. */
@@ -229,31 +181,12 @@
 		min-width: 44px;
 		justify-content: center;
 	}
+	.rhead__totals .sevlegend {
+		gap: var(--sp-1) var(--sp-3);
+	}
 	/* Rule IDs and WCAG tags need a readable line, not three tiny columns. */
 	.imodal__meta-bar {
 		grid-template-columns: minmax(0, 1fr);
-	}
-	.rhead__score:has(.rhead__dial) {
-		display: grid;
-		grid-template-columns: auto minmax(0, 1fr);
-		align-items: center;
-		gap: var(--sp-2) var(--sp-3);
-	}
-	.rhead__score:has(.rhead__dial) .rhead__score-meta {
-		display: contents;
-	}
-	.rhead__score:has(.rhead__dial) .rhead__score-meta > :not(h1) {
-		grid-column: 1 / -1;
-	}
-	.rhead__dial .dial {
-		width: 112px;
-		height: 112px;
-	}
-	.rhead__dial .gauge__val {
-		font-size: 1.5rem;
-	}
-	.rhead__dial .gauge__cap {
-		font-size: var(--fs-1);
 	}
 }
 /* Screen pixels: the markers carry vector-effect="non-scaling-stroke". */

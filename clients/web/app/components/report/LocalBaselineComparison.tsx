@@ -22,7 +22,6 @@ interface LocalBaselineComparisonProps {
 	report: UnifiedReport;
 	comparison?: ProjectDiff | null | undefined;
 	promoting: boolean;
-	message: string | null;
 	onPromote: () => void;
 	onOpenIssue: (issueId: string) => void;
 }
@@ -34,7 +33,6 @@ export function LocalBaselineComparison({
 	report,
 	comparison,
 	promoting,
-	message,
 	onPromote,
 	onOpenIssue
 }: LocalBaselineComparisonProps) {
@@ -55,27 +53,18 @@ export function LocalBaselineComparison({
 		<section className="local-baseline" aria-labelledby="local-baseline-heading">
 			<div className="local-baseline__head">
 				<div>
-					<p className="label">Local project</p>
+					<p className="label">Compared with the baseline of</p>
 					<h2 id="local-baseline-heading">{project.name}</h2>
-					<p>Baseline history is stored only in this browser.</p>
 				</div>
 				<div className="local-baseline__actions">
-					<Link
-						className="btn btn--ghost btn--sm"
-						to={`/projects/${encodeURIComponent(project.id)}`}
-					>
-						Project workspace
-					</Link>
 					<Link
 						className="btn btn--ghost btn--sm"
 						to={`/playground?project=${encodeURIComponent(project.id)}`}
 					>
 						Run again <ArrowRight size={16} aria-hidden="true" />
 					</Link>
-					{/* Ghost, not primary: this sits above the score, the severity counts
-					    and the review queue, so styling it as the page's call to action
-					    invited promoting a baseline before seeing what was in it. The
-					    confirmed fixes lead the report further down. */}
+					{/* Ghost, not primary: this sits above the fixes, and styling it as the
+					    page's call to action invited promoting a baseline unread. */}
 					<button
 						className="btn btn--ghost btn--sm"
 						type="button"
@@ -99,11 +88,6 @@ export function LocalBaselineComparison({
 			{coverageProblem && (
 				<p className="local-baseline__message" role="status">
 					{coverageProblem}
-				</p>
-			)}
-			{message && (
-				<p className="local-baseline__message" role="status">
-					{message}
 				</p>
 			)}
 

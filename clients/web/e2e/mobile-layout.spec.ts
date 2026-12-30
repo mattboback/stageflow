@@ -74,9 +74,11 @@ for (const width of [360, 390, 412]) {
 		});
 
 		test('screenshot controls stay inside the panel at every zoom', async ({ page }, testInfo) => {
-			await page.goto('/demo');
+			await page.goto('/demo?section=visual');
 			const stage = page.locator('.vrev__stage');
-			const controls = page.locator('.vrev__stage-bar button, .vrev__stage-open');
+			const controls = page.locator(
+				'.vrev__stage-bar button, .vrev__stage-open, .vrev__picker select'
+			);
 			await expect(page.getByRole('button', { name: 'Zoom in', exact: true })).toBeVisible();
 			await expectControlsFit(stage, controls);
 			await page.getByRole('button', { name: /Next finding on this page/ }).click();
@@ -89,9 +91,10 @@ for (const width of [360, 390, 412]) {
 				'aria-pressed',
 				'true'
 			);
-			const lastPage = page.locator('.vrev__page-btn').last();
-			await lastPage.click();
-			await expect(lastPage).toHaveAttribute('aria-current', 'true');
+			const picker = page.getByLabel('Page', { exact: true });
+			await picker.selectOption({ index: 1 });
+			await expect(page).toHaveURL(/[?&]page=/);
+			await expect(page.locator('.vrev__stage')).toBeVisible();
 			await expectControlsFit(stage, controls);
 			await expectViewportFits(page, width);
 			await testInfo.attach('phone-screenshot-controls', {

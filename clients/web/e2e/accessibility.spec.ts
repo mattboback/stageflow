@@ -67,6 +67,13 @@ const SURFACES: Surface[] = [
 		}
 	},
 	{
+		name: 'visual review',
+		path: '/demo?section=visual',
+		ready: async (page) => {
+			await expect(page.locator('.vrev__svg rect').first()).toBeVisible();
+		}
+	},
+	{
 		name: 'issue modal',
 		path: `/scan/${jobId}/report?section=issues&issue=${encodeURIComponent(issueId)}`,
 		ready: async (page) => {

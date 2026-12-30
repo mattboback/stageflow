@@ -4,9 +4,16 @@ import type { UnifiedReport } from '../../lib/types/unified-report';
 import { Pill } from '../Pill';
 import { incompleteScanners } from '../../lib/report';
 
-/* Positive zero-findings state for the review tab: without it, a clean scan
+/* Positive zero-findings state for the overview: without it, a clean scan
    ends in an empty review queue that reads as an anticlimax. */
-export function AllClearBanner({ report }: { report: UnifiedReport }) {
+export function AllClearBanner({
+	report,
+	canSave = true
+}: {
+	report: UnifiedReport;
+	/** False where there is nothing to save to: the demo, or a run already in a project. */
+	canSave?: boolean;
+}) {
 	if (incompleteScanners(report.scanners).length > 0) return null;
 	const pages = report.summary.pagesScanned;
 	const scanners = report.scanners.length;
@@ -34,12 +41,25 @@ export function AllClearBanner({ report }: { report: UnifiedReport }) {
 					</p>
 				)}
 			</div>
-			<a className="btn btn--ghost allclear__cta" href="#report-actions">
-				Save this as a local baseline{' '}
-				<span className="ar" aria-hidden="true">
-					→
-				</span>
-			</a>
+			{canSave && (
+				<a
+					className="btn btn--ghost allclear__cta"
+					href="#report-actions"
+					onClick={(event) => {
+						// The actions sit in the top bar, already in view: open the save form
+						// rather than scroll to it.
+						const save = document.querySelector<HTMLButtonElement>('#report-actions button');
+						if (!save) return;
+						event.preventDefault();
+						save.click();
+					}}
+				>
+					Save this as a local baseline{' '}
+					<span className="ar" aria-hidden="true">
+						→
+					</span>
+				</a>
+			)}
 		</div>
 	);
 }

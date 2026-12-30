@@ -1,5 +1,6 @@
 import { useReviewSnapshot } from '../../lib/hooks/useReviewVerdicts';
 import { useState } from 'react';
+import { Download } from 'lucide-react';
 import {
 	downloadAuditFile,
 	preparePortableAudit,
@@ -12,18 +13,20 @@ import { loadVerificationRequest } from '../../lib/verification';
 
 export interface PortableAuditExportButtonProps extends PortableAuditInput {
 	refreshScreenshots?: () => Promise<ScreenshotArtifact[]>;
+	/** Says how the download went; the caller has the room to show it. */
+	onMessage: (message: string | null) => void;
 }
 
 export function PortableAuditExportButton({
 	refreshScreenshots,
+	onMessage,
 	...input
 }: PortableAuditExportButtonProps) {
 	const reviews = useReviewSnapshot();
 	const [busy, setBusy] = useState(false);
-	const [message, setMessage] = useState<string | null>(null);
 	async function exportAudit() {
 		setBusy(true);
-		setMessage(null);
+		onMessage(null);
 		try {
 			let screenshots = input.screenshots;
 			let refreshFailed = false;
@@ -53,30 +56,29 @@ export function PortableAuditExportButton({
 				renderPortableAuditHTML(audit, assets),
 				'text/html'
 			);
-			setMessage(
+			onMessage(
 				audit.missingArtifacts.length > 0
 					? `Audit downloaded with ${audit.missingArtifacts.length} unavailable evidence items. See the artifact list in the downloaded report.`
 					: 'Interactive audit downloaded. Open the HTML file to review it offline.'
 			);
 		} catch (error) {
-			setMessage(error instanceof Error ? error.message : 'The audit could not be downloaded.');
+			onMessage(error instanceof Error ? error.message : 'The audit could not be downloaded.');
 		} finally {
 			setBusy(false);
 		}
 	}
 	return (
-		<div className="portable-audit-export">
-			<button
-				className="btn btn--ghost btn--sm"
-				type="button"
-				disabled={busy}
-				onClick={() => {
-					void exportAudit();
-				}}
-			>
-				{busy ? 'Preparing offline audit…' : 'Download interactive audit'}
-			</button>
-			{message && <p role="status">{message}</p>}
-		</div>
+		<button
+			className="btn btn--ghost btn--sm"
+			type="button"
+			disabled={busy}
+			title="Download this report as one HTML file that works offline"
+			onClick={() => {
+				void exportAudit();
+			}}
+		>
+			<Download size={15} aria-hidden="true" />
+			<span className="btn__label">{busy ? 'Exporting…' : 'Export audit'}</span>
+		</button>
 	);
 }

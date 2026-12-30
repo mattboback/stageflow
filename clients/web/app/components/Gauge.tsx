@@ -17,6 +17,7 @@ function describeChange(value: number, baseline: number): string {
 export function Gauge({
 	value,
 	caption = 'score',
+	label = caption,
 	size = 132,
 	valFontSize = '2.1rem',
 	baseline,
@@ -24,6 +25,8 @@ export function Gauge({
 }: {
 	value: number;
 	caption?: string;
+	/** What the dial measures, when the caption has no room to say it. */
+	label?: string;
 	size?: number;
 	valFontSize?: string;
 	/**
@@ -51,7 +54,7 @@ export function Gauge({
 				role="img"
 				aria-label={
 					ariaLabel ??
-					`${caption} ${value} of 100${baseline === undefined ? '' : describeChange(value, baseline)}`
+					`${label} ${value} of 100${baseline === undefined ? '' : describeChange(value, baseline)}`
 				}
 			>
 				<circle className="track" cx="60" cy="60" r={R} fill="none" strokeWidth="9" />

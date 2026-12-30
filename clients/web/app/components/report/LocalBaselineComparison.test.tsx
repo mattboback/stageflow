@@ -36,7 +36,6 @@ it('keeps partial reports reviewable but prevents accepting them as a baseline',
 					baseline={null}
 					report={report}
 					promoting={false}
-					message={null}
 					onPromote={vi.fn()}
 					onOpenIssue={vi.fn()}
 				/>

@@ -22,3 +22,24 @@ export function hostedEvidenceExpired(completedAt: string | undefined, now = Dat
 	const expiry = hostedExpiryAt(completedAt);
 	return expiry !== null && expiry.getTime() <= now;
 }
+
+/** The one line a report needs about how long its evidence lasts, if any. */
+export function reportRetentionNote({
+	completedAt,
+	archived,
+	hosted,
+	now = Date.now()
+}: {
+	completedAt: string | undefined;
+	archived: boolean;
+	hosted: boolean;
+	now?: number;
+}): string | null {
+	if (archived)
+		return 'This report is stored in this browser. Live screenshots and download links have expired.';
+	if (!hosted) return null;
+	if (hostedEvidenceExpired(completedAt, now))
+		return 'Screenshot evidence and download links have expired. Findings remain.';
+	const expiry = formatHostedExpiry(completedAt);
+	return expiry ? `Hosted artifacts stay available until ${expiry}.` : null;
+}

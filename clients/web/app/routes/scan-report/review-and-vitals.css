@@ -1,11 +1,9 @@
-/* ---- review landing: the next action leads ---- */
 /* zero-findings success state */
 .allclear {
 	display: flex;
 	align-items: center;
 	gap: var(--sp-4);
 	flex-wrap: wrap;
-	margin-top: var(--sp-4);
 	padding: var(--sp-4) var(--sp-5);
 }
 .allclear__mark {
@@ -44,36 +42,44 @@
 }
 
 .rnext {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--sp-3) var(--sp-5);
-	flex-wrap: wrap;
-	margin-top: var(--sp-4);
-	padding: var(--sp-4) var(--sp-5);
-	border: 1px solid var(--signal-edge);
+	display: grid;
+	gap: var(--sp-2);
+	padding: var(--sp-4);
+	border: 1px solid var(--line);
 	border-radius: var(--r-md);
-	background: var(--signal-wash);
-}
-.rnext__copy {
-	min-width: 0;
+	background: var(--surface);
 }
 .rnext__count {
 	margin: 0;
-	font-size: var(--fs-7);
+	font-size: var(--fs-5);
 	font-weight: 600;
 	color: var(--ink-strong);
-	line-height: 1.2;
 }
 .rnext__sub {
-	margin: 0.25rem 0 0;
-	font-size: var(--fs-4);
+	margin: 0;
+	font-size: var(--fs-3);
 	color: var(--ink-muted);
 }
+.rnext__bar {
+	display: block;
+	height: 4px;
+	border-radius: var(--r-pill);
+	background: var(--ground-deep);
+	overflow: hidden;
+}
+.rnext__bar > i {
+	display: block;
+	height: 100%;
+	background: var(--signal);
+	transform-origin: left;
+}
+.rnext .btn {
+	justify-self: start;
+	margin-top: var(--sp-1);
+}
 
-/* ---- lighthouse averages (review tab, after the visual review) ---- */
+/* ---- lighthouse averages (end of the overview) ---- */
 .lh {
-	margin-top: var(--sp-5);
 	padding: var(--sp-5);
 	border: 1px solid var(--line);
 	border-radius: var(--r-md);
@@ -81,7 +87,7 @@
 }
 .lh h2 {
 	margin: 0;
-	font-size: var(--fs-7);
+	font-size: var(--fs-6);
 }
 .lh__caption {
 	margin: var(--sp-1) 0 0;

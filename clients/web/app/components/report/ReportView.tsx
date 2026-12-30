@@ -4,15 +4,13 @@ import { useCallback, useMemo, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { Pill } from '../Pill';
-import { AllClearBanner } from './AllClearBanner';
-import { FixTheseFirst } from './FixTheseFirst';
 import type { ProjectDiff } from '../../lib/projects';
 import { ErrorsView } from './ErrorsView';
 import { IssueDetailModal } from './IssueDetailModal';
 import { IssuesView } from './IssuesView';
-import { LighthouseSummary } from './LighthouseSummary';
 import { ManualChecksPanel } from './ManualChecksPanel';
 import { ReportHeader } from './ReportHeader';
+import { ReportOverview } from './ReportOverview';
 import { ReportSectionNav, type ReportSection } from './ReportSectionNav';
 import { PagesView } from './PagesView';
 import { SeoDashboard } from './SeoDashboard';
@@ -25,7 +23,6 @@ import {
 	buildOccurrenceModeReport,
 	explainScore,
 	hasSeoPreviewSection,
-	incompleteScanners,
 	isIssueSortKey,
 	needsHumanReview,
 	sortIssues,
@@ -35,22 +32,34 @@ import {
 import type { ScanStatus, ScreenshotArtifact } from '../../lib/types/scan';
 import type { UnifiedReport } from '../../lib/types/unified-report';
 
-const SECTIONS: readonly ReportSection[] = ['review', 'pages', 'seo', 'issues', 'artifacts'];
+const SECTIONS: readonly ReportSection[] = [
+	'overview',
+	'visual',
+	'pages',
+	'seo',
+	'issues',
+	'artifacts'
+];
 const NO_QUERY = new URLSearchParams();
 
 function isSection(value: string | null): value is ReportSection {
 	return value !== null && (SECTIONS as readonly string[]).includes(value);
 }
 
-/* ?section=overview predates the current nav and folds into review. ?section=pages
-   is a real section again, but only when there is more than one page to compare --
-   a one-page report resolves it back to review rather than showing an empty tab
-   somebody deep-linked to. */
-function resolveSection(raw: string | null, pageCount: number, hasSeo: boolean): ReportSection {
-	if (raw === 'pages') return pageCount > 1 ? 'pages' : 'review';
-	if (raw === 'seo') return hasSeo ? 'seo' : 'review';
+/* Links saved before the current tabs keep working. ?section=review named a tab
+   that is now Overview, and a bare ?page= opened the screenshot of that page.
+   A section this report does not have (one page has no Pages tab) lands on
+   Overview rather than showing an empty tab somebody deep-linked to. */
+function resolveSection(
+	raw: string | null,
+	page: string | null,
+	pageCount: number,
+	hasSeo: boolean
+): ReportSection {
+	if (raw === 'pages') return pageCount > 1 ? 'pages' : 'overview';
+	if (raw === 'seo') return hasSeo ? 'seo' : 'overview';
 	if (isSection(raw)) return raw;
-	return 'review';
+	return raw === null && page ? 'visual' : 'overview';
 }
 
 export interface ReportViewProps {
@@ -75,12 +84,13 @@ export interface ReportViewProps {
 	reportError?: string | null;
 	onRetryReport?: () => void;
 	onRetryStatus?: () => void;
-	/** Above the report header: job actions, export, verification or offline controls. */
+	/** Above the report header: a message about this run, or the offline controls. */
 	toolbar: ReactNode;
-	/**
-	 * Between the header and the tabs: the baseline comparison, or null. It
-	 * follows the header so the site and its score come first.
-	 */
+	/** One line in the header on how long this copy of the run lasts. */
+	note?: string | null;
+	/** Whether the run can be saved to a local project from here. */
+	canSave?: boolean;
+	/** The baseline comparison, which leads the Overview tab, or null. */
 	comparisonPanel: ReactNode;
 	/**
 	 * The artifacts tab's download list. A slot rather than a prop because a
@@ -106,6 +116,8 @@ export function ReportView({
 	onRetryReport,
 	onRetryStatus,
 	toolbar,
+	note,
+	canSave = false,
 	comparisonPanel,
 	artifactsPanel,
 	comparison,
@@ -175,6 +187,7 @@ export function ReportView({
 	);
 	const section: ReportSection = resolveSection(
 		searchParams.get('section'),
+		searchParams.get('page'),
 		displayReport?.pages.length ?? 0,
 		hasSeo
 	);
@@ -213,9 +226,10 @@ export function ReportView({
 
 	const setSection = useCallback(
 		(next: ReportSection) => {
-			updateParams({ section: next === 'review' ? null : next });
+			// Overview is the bare URL, unless ?page= would turn that into Visual review.
+			updateParams({ section: next === 'overview' && !activePage ? null : next });
 		},
-		[updateParams]
+		[updateParams, activePage]
 	);
 
 	const activeIssue = useMemo(() => {
@@ -249,7 +263,7 @@ export function ReportView({
 		[displayReport]
 	);
 	const modalIssues =
-		section === 'review' && activeIssue && needsHumanReview(activeIssue)
+		(section === 'overview' || section === 'visual') && activeIssue && needsHumanReview(activeIssue)
 			? reviewQueue
 			: issuesBySeverity;
 
@@ -260,116 +274,58 @@ export function ReportView({
 
 	return (
 		<main id="main" className="report">
-			<div className={section === 'review' ? 'wrap wrap--app wrap--wide' : 'wrap wrap--app'}>
+			<div className={section === 'visual' ? 'wrap wrap--app wrap--wide' : 'wrap wrap--app'}>
 				{displayReport ? (
 					<>
 						{toolbar}
 						<ReportHeader
 							sourceUrlMode={sourceUrlMode}
 							report={displayReport}
-							scoreModel={scoreModel}
 							comparison={comparison}
-							reviewProgress={reviewProgress}
+							note={note}
 							onReviewSeverity={(severity) => updateParams({ section: 'issues', severity })}
-							onSelectScanner={(scannerId) =>
-								updateParams({ section: 'issues', scanner: scannerId, domain: null })
-							}
-							onSelectDomain={(domain) =>
-								updateParams({ section: 'issues', domain, scanner: null })
-							}
-							onTriageSelect={(kind) => {
-								const disposition =
-									kind === 'review'
-										? 'needs-review'
-										: kind === 'expected'
-											? 'expected'
-											: 'actionable';
-								updateParams({ section: 'issues', disposition });
-							}}
 						/>
-						{comparisonPanel}
-						{displayReport.assessment && displayReport.assessment.expected > 0 && (
-							<section className="fix-first" aria-labelledby="expected-heading">
-								<h2 id="expected-heading">
-									Expected on staging ({displayReport.assessment.expected})
-								</h2>
-								<p>
-									These pages intentionally block indexing. Check their robots directives again
-									before production. Raw observations remain in All issues.
-								</p>
-								<button
-									className="btn btn--ghost"
-									type="button"
-									onClick={() => {
-										const issue = displayReport.issues.find(
-											(item) => displayReport.assessment?.dispositionByIssue[item.id] === 'expected'
-										);
-										if (issue) updateParams({ issue: issue.id });
-									}}
-								>
-									Inspect indexing evidence
-								</button>
-							</section>
-						)}
 						<ReportSectionNav
 							report={displayReport}
 							section={section}
 							onSectionChange={setSection}
 						/>
 
-						{section === 'review' && (
-							<section id="report-panel-review" role="tabpanel" aria-labelledby="report-tab-review">
-								{displayReport.summary.totalIssues === 0 &&
-									incompleteScanners(displayReport.scanners).length === 0 && (
-										<AllClearBanner report={displayReport} />
-									)}
-								<FixTheseFirst
-									issues={displayReport.issues.filter(
-										(issue) =>
-											displayReport.assessment?.dispositionByIssue[issue.id] !== 'expected' &&
-											!accountReview.has(issue.id)
-									)}
-									newIssueIds={regressionIds}
-									scoreModel={scoreModel}
-									pages={displayReport.pages}
+						{section === 'overview' && (
+							<section
+								id="report-panel-overview"
+								role="tabpanel"
+								aria-labelledby="report-tab-overview"
+							>
+								<ReportOverview
+									report={displayReport}
 									screenshots={screenshots}
+									scoreModel={scoreModel}
+									comparisonPanel={comparisonPanel}
+									newIssueIds={regressionIds}
+									excludedIds={accountReview}
+									reviewProgress={reviewProgress}
+									nextReviewIssue={nextReviewIssue}
+									canSave={canSave}
 									onIssueSelect={(issue) => updateParams({ issue: issue.id })}
+									onSelectScanner={(scanner) =>
+										updateParams({ section: 'issues', scanner, domain: null })
+									}
+									onSelectDomain={(domain) =>
+										updateParams({ section: 'issues', domain, scanner: null })
+									}
+									onSelectTriage={(disposition) => updateParams({ section: 'issues', disposition })}
 								/>
-								{((displayReport.summary.lighthouseCategories?.length ?? 0) > 0 ||
-									displayReport.pages.some((p) => Boolean(p.coreWebVitals))) && (
-									<LighthouseSummary
-										categories={displayReport.summary.lighthouseCategories ?? []}
-										pages={displayReport.pages}
-									/>
-								)}
-								{reviewQueue.length > 0 && (
-									<div className="rnext rnext--secondary">
-										<div className="rnext__copy">
-											<p className="rnext__count">
-												{reviewProgress.pending === 0
-													? `All ${reviewQueue.length} findings reviewed`
-													: reviewProgress.reviewed > 0
-														? `${reviewProgress.pending} of ${reviewQueue.length} findings still need review`
-														: `${reviewQueue.length} findings need review`}
-											</p>
-											<p className="rnext__sub">
-												Highest severity first — evidence and decision tools open in place.
-											</p>
-										</div>
-										{nextReviewIssue && reviewProgress.pending > 0 && (
-											<button
-												type="button"
-												className="btn btn--ghost btn--sm"
-												onClick={() => updateParams({ issue: nextReviewIssue.id })}
-											>
-												{reviewProgress.reviewed > 0 ? 'Continue review' : 'Review human checks'}{' '}
-												<span className="ar" aria-hidden="true">
-													→
-												</span>
-											</button>
-										)}
-									</div>
-								)}
+							</section>
+						)}
+
+						{section === 'visual' && (
+							<section
+								id="report-panel-visual"
+								role="tabpanel"
+								aria-labelledby="report-tab-visual"
+								className="rsection-visual"
+							>
 								<VisualReviewPanel
 									report={displayReport}
 									screenshots={screenshots}
@@ -390,7 +346,7 @@ export function ReportView({
 									screenshots={screenshots}
 									/* Straight into visual review for that page, which is the
 									   question the card was asked. */
-									onSelectPage={(pageId) => updateParams({ section: null, page: pageId })}
+									onSelectPage={(pageId) => updateParams({ section: 'visual', page: pageId })}
 									onFilterPage={(pageId) => updateParams({ section: 'issues', page: pageId })}
 								/>
 							</section>

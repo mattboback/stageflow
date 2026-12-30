@@ -67,8 +67,8 @@ async function main() {
 		const context = await browser.newContext({ viewport: VIEWPORT, colorScheme: 'light' });
 		const page = await context.newPage();
 
-		console.log('==> Capturing the Review workspace...');
-		await page.goto(`http://127.0.0.1:${PORT}/demo`, { waitUntil: 'networkidle' });
+		console.log('==> Capturing the visual review...');
+		await page.goto(`http://127.0.0.1:${PORT}/demo?section=visual`, { waitUntil: 'networkidle' });
 		await page.locator('.vrev__svg rect').first().waitFor();
 		await page.screenshot({ path: OUT });
 

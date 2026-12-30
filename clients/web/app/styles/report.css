@@ -1,36 +1,29 @@
-/* Confirmed fixes lead the report; human checks remain a secondary action.
-   .fix-first also frames the "Expected on staging" note in ReportView. */
+/* What to fix first: one panel of ranked rows (FixTheseFirst.tsx). */
 .fix-first {
-	margin-block: var(--sp-5);
-	padding: var(--sp-5);
+	padding: var(--sp-4) 0 0;
 	border: 1px solid var(--line);
 	border-radius: var(--r-md);
 	background: var(--surface);
+	overflow: hidden;
+}
+.fix-first h2,
+.fix-first > p {
+	padding-inline: var(--sp-5);
 }
 .fix-first h2 {
 	margin: 0;
-	font-size: var(--fs-7);
+	font-size: var(--fs-6);
 }
 .fix-first > p {
-	margin: var(--sp-1) 0 0;
-	max-width: 72ch;
-	font-size: var(--fs-4);
+	margin: 0;
+	font-size: var(--fs-3);
 	color: var(--ink-muted);
-}
-.fix-first > p.fix-first__projection {
-	color: var(--ink);
 }
 .fix-first__projection strong {
 	color: var(--ink-strong);
 }
-/* the "Expected on staging" note's one action */
-.fix-first > .btn {
-	margin-top: var(--sp-3);
-}
 .fix-first__list {
-	display: grid;
-	gap: var(--sp-2);
-	margin: var(--sp-4) 0 0;
+	margin: var(--sp-3) 0 0;
 	padding: 0;
 	list-style: none;
 }
@@ -38,33 +31,32 @@
    pinned to the last tracks, so rows without a gain still line up. */
 .fix-first__item {
 	display: grid;
-	grid-template-columns: 1.5rem minmax(0, 1fr) auto auto;
+	grid-template-columns: 1rem minmax(0, 1fr) auto auto;
 	align-items: center;
 	gap: var(--sp-3);
 	width: 100%;
-	padding: var(--sp-3) var(--sp-4);
-	border: 1px solid var(--line);
-	border-radius: var(--r-sm);
-	background: var(--surface);
+	padding: var(--sp-3) var(--sp-5);
+	border: 0;
+	border-top: 1px solid var(--line);
+	background: none;
 	color: inherit;
 	font: inherit;
 	text-align: left;
 	cursor: pointer;
-	transition:
-		border-color 0.12s,
-		background-color 0.12s;
+	transition: background-color 0.12s;
 }
 .fix-first__list--thumbs .fix-first__item {
-	grid-template-columns: 1.5rem 6rem minmax(0, 1fr) auto auto;
+	grid-template-columns: 1rem 5rem minmax(0, 1fr) auto auto;
 }
 .fix-first__item:hover {
-	border-color: var(--line-strong);
 	background: var(--surface-sunk);
 }
+.fix-first__item:focus-visible {
+	outline-offset: -2px;
+}
 .fix-first__rank {
-	font-size: var(--fs-6);
-	font-weight: 600;
-	color: var(--ink-faint);
+	font-size: var(--fs-3);
+	color: var(--ink-muted);
 	text-align: center;
 }
 .fix-first__thumb {
@@ -90,7 +82,7 @@
 }
 .fix-first__body {
 	display: grid;
-	gap: var(--sp-1);
+	gap: 0.15rem;
 	min-width: 0;
 }
 .fix-first__title {
@@ -108,14 +100,13 @@
 .fix-first__guidance {
 	overflow: hidden;
 	display: -webkit-box;
-	-webkit-line-clamp: 2;
+	-webkit-line-clamp: 1;
 	-webkit-box-orient: vertical;
 	font-size: var(--fs-3);
 	color: var(--ink-muted);
 }
 .fix-first__gain {
 	grid-column: -3;
-	font-size: var(--fs-5);
 	font-weight: 600;
 	color: var(--sev-pass-ink);
 	white-space: nowrap;
@@ -128,26 +119,25 @@
 	color: var(--ink-strong);
 }
 @media (max-width: 640px) {
-	.fix-first {
-		padding: var(--sp-4);
+	.fix-first h2,
+	.fix-first > p {
+		padding-inline: var(--sp-4);
 	}
 	.fix-first__item,
 	.fix-first__list--thumbs .fix-first__item {
-		grid-template-columns: 1.5rem minmax(0, 1fr) auto;
-		padding: var(--sp-3);
+		grid-template-columns: 1rem minmax(0, 1fr) auto;
+		padding: var(--sp-3) var(--sp-4);
 	}
 	.fix-first__thumb,
 	.fix-first__open {
 		display: none;
 	}
+	.fix-first__guidance {
+		-webkit-line-clamp: 2;
+	}
 	.fix-first__gain {
 		grid-column: -2;
 	}
-}
-.rnext.rnext--secondary {
-	padding: var(--sp-3) 0;
-	background: transparent;
-	border: 0;
 }
 .issue-new {
 	display: inline-flex;
@@ -194,7 +184,7 @@
    also appears outside report surfaces (home's preview panel). */
 
 /* ------------------------------------------------------------------------- */
-/*  Severity filter chips (toggleable, used in IssueFilterSidebar)            */
+/*  Severity filter chips (toggleable, used in IssueFilterBar)            */
 /* ------------------------------------------------------------------------- */
 .sev-chip {
 	display: inline-flex;

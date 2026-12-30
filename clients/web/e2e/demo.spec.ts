@@ -83,7 +83,7 @@ test.describe('the demo report', () => {
 		const cards = page.getByRole('button', { name: /^Review .+, \d+ findings?\b/ });
 		await expect(cards.first()).toBeVisible();
 		// The tab only exists above one page; a single-page report resolves it
-		// back to review, so this also pins the fixture at more than one page.
+		// back to Overview, so this also pins the fixture at more than one page.
 		expect(await cards.count()).toBeGreaterThan(1);
 
 		await cards.first().click();
@@ -91,8 +91,15 @@ test.describe('the demo report', () => {
 		await expect(page.getByRole('heading', { name: 'Findings on this page' })).toBeVisible();
 	});
 
-	test('the next-finding control walks the markers on the screenshot', async ({ page }) => {
+	test('the tabs and the first fix are on screen without scrolling', async ({ page }) => {
+		await page.setViewportSize({ width: 1440, height: 900 });
 		await page.goto('/demo');
+		await expect(page.getByRole('tab', { name: 'Overview' })).toBeInViewport({ ratio: 1 });
+		await expect(page.locator('.fix-first__item').first()).toBeInViewport({ ratio: 1 });
+	});
+
+	test('the next-finding control walks the markers on the screenshot', async ({ page }) => {
+		await page.goto('/demo?section=visual');
 
 		const next = page.getByRole('button', { name: /Next finding on this page/ });
 		await expect(next).toBeVisible();
@@ -118,6 +125,7 @@ test.describe('the demo report', () => {
 			`${DEMO_SUMMARY.newIssues} new · ${DEMO_SUMMARY.fixedIssues} fixed`
 		);
 		await expect(page.getByRole('heading', { name: 'Fix these first' })).toBeVisible();
+		await page.getByRole('tab', { name: 'Visual review' }).click();
 		await expect(page.locator('.vrev__marker--new').first()).toBeVisible();
 		await page.getByRole('tab', { name: /Findings/ }).click();
 		const filter = page.getByRole('checkbox', { name: 'New in this deploy' });

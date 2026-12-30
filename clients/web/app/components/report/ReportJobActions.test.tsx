@@ -30,7 +30,6 @@ function renderActions(
 				<ReportJobActions
 					jobId="job-actions-1"
 					report={report}
-					archived={false}
 					canDelete
 					showSave
 					onSaveProject={vi.fn().mockResolvedValue(undefined)}
@@ -44,12 +43,18 @@ function renderActions(
 	return render(<Stub initialEntries={[initialPath]} />);
 }
 
+/** Copy, print and delete sit behind the overflow button. */
+function openMore() {
+	fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+}
+
 describe('ReportJobActions', () => {
 	it('copies the current report URL', async () => {
 		const writeText = vi.fn().mockResolvedValue(undefined);
 		vi.stubGlobal('navigator', { clipboard: { writeText } });
 		renderActions();
 
+		openMore();
 		fireEvent.click(screen.getByRole('button', { name: 'Copy share link' }));
 
 		await waitFor(() => {
@@ -62,6 +67,7 @@ describe('ReportJobActions', () => {
 		const onSaveProject = vi.fn().mockRejectedValue(new Error('IndexedDB is unavailable'));
 		renderActions({ onSaveProject });
 
+		fireEvent.click(screen.getByRole('button', { name: 'Save to project' }));
 		fireEvent.click(screen.getByRole('button', { name: 'Save in this browser' }));
 
 		expect((await screen.findByRole('alert')).textContent).toContain('IndexedDB is unavailable');
@@ -72,6 +78,7 @@ describe('ReportJobActions', () => {
 		deleteScanJobMock.mockResolvedValue(undefined);
 		renderActions();
 
+		openMore();
 		fireEvent.click(screen.getByRole('button', { name: 'Delete this scan' }));
 		expect(screen.getByRole('heading', { name: 'Delete this scan?' })).toBeTruthy();
 		expect(screen.getByText(/job record and hosted files at once/)).toBeTruthy();
@@ -86,17 +93,36 @@ describe('ReportJobActions', () => {
 		deleteScanJobMock.mockRejectedValue(new Error('This scan is still running.'));
 		renderActions();
 
+		openMore();
 		fireEvent.click(screen.getByRole('button', { name: 'Delete this scan' }));
 		fireEvent.click(screen.getByRole('button', { name: 'Delete scan' }));
 
 		expect((await screen.findByRole('alert')).textContent).toContain('This scan is still running.');
+		openMore();
 		expect(screen.getByRole('button', { name: 'Delete this scan' })).toBeTruthy();
 	});
 
-	it('hides delete on archived local copies', () => {
-		renderActions({ archived: true, canDelete: false, showSave: false });
+	it('offers neither delete nor save for a copy already kept in this browser', () => {
+		renderActions({ canDelete: false, showSave: false });
 
+		expect(screen.queryByRole('button', { name: 'Save to project' })).toBeNull();
+		openMore();
+		expect(screen.getByRole('button', { name: 'Print / PDF' })).toBeTruthy();
 		expect(screen.queryByRole('button', { name: 'Delete this scan' })).toBeNull();
-		expect(screen.getByText(/stored in this browser/i)).toBeTruthy();
+	});
+
+	it('shows how an export went until it is dismissed', () => {
+		renderActions({
+			exportAction: (onMessage) => (
+				<button type="button" onClick={() => onMessage('Audit downloaded.')}>
+					Export
+				</button>
+			)
+		});
+
+		fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+		expect(screen.getByRole('status').textContent).toBe('Audit downloaded.');
+		fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+		expect(screen.queryByRole('status')).toBeNull();
 	});
 });

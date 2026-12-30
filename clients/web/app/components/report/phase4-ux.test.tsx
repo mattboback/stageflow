@@ -17,6 +17,7 @@ import type { IssueDetail, PageSummary, UnifiedReport } from '../../lib/types/un
 import { FixTheseFirst } from './FixTheseFirst';
 import { IssueDetailModal } from './IssueDetailModal';
 import { PagesView } from './PagesView';
+import { ReportBreakdown } from './ReportBreakdown';
 import { ReportHeader } from './ReportHeader';
 import { ReportView } from './ReportView';
 import { SeoPreviewPanel } from './SeoPreviewPanel';
@@ -112,9 +113,14 @@ describe('Domain Sub-Scores & Passed Rules', () => {
 		expect(getPassedRulesCount(v23)).toBe(412);
 	});
 
-	it('renders clickable Domain Sub-Score pills and passed checks pill in ReportHeader', () => {
+	it('gives the passed checks in the header and filters findings from each area score', () => {
 		const onSelectDomain = vi.fn();
-		render(<ReportHeader report={demoReport} onSelectDomain={onSelectDomain} />);
+		render(
+			<>
+				<ReportHeader report={demoReport} />
+				<ReportBreakdown report={demoReport} onSelectDomain={onSelectDomain} />
+			</>
+		);
 
 		expect(screen.getByText(/checks passed/)).toBeTruthy();
 		const group = screen.getByRole('group', { name: 'Domain sub-scores' });
@@ -514,7 +520,7 @@ describe('Expanded filterIssues, IssueKind & VisualReviewPanel fallback', () => 
 		expect(onFilterPage).toHaveBeenCalledOnce();
 	});
 
-	it('navigates from Domain Sub-Score pills to Findings filtered by domain in ReportView', () => {
+	it('navigates from area scores to Findings filtered by domain in ReportView', () => {
 		const Stub = createRoutesStub([
 			{
 				path: '/demo',

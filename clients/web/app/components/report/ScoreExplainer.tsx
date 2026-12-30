@@ -28,9 +28,9 @@ export function ScoreExplainer({ model, scanners, excludesExpected }: Props) {
 	const shares = model ? penaltyShareByScanner(model) : [];
 	const percents = sharePercents(shares.map(({ share }) => share));
 	return (
-		<details className="rhead__how">
+		<details className="scorehow">
 			<summary>How is this scored?</summary>
-			<div className="rhead__how-body">
+			<div className="scorehow-body">
 				<p>
 					The site score starts at 100 and loses points for every actionable finding, weighted by
 					severity (critical 20, serious 6, moderate 2, minor 0.5) and averaged over the pages

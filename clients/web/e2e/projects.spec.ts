@@ -743,7 +743,10 @@ test('project workspace keeps reviewed pages, baseline and repeat-run navigation
 	await page.goto(`/scan/${JOB_ID}/report?project=${projectId}`);
 	await page.getByRole('button', { name: 'Promote as baseline' }).click();
 	await expect(page.getByRole('button', { name: 'Current baseline' })).toBeDisabled();
-	await page.getByRole('link', { name: 'Project workspace' }).click();
+	await page
+		.getByRole('navigation', { name: 'Breadcrumb' })
+		.getByRole('link', { name: 'Workspace preview' })
+		.click();
 	await expect(
 		page.getByText('The latest scan is your accepted baseline.', { exact: false })
 	).toBeVisible();

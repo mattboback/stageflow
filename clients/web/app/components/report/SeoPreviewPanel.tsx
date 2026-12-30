@@ -389,7 +389,7 @@ export function SeoPreviewPanel({
 					<label className="seopanel__page-pick">
 						<span>Page</span>
 						<select
-							className="isidebar__select"
+							className="ifilter__select"
 							aria-label="Preview page"
 							value={selectedPage.id}
 							onChange={(e) => onSelectPage(e.target.value)}
