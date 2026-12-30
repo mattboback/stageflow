@@ -18,7 +18,7 @@
 	font-size: var(--fs-10);
 	line-height: 1.08;
 	letter-spacing: var(--track-hero);
-	font-weight: 800;
+	font-weight: 600;
 	text-wrap: balance;
 	margin: 0 0 var(--sp-4);
 	max-width: 13em;
@@ -103,7 +103,7 @@
 }
 .hero__preview-arrow {
 	color: var(--signal-ink);
-	font-weight: 700;
+	font-weight: 600;
 }
 /* the regression story: what StageFlow adds over a one-shot checker */
 .preview__reg {
@@ -197,7 +197,7 @@
 	border: 1px solid currentColor;
 	border-radius: 4px;
 	font-size: 0.65rem;
-	font-weight: 800;
+	font-weight: 600;
 	letter-spacing: 0.04em;
 	color: var(--sev-serious-ink);
 	background: var(--sev-serious-wash);
@@ -343,7 +343,7 @@ main:has(> .section--foot:last-child) + .site-footer {
 }
 .basetrack__score {
 	font-size: var(--fs-9);
-	font-weight: 800;
+	font-weight: 600;
 	line-height: 1;
 	color: var(--ink-strong);
 	font-variant-numeric: tabular-nums;

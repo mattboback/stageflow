@@ -23,7 +23,7 @@
 	gap: var(--sp-2);
 	color: var(--signal-ink);
 	font-size: var(--fs-3);
-	font-weight: 700;
+	font-weight: 600;
 }
 
 .console__project-name {
@@ -34,7 +34,7 @@
 	border-bottom: 1px solid transparent;
 	background: transparent;
 	font-size: var(--fs-9);
-	font-weight: 700;
+	font-weight: 600;
 	letter-spacing: var(--track-display);
 	line-height: 1.1;
 	color: var(--ink-strong);
@@ -81,7 +81,7 @@
 	color: var(--signal-ink);
 	font-family: var(--sans);
 	font-size: var(--fs-3);
-	font-weight: 700;
+	font-weight: 600;
 	vertical-align: -0.22em;
 }
 
@@ -250,7 +250,7 @@
 	margin: 0;
 	padding: 0.5rem 1.15rem;
 	font-size: var(--fs-2);
-	font-weight: 700;
+	font-weight: 600;
 	letter-spacing: 0.01em;
 	color: var(--ink);
 	background: var(--surface-sunk);
@@ -428,7 +428,7 @@
 }
 .sumlist b {
 	font-size: var(--fs-5);
-	font-weight: 700;
+	font-weight: 600;
 	color: var(--ink-strong);
 	white-space: nowrap;
 }
@@ -509,7 +509,6 @@
 	background: var(--surface);
 	border: 1px solid var(--line);
 	border-radius: var(--r-md);
-	box-shadow: var(--shadow-sm);
 	padding: 1.1rem 1.15rem;
 	display: grid;
 	gap: 0.95rem;
@@ -537,7 +536,7 @@
 }
 .pauth__title {
 	font-size: var(--fs-6);
-	font-weight: 700;
+	font-weight: 600;
 	color: var(--ink-strong);
 	margin: 0;
 }

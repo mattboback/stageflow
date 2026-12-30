@@ -10,7 +10,6 @@
 	background: var(--surface);
 	border: 1px solid var(--line);
 	border-radius: var(--r-md);
-	box-shadow: var(--shadow-sm);
 }
 .mchecks__head {
 	display: flex;
@@ -65,7 +64,6 @@
 	border: 1px solid var(--line);
 	border-radius: var(--r-md);
 	overflow: hidden;
-	box-shadow: var(--shadow-sm);
 }
 .artifacts__head,
 .errview__head {
@@ -161,7 +159,6 @@
 	border: 1px solid var(--line);
 	border-radius: var(--r-md);
 	font-size: var(--fs-4);
-	box-shadow: var(--shadow-sm);
 }
 .errview__check {
 	display: inline-flex;
@@ -173,7 +170,7 @@
 	background: var(--sev-pass-ink);
 	color: var(--on-severity);
 	font-size: var(--fs-1);
-	font-weight: 700;
+	font-weight: 600;
 	flex-shrink: 0;
 }
 .errview__ok-label {

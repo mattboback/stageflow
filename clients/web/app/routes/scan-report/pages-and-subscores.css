@@ -22,7 +22,6 @@
 	border-radius: var(--r-md);
 	background: var(--surface);
 	overflow: hidden;
-	box-shadow: var(--shadow-sm);
 	transition:
 		border-color var(--dur-1) var(--ease),
 		box-shadow var(--dur-1) var(--ease);
@@ -114,7 +113,7 @@
 }
 .pcard__count {
 	font-size: var(--fs-6);
-	font-weight: 700;
+	font-weight: 600;
 	color: var(--ink-strong);
 	font-variant-numeric: tabular-nums;
 }
@@ -139,7 +138,7 @@
 	background: var(--sev-pass-wash);
 	color: var(--sev-pass-ink);
 	font-size: var(--fs-2);
-	font-weight: 700;
+	font-weight: 600;
 	line-height: 1;
 	white-space: nowrap;
 }
@@ -186,7 +185,7 @@ button.rhead__domain-pill:hover .rhead__domain-label {
 }
 
 .rhead__domain-score {
-	font-weight: 800;
+	font-weight: 600;
 	color: var(--ink-strong);
 }
 
@@ -197,7 +196,7 @@ button.rhead__domain-pill:hover .rhead__domain-label {
 	padding: 0.12rem 0.42rem;
 	border-radius: var(--r-xs);
 	font-size: var(--fs-1);
-	font-weight: 800;
+	font-weight: 600;
 	background: var(--surface);
 	color: var(--ink-strong);
 	border: 1px solid var(--line);
@@ -261,7 +260,6 @@ button.rhead__domain-pill:hover .rhead__domain-label {
 	border-radius: var(--r-md);
 	background: var(--surface);
 	overflow: hidden;
-	box-shadow: var(--shadow-sm);
 	transition:
 		border-color var(--dur-1) var(--ease),
 		box-shadow var(--dur-1) var(--ease);

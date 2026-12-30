@@ -278,7 +278,6 @@ button.baseline-diff__row:hover .baseline-diff__name {
 	border-radius: var(--r-md);
 	background: var(--surface);
 	align-items: start;
-	box-shadow: var(--shadow-sm);
 }
 .rhead__score {
 	display: flex;
@@ -437,7 +436,7 @@ a.rhead__url:hover {
 }
 .rhead__total-val {
 	font-size: var(--fs-8);
-	font-weight: 700;
+	font-weight: 600;
 	color: var(--ink-strong);
 }
 .rhead__total-sub {

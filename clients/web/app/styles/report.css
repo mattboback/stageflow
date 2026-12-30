@@ -63,7 +63,7 @@
 }
 .fix-first__rank {
 	font-size: var(--fs-6);
-	font-weight: 700;
+	font-weight: 600;
 	color: var(--ink-faint);
 	text-align: center;
 }
@@ -116,7 +116,7 @@
 .fix-first__gain {
 	grid-column: -3;
 	font-size: var(--fs-5);
-	font-weight: 700;
+	font-weight: 600;
 	color: var(--sev-pass-ink);
 	white-space: nowrap;
 }
@@ -158,7 +158,7 @@
 	border: 1px solid currentColor;
 	border-radius: 4px;
 	font-size: 0.65rem;
-	font-weight: 800;
+	font-weight: 600;
 	letter-spacing: 0.04em;
 	color: var(--sev-serious-ink);
 	background: var(--sev-serious-wash);
@@ -192,42 +192,6 @@
 
 /* The severity dot lives in instrument.css: it is the one severity mark that
    also appears outside report surfaces (home's preview panel). */
-
-/* ------------------------------------------------------------------------- */
-/*  Severity badge (tinted pill with severity-colored text)                   */
-/* ------------------------------------------------------------------------- */
-.sev-badge {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.35rem;
-	padding: 0.24rem 0.65rem;
-	border-radius: var(--r-pill);
-	font-size: var(--fs-2);
-	font-weight: 700;
-	text-transform: capitalize;
-	color: var(--ink-muted);
-	background: var(--surface-sunk);
-}
-.sev-badge.sev-critical {
-	color: var(--sev-critical-ink);
-	background: var(--sev-critical-wash);
-}
-.sev-badge.sev-serious {
-	color: var(--sev-serious-ink);
-	background: var(--sev-serious-wash);
-}
-.sev-badge.sev-moderate {
-	color: var(--sev-moderate-ink);
-	background: var(--sev-moderate-wash);
-}
-.sev-badge.sev-minor {
-	color: var(--sev-minor-ink);
-	background: var(--sev-minor-wash);
-}
-.sev-badge.sev-info {
-	color: var(--sev-info-ink);
-	background: var(--sev-info-wash);
-}
 
 /* ------------------------------------------------------------------------- */
 /*  Severity filter chips (toggleable, used in IssueFilterSidebar)            */
@@ -416,7 +380,7 @@
 	white-space: nowrap;
 }
 .sevlegend__item .num {
-	font-weight: 700;
+	font-weight: 600;
 	color: var(--ink-strong);
 }
 /* A piece of the bar: same height as the default bar, square ends. */

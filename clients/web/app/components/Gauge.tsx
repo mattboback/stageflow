@@ -1,5 +1,7 @@
 import type { CSSProperties } from 'react';
 
+import { scoreBandFor } from '../lib/report/score-band';
+
 const R = 52;
 const CIRC = 2 * Math.PI * R; // 326.7
 
@@ -17,7 +19,6 @@ export function Gauge({
 	caption = 'score',
 	size = 132,
 	valFontSize = '2.1rem',
-	arcColor,
 	baseline,
 	ariaLabel
 }: {
@@ -25,7 +26,6 @@ export function Gauge({
 	caption?: string;
 	size?: number;
 	valFontSize?: string;
-	arcColor?: string;
 	/**
 	 * An earlier score to compare against: a tick on the ring where it was, and
 	 * the points lost since then shaded between the two.
@@ -42,7 +42,7 @@ export function Gauge({
 	// container can still resize the dial from its stylesheet.
 	const sizing = { '--gauge-size': `${size}px`, '--gauge-val-size': valFontSize } as CSSProperties;
 	return (
-		<div className="gauge" style={sizing}>
+		<div className="gauge" data-tone={scoreBandFor(value)?.tone} style={sizing}>
 			<svg
 				className="dial"
 				viewBox="0 0 120 120"
@@ -78,7 +78,6 @@ export function Gauge({
 					strokeDasharray={CIRC.toFixed(1)}
 					strokeDashoffset={offset.toFixed(1)}
 					transform="rotate(-90 60 60)"
-					style={arcColor ? { stroke: arcColor } : undefined}
 				/>
 				{baseline !== undefined && (
 					<g className="baseline" transform={`rotate(${clampScore(baseline) * 3.6} 60 60)`}>

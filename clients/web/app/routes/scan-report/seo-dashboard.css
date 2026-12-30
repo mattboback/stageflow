@@ -22,7 +22,6 @@
 	background: var(--surface);
 	border: 1px solid var(--line);
 	border-radius: var(--r-md);
-	box-shadow: var(--shadow-sm);
 }
 .seo-metrics button {
 	display: grid;
@@ -216,7 +215,7 @@
 	}
 	.seo-account__heading {
 	font-size: var(--fs-5);
-	font-weight: 700;
+	font-weight: 600;
 	color: var(--ink-strong);
 	margin-top: var(--sp-4);
 }
@@ -250,7 +249,7 @@
 }
 .seo-account__heading {
 	font-size: var(--fs-5);
-	font-weight: 700;
+	font-weight: 600;
 	color: var(--ink-strong);
 	margin-top: var(--sp-4);
 }

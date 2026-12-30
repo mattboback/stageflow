@@ -31,7 +31,7 @@
 
 .remediation__label {
 	font-size: var(--fs-2);
-	font-weight: 700;
+	font-weight: 600;
 	color: var(--ink-muted);
 }
 
@@ -83,7 +83,7 @@
 .cswatch__label {
 	margin: 0;
 	font-size: var(--fs-2);
-	font-weight: 700;
+	font-weight: 600;
 	color: var(--ink-muted);
 }
 
@@ -112,7 +112,7 @@
 	height: 2.4rem;
 	border-radius: var(--r-xs);
 	border: 1px solid var(--line-strong);
-	font-weight: 800;
+	font-weight: 600;
 	font-size: var(--fs-4);
 	flex: none;
 }
@@ -125,7 +125,7 @@
 
 .cswatch__hex {
 	font-size: var(--fs-3);
-	font-weight: 700;
+	font-weight: 600;
 	color: var(--ink-strong);
 }
 
@@ -200,7 +200,7 @@
 
 .evcard__kv-row dt {
 	font-size: var(--fs-2);
-	font-weight: 700;
+	font-weight: 600;
 	color: var(--ink-muted);
 }
 
@@ -237,7 +237,7 @@
 
 .evcard__label {
 	font-size: var(--fs-2);
-	font-weight: 700;
+	font-weight: 600;
 	color: var(--ink-muted);
 }
 
@@ -311,7 +311,7 @@
 
 .evcard__hop-arrow {
 	color: var(--ink-muted);
-	font-weight: 700;
+	font-weight: 600;
 }
 
 .imodal__foot-bar {
