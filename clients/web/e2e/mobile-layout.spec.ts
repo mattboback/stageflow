@@ -54,7 +54,7 @@ for (const width of [360, 390, 412]) {
 			).toBe(1);
 			expect(
 				await page
-					.locator('.basetrack')
+					.locator('.steps')
 					.evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)
 			).toBe(1);
 			await expect(page.getByRole('button', { name: 'Scan', exact: true })).toBeInViewport();

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Captures assets/report-review.png: the Review workspace as a visitor
-// first sees it at /demo.
+// Captures assets/report-review.png: the report's Overview as a visitor first
+// sees it at /demo.
 //
 // /demo renders the report committed under public/demo, so no API, mock, or
 // network access is required — the image is whatever the built client shows.
@@ -24,7 +24,7 @@ const outArg = args.find((arg) => !arg.startsWith('--'));
 const OUT = outArg ? path.resolve(outArg) : path.join(repoRoot, 'assets/report-review.png');
 
 const PORT = 4175;
-const VIEWPORT = { width: 1600, height: 1266 };
+const VIEWPORT = { width: 1440, height: 1000 };
 
 function waitForServer(url, timeoutMs) {
 	const deadline = Date.now() + timeoutMs;
@@ -67,9 +67,9 @@ async function main() {
 		const context = await browser.newContext({ viewport: VIEWPORT, colorScheme: 'light' });
 		const page = await context.newPage();
 
-		console.log('==> Capturing the visual review...');
-		await page.goto(`http://127.0.0.1:${PORT}/demo?section=visual`, { waitUntil: 'networkidle' });
-		await page.locator('.vrev__svg rect').first().waitFor();
+		console.log('==> Capturing the report overview...');
+		await page.goto(`http://127.0.0.1:${PORT}/demo`, { waitUntil: 'networkidle' });
+		await page.locator('.fix-first__item').first().waitFor();
 		await page.screenshot({ path: OUT });
 
 		await browser.close();

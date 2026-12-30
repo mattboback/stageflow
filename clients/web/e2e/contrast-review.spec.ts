@@ -7,7 +7,7 @@ import { expect, test } from './fixtures';
 const surfaces = [
 	{
 		path: '/',
-		count: 11,
+		count: 13,
 		selectors: [
 			'.preview__stats > li > span',
 			'.preview__stats > li > strong',
@@ -15,7 +15,9 @@ const surfaces = [
 			'.preview__stats small',
 			'.preview__new',
 			'.preview__evidence-title',
-			'.preview__reg-note'
+			'.preview__reg-note',
+			'.preview .gauge__val',
+			'.preview .gauge__cap'
 		]
 	},
 	{

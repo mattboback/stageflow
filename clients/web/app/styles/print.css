@@ -132,7 +132,15 @@
 		gap: 12pt !important;
 	}
 
-	.vrev__pages {
+	.vrev__pages,
+	.vrev__picker {
 		display: none !important;
+	}
+
+	/* The whole capture on paper, whatever the zoom on screen. */
+	.vrev > *,
+	.vrev__canvas {
+		width: 100% !important;
+		min-width: 0 !important;
 	}
 }

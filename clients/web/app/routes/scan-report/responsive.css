@@ -181,11 +181,14 @@
 		min-width: 44px;
 		justify-content: center;
 	}
+	/* Tight enough that four severities share one line. */
 	.rhead__totals .sevlegend {
-		gap: 0 0.6rem;
+		gap: 0 0.2rem;
+		margin-left: calc(-1 * var(--sp-1));
 	}
 	.rhead__totals .sevlegend__item {
 		gap: 0.25rem;
+		padding-inline: var(--sp-1);
 	}
 	/* Rule IDs and WCAG tags need a readable line, not three tiny columns. */
 	.imodal__meta-bar {

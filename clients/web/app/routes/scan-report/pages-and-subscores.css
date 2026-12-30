@@ -22,13 +22,10 @@
 	border-radius: var(--r-md);
 	background: var(--surface);
 	overflow: hidden;
-	transition:
-		border-color var(--dur-1) var(--ease),
-		box-shadow var(--dur-1) var(--ease);
+	transition: border-color var(--dur-1) var(--ease);
 }
 .pcard:hover {
 	border-color: var(--line-strong);
-	box-shadow: var(--shadow-md);
 }
 /* Fixed aspect so a 5000px-tall page and a short one produce the same card.
    The screenshot is anchored to the top because that is the part anyone
@@ -282,14 +279,11 @@ button.rbreak__name:hover {
 	border-radius: var(--r-md);
 	background: var(--surface);
 	overflow: hidden;
-	transition:
-		border-color var(--dur-1) var(--ease),
-		box-shadow var(--dur-1) var(--ease);
+	transition: border-color var(--dur-1) var(--ease);
 }
 
 .pgrid__item--actions:hover {
 	border-color: var(--line-strong);
-	box-shadow: var(--shadow-md);
 }
 
 .pgrid__item--actions .pcard {

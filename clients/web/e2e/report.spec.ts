@@ -120,7 +120,7 @@ function collectPageErrors(page: Page): string[] {
 }
 
 test.describe('public product claims', () => {
-	test('homepage leads with real regressions and a direct URL submission', async ({ page }) => {
+	test('homepage leads with a direct URL submission and a real report', async ({ page }) => {
 		await page.goto('/');
 		await expect(page.getByRole('heading', { name: /Find what to fix/ })).toBeVisible();
 		await expect(page.getByLabel('URL to scan')).toHaveValue('');
@@ -129,9 +129,9 @@ test.describe('public product claims', () => {
 			'https://example.com'
 		);
 		await expect(
-			page.getByLabel('Demo report summary').getByText('New in this deploy')
+			page.getByLabel('Sample report summary').getByText('New in this deploy')
 		).toBeVisible();
-		await expect(page.getByRole('link', { name: /See what changed/ })).toBeVisible();
+		await expect(page.getByRole('link', { name: /Open the sample report/ })).toBeVisible();
 		await expect(page.locator('.selfhost')).toHaveCount(0);
 	});
 
@@ -322,9 +322,12 @@ test('review decisions synchronize without loss across browser tabs', async ({ c
 	await expect(page.locator('.rnext__count').getByText('All 2 findings reviewed')).toBeVisible();
 });
 
-test('every width can reach all three theme choices', async ({ page }) => {
-	await mockReportRoutes(page);
-	for (const path of [`/scan/${JOB_ID}/report`, '/']) {
+for (const [surface, path] of [
+	['the report', `/scan/${JOB_ID}/report`],
+	['the home page', '/']
+] as const) {
+	test(`every width can reach all three theme choices on ${surface}`, async ({ page }) => {
+		await mockReportRoutes(page);
 		await page.goto(path);
 		const banner = page.getByRole('banner');
 		const isReport = path !== '/';
@@ -407,8 +410,8 @@ test('every width can reach all three theme choices', async ({ page }) => {
 				`horizontal overflow at ${width}px`
 			).toBe(0);
 		}
-	}
-});
+	});
+}
 
 test.describe('mobile report (390×844)', () => {
 	test.use({ viewport: { width: 390, height: 844 } });

@@ -7,6 +7,7 @@ import { DiscoveryPreview } from '../components/DiscoveryPreview';
 import { SiteHeader } from '../components/SiteHeader';
 import { SiteFooter } from '../components/SiteFooter';
 import { Delta } from '../components/Delta';
+import { Gauge } from '../components/Gauge';
 import { DEMO_CROP } from '../lib/demo/demo-crop';
 import { clamp, type Rect, type ViewBox } from '../lib/report/screenshot-crop';
 import { DEMO_SUMMARY } from '../lib/demo/demo-summary';
@@ -18,9 +19,11 @@ import {
 	type DiscoverPagesResponse
 } from '../lib/api/client';
 import { SCANNER_META } from '../lib/report/scanner-identity';
+import { scoreBandFor } from '../lib/report/score-band';
 import { normalizeUrlInput, validateHttpUrl } from '../lib/url';
 import {
 	buildSiteMeta,
+	DOCS_URL,
 	HOME_DESCRIPTION,
 	HOME_TITLE,
 	IS_HOSTED_DEMO,
@@ -48,21 +51,18 @@ export const meta: MetaFunction = () => [
 	}
 ];
 
-const BASELINE_TRACK = [
+const STEPS = [
 	{
-		score: String(DEMO_SUMMARY.baselineScore ?? '—'),
-		title: 'Scan and save a baseline',
-		body: 'Point at a public URL, review the report, and keep it as your reference.'
+		title: 'Scan your site',
+		body: 'Enter a URL and pick the pages. Each scanner runs in its own container.'
 	},
 	{
-		score: String(DEMO_SUMMARY.currentScore ?? '—'),
-		title: 'Scan the next build',
-		body: 'The same pages again, each problem with page evidence and a specific fix.'
+		title: 'Fix what matters first',
+		body: 'Findings are ranked by severity, each with the page, the element and a specific fix.'
 	},
 	{
-		delta: DEMO_SUMMARY.scoreDelta ?? 0,
-		title: 'Review what changed',
-		body: `${DEMO_SUMMARY.newIssues} new · ${DEMO_SUMMARY.fixedIssues} fixed in the real sample deployment.`
+		title: 'Compare the next deploy',
+		body: 'Keep a reviewed report as your baseline to see what later scans add or fix. Optional.'
 	}
 ] as const;
 
@@ -86,6 +86,8 @@ const cropView = DEMO_CROP
 // Captured from the CLI by just demo-fixture; demo_terminal_test.go holds it
 // to what `stageflow diff` prints for the sample deployment.
 const terminalOutput = DEMO_TERMINAL.output.split('\n');
+
+const demoBand = scoreBandFor(DEMO_SUMMARY.currentScore);
 
 export default function Home() {
 	const navigate = useNavigate();
@@ -190,16 +192,14 @@ export default function Home() {
 			<SiteHeader />
 
 			<main id="main">
-				{/* HERO — URL in, regression report out */}
+				{/* HERO — URL in, one report out */}
 				<section className="hero" aria-labelledby="hero-heading">
 					<div className="wrap hero__grid">
 						<div className="hero__copy">
-							<h1 id="hero-heading">
-								Find what to fix. See what your <span className="verdict">deployment changed</span>.
-							</h1>
+							<h1 id="hero-heading">Find what to fix on your website</h1>
 							<p className="hero__lede">
-								{SITE_NAME} checks accessibility, SEO, links, and security. Start with a prioritized
-								fix list, then compare the next run with your saved baseline.
+								Nine scanners check accessibility, performance, SEO, links and security. You get one
+								report, ranked by severity, with the evidence and the fix for each finding.
 							</p>
 							<form className="scanbar" onSubmit={(event) => void onScan(event)} noValidate>
 								<label className="sr-only" htmlFor="url">
@@ -284,178 +284,123 @@ export default function Home() {
 							)}
 							<p className="hero__note muted">
 								{IS_HOSTED_DEMO
-									? 'No account. Artifacts expire after 24 hours. Local projects stay in this browser.'
-									: 'No account, no install. Save a local project after the first report if you want a baseline.'}
-							</p>
-							<p className="hero__note muted">
-								<Link to="/playground">Set up a scan</Link> ·{' '}
-								<Link to="/projects">Compare releases in a local project</Link>
+									? 'No account. Artifacts expire after 24 hours.'
+									: 'No account, no install.'}{' '}
+								<Link to="/playground">More scan options</Link>
 							</p>
 						</div>
 
-						{/* The output side of the scanbar. Every number below comes from the
-						    committed demo report and is asserted against it in
-						    app/lib/demo/demo-fixture.test.ts. */}
-						<aside className="panel hero__preview" aria-label="Demo report summary">
-							<div className="panel__head">
-								<span className="label">
-									<span className="hero__preview-arrow" aria-hidden="true">
-										→
-									</span>{' '}
-									What comes back
-								</span>
-								<span className="hero__preview-site">sample.stageflow.org</span>
-							</div>
-							<div className="panel__body">
-								<div className="preview__reg">
-									<ul className="preview__stats" aria-label="Changes from baseline">
-										<li className={DEMO_SUMMARY.newIssues > 0 ? 'preview__stat--bad' : undefined}>
-											<span>New in this deploy</span>
-											<strong className="num">{DEMO_SUMMARY.newIssues}</strong>
-										</li>
-										<li
-											className={DEMO_SUMMARY.fixedIssues > 0 ? 'preview__stat--good' : undefined}
-										>
-											<span>Fixed</span>
-											<strong className="num">{DEMO_SUMMARY.fixedIssues}</strong>
-										</li>
-										<li>
-											<span>Score</span>
-											<strong className="num">
-												{DEMO_SUMMARY.currentScore ?? '—'}{' '}
-												{DEMO_SUMMARY.scoreDelta !== null && (
-													<Delta value={DEMO_SUMMARY.scoreDelta} />
-												)}
-											</strong>
-											<small>baseline {DEMO_SUMMARY.baselineScore ?? '—'}</small>
-										</li>
-									</ul>
-									{DEMO_CROP && cropView && (
-										<Link
-											className="preview__evidence"
-											to={`/demo?section=issues&issue=${encodeURIComponent(DEMO_CROP.issueId)}`}
-										>
-											<span className="preview__evidence-head">
-												<span className="preview__new">NEW</span>
-												<span className="preview__evidence-title">{DEMO_CROP.title}</span>
-												<span className="preview__evidence-open" aria-hidden="true">
-													Open →
-												</span>
-											</span>
-											<svg
-												viewBox={`${cropView.x} ${cropView.y} ${cropView.width} ${cropView.height}`}
-												style={{ aspectRatio: `${cropView.width} / ${cropView.height}` }}
-												role="img"
-												aria-label={`Evidence: ${DEMO_CROP.title}`}
-											>
-												<image
-													href={DEMO_CROP.screenshot}
-													width={DEMO_CROP.pageWidth}
-													height={DEMO_CROP.pageHeight}
-												/>
-												<rect
-													className="preview__mark"
-													x={DEMO_CROP.element.x - 8}
-													y={DEMO_CROP.element.y - 8}
-													width={DEMO_CROP.element.width + 16}
-													height={DEMO_CROP.element.height + 16}
-													rx={6}
-												/>
-											</svg>
-										</Link>
-									)}
+						{/* What the form returns, drawn like the report's own header. Every
+						    number comes from the committed demo report and is asserted
+						    against it in app/lib/demo/demo-fixture.test.ts. */}
+						<aside className="panel preview" aria-label="Sample report summary">
+							<div className="preview__head">
+								<Gauge
+									value={DEMO_SUMMARY.currentScore}
+									caption={demoBand?.label ?? 'Score'}
+									label="Sample site score"
+									size={84}
+									valFontSize="1.5rem"
+									baseline={DEMO_SUMMARY.baselineScore}
+								/>
+								<div>
+									<strong className="preview__site">sample.stageflow.org</strong>
 									<p className="preview__reg-note">
-										Two real scans of the same sample site: inspect new problems, their evidence,
-										and fixes.
+										{DEMO_SUMMARY.pages} pages · {DEMO_SUMMARY.scannersRun} scanners ·{' '}
+										{DEMO_SUMMARY.totalIssues} findings, from a real scan of our sample site
 									</p>
-
-									<Link className="btn btn--primary" to="/demo">
-										See what changed{' '}
-										<span className="ar" aria-hidden="true">
-											→
-										</span>
-									</Link>
 								</div>
 							</div>
-						</aside>
-					</div>
-				</section>
-
-				{/* HOW IT WORKS — the sample's real scores carry the steps; the review
-				    step carries the weight */}
-				<section className="section section--band" aria-labelledby="how-heading">
-					<div className="wrap baseline">
-						<div className="baseline__intro">
-							<h2 id="how-heading">How it works</h2>
-							<p>
-								Save a reviewed scan as your baseline. {SITE_NAME} compares every later scan with
-								it, so each deploy shows what it changed.
-							</p>
-						</div>
-						<ol className="basetrack">
-							{BASELINE_TRACK.map((step, i) => (
-								<li
-									className={`basetrack__node${i === BASELINE_TRACK.length - 1 ? ' basetrack__node--key' : ''}`}
-									key={step.title}
-								>
-									{i > 0 && (
-										<span className="basetrack__link" aria-hidden="true">
-											→
-										</span>
-									)}
-									<div className="basetrack__card">
-										<span className="basetrack__score num">
-											{'score' in step ? step.score : <Delta value={step.delta} />}
-										</span>
-										<h3>{step.title}</h3>
-										<p>{step.body}</p>
-									</div>
+							<ul className="preview__stats" aria-label="Changes from baseline">
+								<li>
+									<span>New in this deploy</span>
+									<strong className="num">{DEMO_SUMMARY.newIssues}</strong>
 								</li>
-							))}
-						</ol>
-						<div className="baseline__actions">
-							<Link className="btn btn--primary" to="/playground">
-								New scan{' '}
+								<li>
+									<span>Fixed</span>
+									<strong className="num">{DEMO_SUMMARY.fixedIssues}</strong>
+								</li>
+								<li>
+									<span>Score change</span>
+									<strong className="num">
+										<Delta value={DEMO_SUMMARY.scoreDelta} />
+										<small>from {DEMO_SUMMARY.baselineScore}</small>
+									</strong>
+								</li>
+							</ul>
+							{DEMO_CROP && cropView && (
+								<Link
+									className="preview__evidence"
+									to={`/demo?section=issues&issue=${encodeURIComponent(DEMO_CROP.issueId)}`}
+								>
+									<span className="preview__evidence-head">
+										<span className="preview__new">NEW</span>
+										<span className="preview__evidence-title">{DEMO_CROP.title}</span>
+									</span>
+									<svg
+										viewBox={`${cropView.x} ${cropView.y} ${cropView.width} ${cropView.height}`}
+										style={{ aspectRatio: `${cropView.width} / ${cropView.height}` }}
+										role="img"
+										aria-label={`Evidence: ${DEMO_CROP.title}`}
+									>
+										<image
+											href={DEMO_CROP.screenshot}
+											width={DEMO_CROP.pageWidth}
+											height={DEMO_CROP.pageHeight}
+										/>
+										<rect
+											className="preview__mark"
+											x={DEMO_CROP.element.x - 8}
+											y={DEMO_CROP.element.y - 8}
+											width={DEMO_CROP.element.width + 16}
+											height={DEMO_CROP.element.height + 16}
+											rx={6}
+										/>
+									</svg>
+								</Link>
+							)}
+							<Link className="preview__open" to="/demo">
+								Open the sample report{' '}
 								<span className="ar" aria-hidden="true">
 									→
 								</span>
 							</Link>
-							<Link className="btn btn--ghost" to="/projects">
-								Or create a local project
-							</Link>
-						</div>
+						</aside>
+					</div>
+				</section>
+
+				<section className="section" aria-labelledby="how-heading">
+					<div className="wrap">
+						<h2 id="how-heading">How it works</h2>
+						<ol className="steps">
+							{STEPS.map((step, index) => (
+								<li key={step.title}>
+									<span className="steps__no num" aria-hidden="true">
+										{index + 1}
+									</span>
+									<h3>{step.title}</h3>
+									<p>{step.body}</p>
+								</li>
+							))}
+						</ol>
 					</div>
 				</section>
 
 				{/* SCANNERS — the list the /#scanners anchor has always promised */}
 				<section className="section" id="scanners" aria-labelledby="scanners-heading">
 					<div className="wrap">
-						<div className="scansum">
-							<div className="scansum__copy">
-								<h2 id="scanners-heading">Nine scanners, one merged report</h2>
-								<p>
-									Each runs in its own rootless container and merges into a single severity-ranked
-									report — the same shape from the CLI, from CI, or from the browser.
-								</p>
-							</div>
-							<Link className="btn btn--ghost scansum__cta" to="/playground">
-								Choose scanners{' '}
-								<span className="ar" aria-hidden="true">
-									→
-								</span>
-							</Link>
-						</div>
+						<h2 id="scanners-heading">Nine scanners, one merged report</h2>
+						<p className="section__lede">
+							The report has the same shape from the browser, the command line or CI.
+						</p>
 
-						{/* Straight from SCANNER_META, the same map the configure page and the
-						    report read. The anchor promised a list and delivered a paragraph;
-						    duplicating the names in prose would have been a third place for
-						    them to drift. */}
+						{/* SCANNER_META is also what scan setup and the report read. */}
 						<ul className="scanlist">
 							{Object.entries(SCANNER_META).map(([id, meta]) => {
 								const Icon = meta.icon;
 								return (
 									<li key={id} className="scanlist__item">
-										<Icon className="scanlist__icon" size={18} aria-hidden="true" />
+										<Icon className="scanlist__icon" size={16} aria-hidden="true" />
 										<div>
 											<h3 className="scanlist__name">{meta.label}</h3>
 											<p className="scanlist__desc">{meta.description}</p>
@@ -467,13 +412,19 @@ export default function Home() {
 					</div>
 				</section>
 
-				{/* CLI island + self-host */}
-				<section className="section section--foot" aria-labelledby="cli-heading">
-					<div className="wrap foot">
+				<section className="section" aria-labelledby="cli-heading">
+					<div className="wrap cli">
+						<div>
+							<h2 id="cli-heading">Run it from the command line or CI</h2>
+							<p className="section__lede">
+								The command-line tool compares a build with its baseline and can fail the job on
+								regressions. The GitHub Action writes the same result to the run summary.
+							</p>
+							<a className="btn btn--ghost" href={DOCS_URL}>
+								Read the docs
+							</a>
+						</div>
 						<div className="terminal">
-							<h2 id="cli-heading" className="sr-only">
-								CLI
-							</h2>
 							{/* One block per line, so a wrapped line keeps a hanging indent. */}
 							<pre className="terminal__pre">
 								<code>
@@ -499,18 +450,19 @@ export default function Home() {
 								</code>
 							</pre>
 						</div>
+					</div>
+				</section>
 
-						<div className="panel foot__panel">
-							<div className="panel__body">
-								<h2>Put regressions in your CI summary.</h2>
-								<p className="muted">
-									Scan a build, compare it with the reviewed baseline, and open the full report for
-									evidence and fixes.
-								</p>
-								<Link className="btn btn--primary" to="/demo">
-									Explore the comparison →
-								</Link>
-							</div>
+				<section className="section closing" aria-labelledby="closing-heading">
+					<div className="wrap">
+						<h2 id="closing-heading">See what your site needs</h2>
+						<div className="closing__actions">
+							<Link className="btn btn--primary btn--lg" to="/playground">
+								New scan
+							</Link>
+							<Link className="btn btn--ghost btn--lg" to="/projects">
+								Track a project
+							</Link>
 						</div>
 					</div>
 				</section>

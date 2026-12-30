@@ -10,8 +10,6 @@
 .fault__panel {
 	width: 100%;
 	max-width: 32rem;
-	/* Floats alone in the viewport, so it earns the mid elevation. */
-	box-shadow: var(--shadow-md);
 }
 .fault__top {
 	display: flex;
@@ -23,28 +21,24 @@
 .fault__top .pill {
 	margin-left: auto;
 }
-/* The one size in the codebase that names no step on the type scale. It is a
-   single decorative numeral roughly twice --fs-10; adding a scale step for one
-   use would make the scale describe this page rather than the product. */
 .fault__code {
-	font-family: var(--mono);
-	font-weight: 700;
-	font-size: clamp(3.5rem, 11vw, 5.5rem);
-	line-height: 0.9;
-	letter-spacing: -0.04em;
+	padding: var(--sp-5) var(--sp-5) 0;
+	font-size: var(--fs-10);
+	font-weight: 600;
+	line-height: 1;
+	letter-spacing: var(--track-hero);
 	color: var(--ink-strong);
-	padding: 1.6rem 1.4rem 0.4rem;
 	font-variant-numeric: tabular-nums;
 }
 .fault__code span {
 	color: var(--sev-serious);
 }
 .fault__body {
-	padding: 0 1.4rem 1.6rem;
+	padding: var(--sp-3) var(--sp-5) var(--sp-5);
 }
 .fault__body h1 {
 	font-size: var(--fs-6);
-	font-weight: 700;
+	font-weight: 600;
 	color: var(--ink-strong);
 	letter-spacing: var(--track-display);
 }
@@ -56,8 +50,8 @@
 }
 .fault__trace {
 	margin: 1.2rem 0 1.4rem;
-	background: var(--ground-deep);
-	border-radius: var(--r-md);
+	background: var(--surface-sunk);
+	border-radius: var(--r-sm);
 	padding: 0.8rem 1rem;
 	font-family: var(--mono);
 	font-size: var(--fs-1);
@@ -91,7 +85,7 @@
 .hydrate-fallback__panel h1 {
 	margin-top: 0.9rem;
 	font-size: var(--fs-6);
-	font-weight: 700;
+	font-weight: 600;
 	color: var(--ink-strong);
 	letter-spacing: var(--track-display);
 }

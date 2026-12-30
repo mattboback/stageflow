@@ -37,7 +37,7 @@ test.describe('the demo report', () => {
 		expect(image.headers()['content-type']).toContain('image/png');
 
 		await page.goto('/');
-		await page.getByRole('link', { name: /See what changed/ }).click();
+		await page.getByRole('link', { name: /Open the sample report/ }).click();
 		await expect(page).toHaveURL(/\/demo$/);
 		await expect(page.locator('link[rel="canonical"]')).toHaveCount(1);
 		await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', `${SITE_URL}/demo`);
@@ -65,7 +65,7 @@ test.describe('the demo report', () => {
 
 	test('opens from the home page and renders a real scan', async ({ page }) => {
 		await page.goto('/');
-		await page.getByRole('link', { name: /See what changed/ }).click();
+		await page.getByRole('link', { name: /Open the sample report/ }).click();
 
 		await expect(page).toHaveURL(/\/demo$/);
 		await expect(
