@@ -73,13 +73,14 @@
 .sidebar__link svg {
 	flex: none;
 }
+/* A wash of ink, so it steps away from the sidebar in either theme. */
 .sidebar__link:hover {
 	color: var(--ink-strong);
-	background: var(--ground-deep);
+	background: color-mix(in oklch, var(--ink) 5%, transparent);
 }
 .sidebar__link[aria-current='page'] {
 	color: var(--ink-strong);
-	background: var(--ground-deep);
+	background: color-mix(in oklch, var(--ink) 9%, transparent);
 }
 .sidebar__link[aria-current='page'] svg {
 	color: var(--signal-ink);

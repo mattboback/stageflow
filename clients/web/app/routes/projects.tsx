@@ -1,14 +1,15 @@
-import { MAX_AUDIT_BYTES } from '../lib/portable-audit';
-import { useEffect, useRef, useState, type SyntheticEvent } from 'react';
+import { MAX_AUDIT_BYTES, downloadAuditFile } from '../lib/portable-audit';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, type MetaFunction } from 'react-router';
-import { ArrowRight, FolderPlus, Gauge, LockKeyhole, Trash2, Upload } from 'lucide-react';
+import { Download, FolderKanban, FolderPlus, MoreHorizontal, Trash2, Upload } from 'lucide-react';
 
+import { ActionMenu } from '../components/ActionMenu';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Delta } from '../components/Delta';
+import { NewProjectDialog } from '../components/NewProjectDialog';
 import { ScoreHistory } from '../components/ScoreHistory';
 import { AppShell } from '../components/AppShell';
 import {
-	createLocalProject,
 	deleteLocalProject,
 	exportLocalProject,
 	getLocalBaseline,
@@ -16,8 +17,7 @@ import {
 	listLocalProjects,
 	listLocalProjectRuns
 } from '../lib/local-project-store';
-import { normalizeUrlInput, validateHttpUrl } from '../lib/url';
-import { scoreBandFor, severityCounts, shownSiteScore } from '../lib/report';
+import { getSeverityDotClass, scoreBandFor, severityCounts, shownSiteScore } from '../lib/report';
 import type { LocalProject, LocalRun } from '../lib/projects';
 import { buildSiteMeta, pageTitle, SITE_NAME } from '../lib/site-metadata';
 import projectsStyles from './projects.css?url';
@@ -34,7 +34,7 @@ export const meta: MetaFunction = () =>
 interface ProjectListItem {
 	project: LocalProject;
 	runs: LocalRun[];
-	/** Only what the card shows: a stored baseline holds a whole report. */
+	/** Only what the row shows: a stored baseline holds a whole report. */
 	baseline: { jobId: string; score: number | undefined } | null;
 }
 
@@ -62,10 +62,6 @@ export default function Projects() {
 	const [items, setItems] = useState<ProjectListItem[]>([]);
 	const [loading, setLoading] = useState(true);
 	const [storageError, setStorageError] = useState<string | null>(null);
-	const [name, setName] = useState('');
-	const [url, setUrl] = useState('');
-	const [profile, setProfile] = useState<'staging' | 'production'>('staging');
-	const [formError, setFormError] = useState<string | null>(null);
 	const [creating, setCreating] = useState(false);
 	const [pendingDelete, setPendingDelete] = useState<LocalProject | null>(null);
 	const [deleting, setDeleting] = useState(false);
@@ -93,51 +89,14 @@ export default function Projects() {
 		};
 	}, []);
 
-	async function onCreate(event: SyntheticEvent) {
-		event.preventDefault();
-		setFormError(null);
-		const projectName = name.trim();
-		const normalizedUrl = normalizeUrlInput(url);
-		if (!projectName) {
-			setFormError('Give this project a name.');
-			return;
-		}
-		if (!normalizedUrl) {
-			setFormError('Enter the website URL for this project.');
-			return;
-		}
-		const checkedUrl = validateHttpUrl(normalizedUrl);
-		if (!checkedUrl.ok) {
-			setFormError(checkedUrl.reason);
-			return;
-		}
-
-		setCreating(true);
-		try {
-			const project = await createLocalProject(projectName, {
-				urls: [checkedUrl.url],
-				scanners: [],
-				browser: 'chromium',
-				highlightStyle: 'solid',
-				profile
-			});
-			void navigate(`/playground?project=${encodeURIComponent(project.id)}`);
-		} catch (error) {
-			setFormError(error instanceof Error ? error.message : 'Could not create the project.');
-			setCreating(false);
-		}
-	}
-
 	async function onExport(project: LocalProject) {
 		try {
 			const payload = await exportLocalProject(project.id);
-			const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-			const url = URL.createObjectURL(blob);
-			const link = document.createElement('a');
-			link.href = url;
-			link.download = `${project.name.replaceAll(/[^\w.-]+/g, '-') || 'project'}.stageflow.json`;
-			link.click();
-			window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+			downloadAuditFile(
+				`${project.name.replaceAll(/[^\w.-]+/g, '-') || 'project'}.stageflow.json`,
+				JSON.stringify(payload, null, 2),
+				'application/json'
+			);
 		} catch (error) {
 			setStorageError(error instanceof Error ? error.message : 'Could not export the project.');
 		}
@@ -176,25 +135,45 @@ export default function Projects() {
 		}
 	}
 
+	const importButton = (
+		<button
+			type="button"
+			className="btn btn--ghost btn--sm"
+			disabled={importing}
+			onClick={() => importInputRef.current?.click()}
+		>
+			<Upload size={15} aria-hidden="true" />
+			<span className="btn__label">{importing ? 'Importing…' : 'Import'}</span>
+		</button>
+	);
+
 	return (
-		<AppShell section="projects" breadcrumbs={[{ label: 'Projects' }]}>
+		<AppShell
+			section="projects"
+			breadcrumbs={[{ label: 'Projects' }]}
+			actions={
+				<>
+					{importButton}
+					<button
+						type="button"
+						className="btn btn--primary btn--sm"
+						onClick={() => setCreating(true)}
+					>
+						<FolderPlus size={15} aria-hidden="true" />
+						<span className="btn__label">New project</span>
+					</button>
+				</>
+			}
+		>
 			<main id="main" className="projects-page">
 				<div className="wrap wrap--app projects-page__wrap">
 					<header className="page-head">
 						<div>
-							<p className="label">Regression workspace</p>
-							<h1>Local projects</h1>
+							<h1>Projects</h1>
 							<p className="page-head__lede">
-								Group repeat scans, promote a known-good report, and see what changed on the next
-								run.
+								Repeat scans of a site, compared with a report you accepted. Stored only in this
+								browser; export a project to back it up or move it.
 							</p>
-						</div>
-						<div className="projects-local-note">
-							<LockKeyhole size={18} aria-hidden="true" />
-							<span>
-								Stored only in this browser. Export a project JSON if you want to move machines or
-								keep a copy.
-							</span>
 						</div>
 					</header>
 
@@ -204,259 +183,88 @@ export default function Projects() {
 						</div>
 					)}
 
-					{/* The list leads, in the source as well as on screen: a returning
-					    visitor's projects are the reason they came back, and stacking the
-					    form first pushed every card below the fold on a short viewport.
-					    Ordering it here rather than with CSS `order` keeps the tab order
-					    matching what the eye sees at both widths. */}
-					<div className="projects-grid">
-						<section className="project-list" aria-labelledby="saved-projects-heading">
-							<div className="project-list__head">
-								<h2 id="saved-projects-heading">Your projects</h2>
-								{!loading && <span className="num muted">{items.length}</span>}
-								<div className="project-import">
-									<button
-										type="button"
-										className="btn btn--ghost btn--sm"
-										disabled={importing}
-										onClick={() => importInputRef.current?.click()}
-									>
-										<Upload size={15} aria-hidden="true" />
-										{importing ? 'Importing…' : 'Import'}
-									</button>
-									<input
-										ref={importInputRef}
-										type="file"
-										accept="application/json,.json"
-										hidden
-										disabled={importing}
-										onChange={(event) => {
-											const file = event.target.files?.[0];
-											event.target.value = '';
-											void onImport(file);
-										}}
-									/>
-								</div>
-							</div>
-							{loading ? (
-								<div className="blankslate blankslate--framed" role="status">
-									Loading local projects…
-								</div>
-							) : items.length === 0 ? (
-								<div className="blankslate blankslate--framed">
-									<Gauge size={24} aria-hidden="true" />
-									<strong>No projects yet</strong>
-									<span>Create one to turn your next good scan into a baseline.</span>
-									<Link className="btn btn--ghost btn--sm" to="/demo">
-										See an example comparison
-									</Link>
-								</div>
-							) : (
-								<div className="project-cards">
-									{items.map(({ project, runs, baseline }) => {
-										const latest = runs[0];
-										// Oldest first. A run that failed or is still going has no score.
-										const history = runs
-											.flatMap((run) => {
-												const score = run.report ? shownSiteScore(run.report) : run.score;
-												return score == null
-													? []
-													: [{ id: run.jobId, score, at: run.completedAt ?? run.createdAt }];
-											})
-											.reverse();
-										const latestScore = history.at(-1)?.score;
-										const baselineScore = baseline?.score;
-										const band = scoreBandFor(latestScore);
-										const scannerCount = project.configuration.scanners.filter(
-											(scanner) => scanner.enabled
-										).length;
-										const latestSeverities = latest?.report
-											? severityCounts(latest.report.summary.bySeverity)
-											: [];
-										return (
-											<article className="project-card" key={project.id}>
-												<div className="project-card__body">
-													<h3>
-														<Link to={`/projects/${encodeURIComponent(project.id)}`}>
-															{project.name}
-														</Link>
-													</h3>
-													<p className="project-card__url mono">
-														{project.configuration.urls[0] ?? 'No URL configured'}
-													</p>
-													<div className="project-card__stats">
-														<span>
-															{project.configuration.urls.length}{' '}
-															{project.configuration.urls.length === 1 ? 'URL' : 'URLs'}
-														</span>
-														<span>
-															{project.configuration.scanners.length === 0
-																? 'All available scanners'
-																: `${scannerCount} scanner${scannerCount === 1 ? '' : 's'}`}
-														</span>
-														{latest && (
-															<span>
-																Last run{' '}
-																{new Date(
-																	latest.completedAt ?? latest.createdAt
-																).toLocaleDateString()}
-															</span>
-														)}
-													</div>
-													{runs.length === 0 ? (
-														<p className="project-card__meta">No runs yet</p>
-													) : (
-														<div className="project-card__trend">
-															<ScoreHistory
-																points={history}
-																baselineId={baseline?.jobId}
-																baselineScore={baselineScore}
-															/>
-															<div>
-																{latestScore !== undefined && (
-																	<p className="project-card__score">
-																		Latest score <strong className="num">{latestScore}</strong>
-																		{band && (
-																			<span
-																				className={`project-card__band project-card__band--${band.tone}`}
-																			>
-																				{band.label}
-																			</span>
-																		)}
-																		{baselineScore !== undefined && (
-																			<>
-																				{' '}
-																				<span className="project-card__vs">
-																					<Delta value={latestScore - baselineScore} /> vs baseline{' '}
-																					{baselineScore}
-																				</span>
-																			</>
-																		)}
-																	</p>
-																)}
-																{latestSeverities.length > 0 && (
-																	<p className="project-card__severities">
-																		{latestSeverities.map(({ severity, count }) => (
-																			<span key={severity} className="project-card__sev">
-																				{count} {severity}
-																			</span>
-																		))}
-																	</p>
-																)}
-																<p className="project-card__meta">
-																	{runs.length} recent run{runs.length === 1 ? '' : 's'}
-																	{latestScore !== undefined && !baseline && ' · no baseline yet'}
-																</p>
-															</div>
-														</div>
-													)}
-												</div>
-												<div className="project-card__actions">
-													<Link
-														className="btn btn--primary btn--sm"
-														to={`/projects/${encodeURIComponent(project.id)}`}
-													>
-														{/* Honest per state: nothing to run "again" before a first run. */}
-														Open project
-													</Link>
-													{latest && (
-														<Link
-															className="btn btn--ghost btn--sm"
-															to={
-																latest.status === 'complete'
-																	? `/scan/${encodeURIComponent(latest.jobId)}/report?project=${encodeURIComponent(project.id)}`
-																	: `/scan/${encodeURIComponent(latest.jobId)}?project=${encodeURIComponent(project.id)}`
-															}
-														>
-															{latest.status === 'complete' ? 'Latest report' : 'View run'}
-														</Link>
-													)}
-													<button
-														className="btn btn--ghost btn--sm"
-														type="button"
-														onClick={() => void onExport(project)}
-													>
-														Export
-													</button>
-													<button
-														className="btn btn--icon project-card__delete"
-														type="button"
-														onClick={() => setPendingDelete(project)}
-														aria-label={`Delete ${project.name}`}
-													>
-														<Trash2 size={17} aria-hidden="true" />
-													</button>
-												</div>
-											</article>
-										);
-									})}
-								</div>
-							)}
-						</section>
-
-						<section className="panel project-create" aria-labelledby="create-project-heading">
-							<div className="panel__head">
-								<h2 id="create-project-heading">Create a project</h2>
-								<FolderPlus size={19} aria-hidden="true" />
-							</div>
-							<form
-								className="panel__body project-create__form"
-								onSubmit={(event) => {
-									void onCreate(event);
-								}}
-								noValidate
-							>
-								<label className="field">
-									<span className="label">Project name</span>
-									<input
-										className="input"
-										placeholder="My website"
-										value={name}
-										onChange={(event) => setName(event.target.value)}
-										maxLength={80}
-										autoComplete="off"
-									/>
-								</label>
-								<label className="field">
-									<span className="label">Website URL</span>
-									<input
-										className="input"
-										type="url"
-										placeholder="https://example.com"
-										value={url}
-										onChange={(event) => setUrl(event.target.value)}
-										autoComplete="url"
-									/>
-								</label>
-								<label className="field">
-									<span className="label">Assessment profile</span>
-									<select
-										className="input"
-										value={profile}
-										onChange={(event) => setProfile(event.target.value as 'staging' | 'production')}
-									>
-										<option value="staging">Staging / preview</option>
-										<option value="production">Production</option>
-									</select>
-									<span className="muted">
-										Staging treats confirmed indexing restrictions as expected. Other checks still
-										apply.
-									</span>
-								</label>
-								{formError && (
-									<p className="project-create__error" role="alert">
-										{formError}
-									</p>
-								)}
-								<button className="btn btn--primary" type="submit" disabled={creating}>
-									{creating ? 'Creating…' : 'Create and configure'}
-									<ArrowRight size={17} aria-hidden="true" />
-								</button>
-							</form>
-						</section>
+					<div className="project-import">
+						<input
+							ref={importInputRef}
+							type="file"
+							accept="application/json,.json"
+							aria-label="Project file"
+							hidden
+							disabled={importing}
+							onChange={(event) => {
+								const file = event.target.files?.[0];
+								event.target.value = '';
+								void onImport(file);
+							}}
+						/>
 					</div>
+
+					{loading ? (
+						<div className="blankslate blankslate--framed" role="status">
+							Loading local projects…
+						</div>
+					) : items.length === 0 ? (
+						<div className="blankslate blankslate--framed">
+							<FolderKanban size={24} aria-hidden="true" />
+							<strong>No projects yet</strong>
+							<span>Create one to turn your next good scan into a baseline.</span>
+							<div className="projects-empty__actions">
+								<button
+									type="button"
+									className="btn btn--primary"
+									onClick={() => setCreating(true)}
+								>
+									Create a project
+								</button>
+								<Link className="btn btn--ghost" to="/demo">
+									See the sample report
+								</Link>
+							</div>
+						</div>
+					) : (
+						<div className="panel projects-panel">
+							<table className="table table--stack projects-table">
+								<caption className="sr-only">Your projects</caption>
+								<thead>
+									<tr>
+										<th scope="col">Project</th>
+										<th scope="col" className="table__num">
+											Score
+										</th>
+										<th scope="col">vs baseline</th>
+										<th scope="col" className="projects-table__trend">
+											Trend
+										</th>
+										<th scope="col">Findings</th>
+										<th scope="col">Last run</th>
+										<th scope="col">
+											<span className="sr-only">Actions</span>
+										</th>
+									</tr>
+								</thead>
+								<tbody>
+									{items.map((item) => (
+										<ProjectRow
+											key={item.project.id}
+											item={item}
+											onExport={() => void onExport(item.project)}
+											onDelete={() => setPendingDelete(item.project)}
+										/>
+									))}
+								</tbody>
+							</table>
+						</div>
+					)}
 				</div>
 			</main>
+			{creating && (
+				<NewProjectDialog
+					onClose={() => setCreating(false)}
+					onCreated={(project) =>
+						void navigate(`/playground?project=${encodeURIComponent(project.id)}`)
+					}
+				/>
+			)}
 			{pendingDelete && (
 				<ConfirmDialog
 					title={`Delete “${pendingDelete.name}”?`}
@@ -469,5 +277,111 @@ export default function Projects() {
 				/>
 			)}
 		</AppShell>
+	);
+}
+
+function ProjectRow({
+	item: { project, runs, baseline },
+	onExport,
+	onDelete
+}: {
+	item: ProjectListItem;
+	onExport: () => void;
+	onDelete: () => void;
+}) {
+	const projectPath = `/projects/${encodeURIComponent(project.id)}`;
+	const latest = runs[0];
+	// Oldest first. A run that failed or is still going has no score.
+	const history = runs
+		.flatMap((run) => {
+			const score = run.report ? shownSiteScore(run.report) : run.score;
+			return score == null ? [] : [{ id: run.jobId, score, at: run.completedAt ?? run.createdAt }];
+		})
+		.reverse();
+	const latestScore = history.at(-1)?.score;
+	const band = scoreBandFor(latestScore);
+	const severities = latest?.report ? severityCounts(latest.report.summary.bySeverity) : [];
+	const [url, ...otherUrls] = project.configuration.urls;
+
+	return (
+		<tr>
+			<th scope="row" className="projects-table__name">
+				<Link to={projectPath}>{project.name}</Link>
+				<span className="projects-table__url">
+					{url ?? 'No URL configured'}
+					{otherUrls.length > 0 && ` +${otherUrls.length} more`}
+				</span>
+			</th>
+			<td className="table__num" data-label="Score">
+				{latestScore === undefined ? (
+					<span className="muted">—</span>
+				) : (
+					<span className="projects-table__score" data-tone={band?.tone}>
+						<b>{latestScore}</b> {band?.label}
+					</span>
+				)}
+			</td>
+			<td data-label="vs baseline">
+				{latestScore !== undefined && baseline?.score !== undefined ? (
+					<span className="projects-table__change">
+						<Delta value={latestScore - baseline.score} /> from {baseline.score}
+					</span>
+				) : (
+					<span className="muted">No baseline</span>
+				)}
+			</td>
+			<td className="projects-table__trend">
+				<ScoreHistory
+					points={history}
+					baselineId={baseline?.jobId}
+					baselineScore={baseline?.score}
+				/>
+			</td>
+			<td data-label="Findings">
+				{severities.length > 0 ? (
+					<span className="projects-table__sevs">
+						{severities.slice(0, 2).map(({ severity, count }) => (
+							<span key={severity}>
+								<span className={getSeverityDotClass(severity)} aria-hidden="true" /> {count}{' '}
+								{severity}
+							</span>
+						))}
+					</span>
+				) : (
+					<span className="muted">{latest?.report ? 'None' : '—'}</span>
+				)}
+			</td>
+			<td data-label="Last run">
+				{latest ? (
+					<Link
+						className="projects-table__run"
+						to={
+							latest.status === 'complete'
+								? `/scan/${encodeURIComponent(latest.jobId)}/report?project=${encodeURIComponent(project.id)}`
+								: `/scan/${encodeURIComponent(latest.jobId)}?project=${encodeURIComponent(project.id)}`
+						}
+					>
+						{latest.status === 'complete' ? 'Report' : 'View run'},{' '}
+						{new Date(latest.completedAt ?? latest.createdAt).toLocaleDateString()}
+					</Link>
+				) : (
+					<span className="muted">No runs yet</span>
+				)}
+			</td>
+			<td className="table__actions">
+				<ActionMenu
+					label={`Actions for ${project.name}`}
+					trigger={<MoreHorizontal size={16} aria-hidden="true" />}
+				>
+					<button className="amenu__item" type="button" onClick={onExport}>
+						<Download size={15} aria-hidden="true" /> Export
+					</button>
+					<hr className="amenu__sep" />
+					<button className="amenu__item amenu__item--danger" type="button" onClick={onDelete}>
+						<Trash2 size={15} aria-hidden="true" /> Delete
+					</button>
+				</ActionMenu>
+			</td>
+		</tr>
 	);
 }

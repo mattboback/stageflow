@@ -305,7 +305,7 @@
 	--rail-w: 56px;
 
 	--maxw: 76rem; /* marketing pages */
-	--maxw-app: 96rem; /* product surfaces */
+	--maxw-app: 110rem; /* product surfaces */
 
 	/* --- Spacing scale ------------------------------------------------------
 	   1 icon internals · 2 icon↔label · 3 control internals · 4 fields/rows
@@ -1101,9 +1101,8 @@ pre {
 	.table--stack tbody tr:last-child {
 		border-bottom: 0;
 	}
-	.table--stack tbody th,
-	.table--stack tbody td,
-	.table--stack .table__num {
+	/* :is() lifts these over the first- and last-column padding above. */
+	.table--stack tbody :is(th, td):is(:first-child, :last-child, *) {
 		width: auto;
 		padding: 0.15rem 0;
 		border: 0;
@@ -1445,8 +1444,8 @@ pre {
 	padding: 1.4rem 1.4rem 0.4rem;
 }
 .cdialog__body h2 {
-	font-size: var(--fs-5);
-	font-weight: 700;
+	font-size: var(--fs-6);
+	font-weight: 600;
 	color: var(--ink-strong);
 	letter-spacing: var(--track-display);
 }
@@ -1461,6 +1460,27 @@ pre {
 	justify-content: flex-end;
 	gap: 0.7rem;
 	padding: 1.2rem 1.4rem 1.4rem;
+}
+
+.cdialog__form {
+	display: grid;
+	gap: var(--sp-4);
+}
+.cdialog__body .cdialog__error {
+	margin: 0;
+	color: var(--sev-critical-ink);
+}
+
+/* An action that reads as part of a sentence. */
+.linkbtn {
+	padding: 0;
+	border: 0;
+	background: none;
+	font: inherit;
+	color: var(--signal-ink);
+	text-decoration: underline;
+	text-underline-offset: 3px;
+	cursor: pointer;
 }
 
 /* ------------------------------------------------------------------ footer */

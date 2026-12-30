@@ -182,7 +182,10 @@
 		justify-content: center;
 	}
 	.rhead__totals .sevlegend {
-		gap: var(--sp-1) var(--sp-3);
+		gap: 0 0.6rem;
+	}
+	.rhead__totals .sevlegend__item {
+		gap: 0.25rem;
 	}
 	/* Rule IDs and WCAG tags need a readable line, not three tiny columns. */
 	.imodal__meta-bar {

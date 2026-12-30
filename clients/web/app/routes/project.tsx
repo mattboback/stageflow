@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, type MetaFunction } from 'react-router';
+import { Download, MoreHorizontal, Play, SlidersHorizontal, Upload } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
+import { ActionMenu } from '../components/ActionMenu';
+import { Delta } from '../components/Delta';
+import { Pill } from '../components/Pill';
 import { ScoreHistory } from '../components/ScoreHistory';
 import { BaselineDiffSummary } from '../components/report/BaselineDiffSummary';
 import {
@@ -18,8 +22,8 @@ import {
 	type LocalRun
 } from '../lib/projects';
 import { pageTitle } from '../lib/site-metadata';
-import { MAX_AUDIT_BYTES } from '../lib/portable-audit';
-import { shownSiteScore } from '../lib/report';
+import { MAX_AUDIT_BYTES, downloadAuditFile } from '../lib/portable-audit';
+import { scannerLabel, scoreBandFor, shownSiteScore } from '../lib/report';
 import { safeHttpUrl } from '../lib/url';
 import projectsStyles from './projects.css?url';
 import reportStyles from './scan-report.css?url';
@@ -97,14 +101,11 @@ function ProjectSession({ projectId }: { projectId: string }) {
 	async function exportProject() {
 		try {
 			const payload = await exportLocalProject(projectId);
-			const url = URL.createObjectURL(
-				new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+			downloadAuditFile(
+				`${workspace?.project.name.replaceAll(/[^\w.-]+/g, '-') || 'project'}.stageflow.json`,
+				JSON.stringify(payload, null, 2),
+				'application/json'
 			);
-			const anchor = document.createElement('a');
-			anchor.href = url;
-			anchor.download = `${workspace?.project.name.replaceAll(/[^\w.-]+/g, '-') || 'project'}.stageflow.json`;
-			anchor.click();
-			window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 			setMessage('Project exported with its saved baseline and recent reports.');
 		} catch (reason) {
 			setError(reason instanceof Error ? reason.message : 'Could not export this project.');
@@ -157,14 +158,46 @@ function ProjectSession({ projectId }: { projectId: string }) {
 		})
 		.reverse();
 	const baselineScore = baseline ? (shownSiteScore(baseline.report) ?? undefined) : undefined;
+	const latestScore = report ? (shownSiteScore(report) ?? undefined) : undefined;
+	const setupPath = `/playground?project=${encodeURIComponent(projectId)}`;
+	const enabledScanners = project?.configuration.scanners.filter((scanner) => scanner.enabled);
 	return (
 		<AppShell
 			section="projects"
 			breadcrumbs={[{ label: 'Projects', to: '/projects' }, { label: project?.name ?? 'Project' }]}
+			actions={
+				project && (
+					<>
+						<Link className="btn btn--primary btn--sm" to={setupPath}>
+							<Play size={14} aria-hidden="true" /> Run scan
+						</Link>
+						<ActionMenu
+							label="More actions"
+							triggerClassName="btn btn--ghost btn--sm"
+							trigger={<MoreHorizontal size={16} aria-hidden="true" />}
+						>
+							<Link className="amenu__item" to={setupPath}>
+								<SlidersHorizontal size={15} aria-hidden="true" /> Edit scan settings
+							</Link>
+							<button
+								className="amenu__item"
+								type="button"
+								disabled={importing}
+								onClick={() => input.current?.click()}
+							>
+								<Upload size={15} aria-hidden="true" />{' '}
+								{importing ? 'Importing…' : 'Import CLI report'}
+							</button>
+							<button className="amenu__item" type="button" onClick={() => void exportProject()}>
+								<Download size={15} aria-hidden="true" /> Export project
+							</button>
+						</ActionMenu>
+					</>
+				)
+			}
 		>
 			<main id="main" className="projects-page">
 				<div className="wrap wrap--app projects-page__wrap">
-					<Link to="/projects">All projects</Link>
 					{error && (
 						<p className="note note--err" role="alert">
 							{error}
@@ -184,244 +217,247 @@ function ProjectSession({ projectId }: { projectId: string }) {
 								This project is not stored in this browser. Import its project export from the
 								projects page to restore it.
 							</p>
+							<Link className="btn btn--ghost" to="/projects">
+								All projects
+							</Link>
 						</section>
 					) : (
 						<>
 							<header className="page-head">
 								<div>
-									<p className="label">Project workspace</p>
 									<h1>{project.name}</h1>
 									<p className="page-head__lede">
-										Scan your saved pages, review the evidence, and compare the next deployment.
+										Stored only in this browser. Browser data can be cleared or evicted.{' '}
+										<button className="linkbtn" type="button" onClick={() => void exportProject()}>
+											Download a backup
+										</button>
 									</p>
 								</div>
 							</header>
-							<div className="workspace-actions">
-								<Link
-									className="btn btn--primary"
-									to={`/playground?project=${encodeURIComponent(projectId)}`}
-								>
-									Run scan
-								</Link>
-								{latest && (
-									<Link className="btn btn--ghost" to={runPath(projectId, latest)}>
-										Review findings
-									</Link>
-								)}
-								{baseline && latest && (
-									<a className="btn btn--ghost" href="#project-comparison">
-										Compare with baseline
-									</a>
-								)}
-								<button
-									className="btn btn--ghost"
-									type="button"
-									onClick={() => void exportProject()}
-								>
-									Export project
-								</button>
-								<button
-									className="btn btn--ghost"
-									type="button"
-									disabled={importing}
-									onClick={() => input.current?.click()}
-								>
-									{importing ? 'Importing…' : 'Import CLI report'}
-								</button>
-								<input
-									ref={input}
-									type="file"
-									hidden
-									accept="application/json,.json"
-									aria-label="CLI report file"
-									disabled={importing}
-									onChange={(event) => {
-										const file = event.target.files?.[0];
-										event.target.value = '';
-										void importReport(file);
-									}}
+							<input
+								ref={input}
+								type="file"
+								hidden
+								accept="application/json,.json"
+								aria-label="CLI report file"
+								disabled={importing}
+								onChange={(event) => {
+									const file = event.target.files?.[0];
+									event.target.value = '';
+									void importReport(file);
+								}}
+							/>
+							<div className="panel workspace-summary">
+								<dl className="stat-row">
+									<div>
+										<dt>Latest score</dt>
+										<dd>
+											{latestScore ?? '—'}{' '}
+											{latestScore !== undefined && (
+												<small>{scoreBandFor(latestScore)?.label}</small>
+											)}
+										</dd>
+									</div>
+									<div>
+										<dt>Baseline</dt>
+										<dd>
+											{baselineScore ?? '—'}{' '}
+											{latestScore !== undefined && baselineScore !== undefined && (
+												<small>
+													<Delta value={latestScore - baselineScore} />
+												</small>
+											)}
+										</dd>
+									</div>
+									<div>
+										<dt>Findings</dt>
+										<dd>{report ? report.summary.totalIssues.toLocaleString() : '—'}</dd>
+									</div>
+									<div>
+										<dt>Last full scan</dt>
+										<dd>
+											{latest
+												? new Date(latest.completedAt ?? latest.createdAt).toLocaleDateString()
+												: '—'}
+										</dd>
+									</div>
+								</dl>
+								<ScoreHistory
+									points={scoreHistory}
+									baselineId={baseline?.jobId}
+									baselineScore={baselineScore}
 								/>
 							</div>
-							<p className="projects-local-note">
-								Stored only in this browser. Browser data can be cleared or evicted. Export a backup
-								to keep your configuration, baseline, and reports.
-							</p>
 							<div className="workspace-grid">
-								<section className="panel" aria-labelledby="saved-settings">
-									<div className="panel__head">
-										<h2 id="saved-settings">Saved scan settings</h2>
-										<Link to={`/playground?project=${encodeURIComponent(projectId)}`}>
-											Edit settings
-										</Link>
-									</div>
-									<div className="panel__body workspace-content">
-										<p>
-											<strong>
-												{project.configuration.profile === 'staging' ? 'Staging' : 'Production'}
-											</strong>{' '}
-											assessment · Chromium
-										</p>
-										<p>
-											Scanners:{' '}
-											{project.configuration.scanners.length
-												? project.configuration.scanners
-														.filter((scanner) => scanner.enabled)
-														.map((scanner) => scanner.id)
-														.join(', ') || 'No scanners enabled'
-												: 'All available scanners'}
-										</p>
-										<h3>
-											{project.configuration.urls.length} saved page
-											{project.configuration.urls.length === 1 ? '' : 's'}
-										</h3>
-										<ul className="workspace-pages">
-											{project.configuration.urls.map((url) => {
-												const safeUrl = safeHttpUrl(url);
-												return (
-													<li key={url}>
-														{safeUrl ? (
-															<a href={safeUrl} target="_blank" rel="noopener noreferrer">
-																{url}
-															</a>
-														) : (
-															<span>{url}</span>
-														)}
-													</li>
-												);
-											})}
-										</ul>
-										<p className="muted">
-											Repeat scans use these pages. Review and save any discovered pages in scan
-											settings before changing coverage.
-										</p>
-									</div>
-								</section>
-								<section className="panel" aria-labelledby="accepted-baseline">
-									<div className="panel__head">
-										<h2 id="accepted-baseline">Accepted baseline</h2>
-									</div>
-									<div className="panel__body workspace-content">
-										{baseline ? (
-											<>
-												<p>Accepted {new Date(baseline.createdAt).toLocaleString()}</p>
-												<Link
-													to={`/scan/${encodeURIComponent(baseline.jobId)}/report?project=${encodeURIComponent(projectId)}`}
-												>
-													Review baseline report
-												</Link>
-												<p>The baseline is kept separately from recent run history.</p>
-											</>
-										) : (
-											<>
-												<p>No baseline yet</p>
-												<p>
-													Review a complete report and choose “Promote as baseline” to start
-													comparing deployments.
-												</p>
-											</>
-										)}
-										<p className="muted">
-											Targeted fix checks provide feedback; use a complete repeat scan before
-											replacing the baseline.
-										</p>
-									</div>
-								</section>
-							</div>
-							<section
-								id="project-comparison"
-								className="panel"
-								aria-labelledby="comparison-heading"
-							>
-								<div className="panel__head">
-									<h2 id="comparison-heading">Latest full scan vs baseline</h2>
-								</div>
-								<div className="panel__body">
-									{!latest ? (
-										<p>
-											No full scan report saved yet. Run a scan or import a CLI report to begin.
-										</p>
-									) : !baseline ? (
-										<p>Review your findings and accept a baseline to see what changes next.</p>
-									) : baseline.jobId === latest.jobId ? (
-										<p>
-											The latest scan is your accepted baseline. Deploy your changes and run the
-											same saved pages again.
-										</p>
-									) : diff && report ? (
-										<BaselineDiffSummary
-											diff={diff}
-											shownScore={shownSiteScore(report)}
-											onOpenIssue={(issueId) => {
-												void navigate(
-													`${runPath(projectId, latest)}&section=issues&issue=${encodeURIComponent(issueId)}`
-												);
-											}}
-										/>
-									) : (
-										<p role="status">
-											Comparison unavailable: scan configuration or finding identities changed.
-											Review both reports before accepting a new baseline. Missing findings are not
-											verified fixes.
-										</p>
-									)}
-								</div>
-							</section>
-							<section className="panel" aria-labelledby="recent-runs">
-								<div className="panel__head">
-									<h2 id="recent-runs">Recent runs</h2>
-									<span className="muted">Up to 10 runs</span>
-								</div>
-								<div className="panel__body">
-									{scoreHistory.length >= 2 && (
-										<div className="project-card__trend" style={{ marginBottom: '1rem' }}>
-											<ScoreHistory
-												points={scoreHistory}
-												baselineId={baseline?.jobId}
-												baselineScore={baselineScore}
-											/>
-											<div>
-												<p className="project-card__score">
-													Score trend across <strong className="num">{scoreHistory.length}</strong>{' '}
-													full scans
-												</p>
-												<p className="project-card__meta">
-													Latest score <b className="num">{scoreHistory.at(-1)?.score}</b>
-													{baselineScore !== undefined ? ` · Baseline ${baselineScore}` : ''}
-												</p>
-											</div>
+								<div className="workspace-grid__col">
+									<section className="panel" aria-labelledby="comparison-heading">
+										<div className="panel__head">
+											<h2 id="comparison-heading">Latest full scan vs baseline</h2>
+											{latest && <Link to={runPath(projectId, latest)}>Review findings</Link>}
 										</div>
-									)}
-									{workspace.runs.length === 0 ? (
-										<p>No runs yet. Your first scan starts the history.</p>
-									) : (
-										<ul className="workspace-runs">
-											{workspace.runs.map((run) => (
-												<li key={run.jobId}>
-													<div>
-														<strong>
-															{run.verification ? 'Targeted fix verification' : 'Full scan'}
-														</strong>
-														<p>
-															{new Date(run.createdAt).toLocaleString()} ·{' '}
-															{run.status === 'submitted'
-																? 'Submitted — open to follow progress'
-																: run.status === 'failed'
-																	? 'Failed — review scan details'
-																	: 'Report saved'}
-															{baseline?.jobId === run.jobId ? ' · Accepted baseline' : ''}
-														</p>
-													</div>
-													<Link className="btn btn--ghost btn--sm" to={runPath(projectId, run)}>
-														{run.report || run.status === 'complete'
-															? 'Open report'
-															: 'View progress'}
-													</Link>
-												</li>
-											))}
-										</ul>
-									)}
+										<div className="panel__body">
+											{!latest ? (
+												<p>
+													No full scan report saved yet. Run a scan or import a CLI report to begin.
+												</p>
+											) : !baseline ? (
+												<p>Review your findings and accept a baseline to see what changes next.</p>
+											) : baseline.jobId === latest.jobId ? (
+												<p>
+													The latest scan is your accepted baseline. Deploy your changes and run the
+													same saved pages again.
+												</p>
+											) : diff && report ? (
+												<BaselineDiffSummary
+													diff={diff}
+													shownScore={shownSiteScore(report)}
+													onOpenIssue={(issueId) => {
+														void navigate(
+															`${runPath(projectId, latest)}&section=issues&issue=${encodeURIComponent(issueId)}`
+														);
+													}}
+												/>
+											) : (
+												<p role="status">
+													Comparison unavailable: scan configuration or finding identities changed.
+													Review both reports before accepting a new baseline. Missing findings are
+													not verified fixes.
+												</p>
+											)}
+										</div>
+									</section>
+									<section className="panel" aria-labelledby="recent-runs">
+										<div className="panel__head">
+											<h2 id="recent-runs">Recent runs</h2>
+											<span className="muted">Up to 10 runs</span>
+										</div>
+										{workspace.runs.length === 0 ? (
+											<p className="panel__body">
+												No runs yet. Your first scan starts the history.
+											</p>
+										) : (
+											<table className="table table--stack" aria-labelledby="recent-runs">
+												<thead>
+													<tr>
+														<th scope="col">Started</th>
+														<th scope="col">Type</th>
+														<th scope="col">Status</th>
+														<th scope="col" className="table__num">
+															Score
+														</th>
+														<th scope="col">
+															<span className="sr-only">Report</span>
+														</th>
+													</tr>
+												</thead>
+												<tbody>
+													{workspace.runs.map((run) => (
+														<tr key={run.jobId}>
+															<th scope="row">{new Date(run.createdAt).toLocaleString()}</th>
+															<td data-label="Type">
+																<span>
+																	{run.verification ? 'Targeted fix verification' : 'Full scan'}
+																	{baseline?.jobId === run.jobId && (
+																		<span className="muted"> · Accepted baseline</span>
+																	)}
+																</span>
+															</td>
+															<td data-label="Status">
+																{run.status === 'submitted' ? (
+																	<Pill variant="queued">Submitted</Pill>
+																) : run.status === 'failed' ? (
+																	<Pill variant="error">Failed</Pill>
+																) : (
+																	<Pill variant="done">Complete</Pill>
+																)}
+															</td>
+															<td className="table__num" data-label="Score">
+																{(run.report ? shownSiteScore(run.report) : run.score) ?? '—'}
+															</td>
+															<td className="table__actions">
+																<Link to={runPath(projectId, run)}>
+																	{run.report || run.status === 'complete'
+																		? 'Open report'
+																		: 'View progress'}
+																</Link>
+															</td>
+														</tr>
+													))}
+												</tbody>
+											</table>
+										)}
+									</section>
 								</div>
-							</section>
+								<div className="workspace-grid__col">
+									<section className="panel" aria-labelledby="accepted-baseline">
+										<div className="panel__head">
+											<h2 id="accepted-baseline">Accepted baseline</h2>
+										</div>
+										<div className="panel__body workspace-content">
+											{baseline ? (
+												<>
+													<p>Accepted {new Date(baseline.createdAt).toLocaleString()}</p>
+													<Link
+														to={`/scan/${encodeURIComponent(baseline.jobId)}/report?project=${encodeURIComponent(projectId)}`}
+													>
+														Review baseline report
+													</Link>
+												</>
+											) : (
+												<>
+													<p>No baseline yet</p>
+													<p className="muted">
+														Review a complete report and choose “Promote as baseline” to start
+														comparing deployments.
+													</p>
+												</>
+											)}
+										</div>
+									</section>
+									<section className="panel" aria-labelledby="saved-settings">
+										<div className="panel__head">
+											<h2 id="saved-settings">Scan settings</h2>
+											<Link to={setupPath}>Edit settings</Link>
+										</div>
+										<div className="panel__body workspace-content">
+											<p>
+												<strong>
+													{project.configuration.profile === 'staging' ? 'Staging' : 'Production'}
+												</strong>{' '}
+												assessment · Chromium
+											</p>
+											<p>
+												Scanners:{' '}
+												{project.configuration.scanners.length
+													? enabledScanners
+															?.map((scanner) => scannerLabel(scanner.id))
+															.join(', ') || 'No scanners enabled'
+													: 'All available scanners'}
+											</p>
+											<h3>
+												{project.configuration.urls.length} saved page
+												{project.configuration.urls.length === 1 ? '' : 's'}
+											</h3>
+											<ul className="workspace-pages">
+												{project.configuration.urls.map((url) => {
+													const safeUrl = safeHttpUrl(url);
+													return (
+														<li key={url}>
+															{safeUrl ? (
+																<a href={safeUrl} target="_blank" rel="noopener noreferrer">
+																	{url}
+																</a>
+															) : (
+																<span>{url}</span>
+															)}
+														</li>
+													);
+												})}
+											</ul>
+										</div>
+									</section>
+								</div>
+							</div>
 						</>
 					)}
 				</div>

@@ -146,6 +146,7 @@ test('local project creates a run and promotes its report without persisting cre
 	await mockProjectApi(page);
 	await page.goto('/projects');
 
+	await page.getByRole('button', { name: 'New project' }).click();
 	await page.getByLabel('Project name').fill('Storefront regression');
 	await page.getByLabel('Website URL').fill('https://shop.example.com');
 	await page.getByRole('button', { name: 'Create and configure' }).click();
@@ -187,8 +188,8 @@ test('local project creates a run and promotes its report without persisting cre
 
 	const projectQuery = new URL(page.url()).search;
 	await page.goto('/projects');
-	const projectCard = page.getByRole('article').filter({ hasText: 'Storefront regression' });
-	const viewRunLink = projectCard.getByRole('link', { name: 'View run' });
+	const projectCard = page.getByRole('row').filter({ hasText: 'Storefront regression' });
+	const viewRunLink = projectCard.getByRole('link', { name: /^View run/ });
 	await expect(viewRunLink).toHaveAttribute('href', `/scan/${JOB_ID}${projectQuery}`);
 	await viewRunLink.click();
 	await expect(page).toHaveURL(new RegExp(`/scan/${JOB_ID}(?:/report)?\\?project=`));
@@ -233,8 +234,8 @@ test('local project creates a run and promotes its report without persisting cre
 	await expect(page.getByText('New regression from the second project run')).toBeVisible();
 
 	await page.goto('/projects');
-	await expect(page.getByRole('heading', { name: 'Storefront regression' })).toBeVisible();
-	await expect(page.getByRole('link', { name: 'Latest report' })).toBeVisible();
+	await expect(projectCard.getByRole('link', { name: 'Storefront regression' })).toBeVisible();
+	await expect(projectCard.getByRole('link', { name: /^Report/ })).toBeVisible();
 	// The second report copies the first plus one issue, so both runs score the same.
 	const score = String(report.summary.score);
 	await expect(
@@ -242,13 +243,15 @@ test('local project creates a run and promotes its report without persisting cre
 			name: `Scores of the last 2 runs, oldest first: ${score} (baseline), ${score}`
 		})
 	).toBeVisible();
-	await expect(projectCard.getByText(`vs baseline ${score}`)).toBeVisible();
+	await expect(page.getByRole('columnheader', { name: 'vs baseline' })).toBeVisible();
+	await expect(projectCard.getByText(`from ${score}`)).toBeVisible();
 });
 
 test('removed scanners are dropped from the project and not submitted', async ({ page }) => {
 	const api = await mockProjectApi(page, { includeOptionalScanner: true });
 	await page.goto('/projects');
 
+	await page.getByRole('button', { name: 'New project' }).click();
 	await page.getByLabel('Project name').fill('Catalog evolution');
 	await page.getByLabel('Website URL').fill('https://catalog.example.com');
 	await page.getByRole('button', { name: 'Create and configure' }).click();
@@ -319,6 +322,7 @@ test('SPA project query changes discard project association and execution-only s
 	const api = await mockProjectApi(page, { includeOptionalScanner: true });
 	await page.goto('/projects');
 
+	await page.getByRole('button', { name: 'New project' }).click();
 	await page.getByLabel('Project name').fill('Alpha project');
 	await page.getByLabel('Website URL').fill('https://alpha.example.com');
 	await page.getByRole('button', { name: 'Create and configure' }).click();
@@ -328,8 +332,12 @@ test('SPA project query changes discard project association and execution-only s
 	expect(alphaProjectId).toBeTruthy();
 
 	await page.getByRole('link', { name: 'Project workspace' }).click();
-	await page.getByRole('link', { name: 'All projects' }).click();
+	await page
+		.getByRole('navigation', { name: 'Breadcrumb' })
+		.getByRole('link', { name: 'Projects' })
+		.click();
 	await expect(page).toHaveURL(/\/projects$/);
+	await page.getByRole('button', { name: 'New project' }).click();
 	await page.getByLabel('Project name').fill('Beta project');
 	await page.getByLabel('Website URL').fill('https://beta.example.com');
 	await page.getByRole('button', { name: 'Create and configure' }).click();
@@ -339,12 +347,15 @@ test('SPA project query changes discard project association and execution-only s
 	expect(betaProjectId).toBeTruthy();
 
 	await page.getByRole('link', { name: 'Project workspace' }).click();
-	await page.getByRole('link', { name: 'All projects' }).click();
+	await page
+		.getByRole('navigation', { name: 'Breadcrumb' })
+		.getByRole('link', { name: 'Projects' })
+		.click();
 	await expect(page).toHaveURL(/\/projects$/);
 	await page
-		.getByRole('article')
+		.getByRole('row')
 		.filter({ hasText: 'Alpha project' })
-		.getByRole('link', { name: 'Open project' })
+		.getByRole('link', { name: 'Alpha project' })
 		.click();
 	await page.getByRole('link', { name: 'Edit settings' }).click();
 	await expect(page.getByLabel('Project name')).toHaveValue('Alpha project');
@@ -426,45 +437,50 @@ test('local projects can be exported and imported as JSON', async ({ page }) => 
 	await mockProjectApi(page);
 	await page.goto('/projects');
 
+	await page.getByRole('button', { name: 'New project' }).click();
 	await page.getByLabel('Project name').fill('Portable project');
 	await page.getByLabel('Website URL').fill('https://portable.example.com');
 	await page.getByRole('button', { name: 'Create and configure' }).click();
 	await expect(page).toHaveURL(/\/playground\?project=/);
 
 	await page.goto('/projects');
-	const card = page.getByRole('article').filter({ hasText: 'Portable project' });
+	const card = page.getByRole('row').filter({ hasText: 'Portable project' });
 	await expect(card).toBeVisible();
 
 	const downloadPromise = page.waitForEvent('download');
+	await card.getByRole('button', { name: /^Actions for/ }).click();
 	await card.getByRole('button', { name: 'Export' }).click();
 	const download = await downloadPromise;
 	expect(download.suggestedFilename()).toMatch(/portable-project/i);
 	const exportPath = await download.path();
 	expect(exportPath).toBeTruthy();
 
-	await card.getByRole('button', { name: 'Delete Portable project' }).click();
+	await card.getByRole('button', { name: 'Actions for Portable project' }).click();
+	await card.getByRole('button', { name: 'Delete' }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Delete project' }).click();
 	await expect(page.getByText('No projects yet')).toBeVisible();
 
 	await page.locator('.project-import input[type="file"]').setInputFiles(exportPath);
-	await expect(page.getByRole('article').filter({ hasText: 'Portable project' })).toBeVisible();
+	await expect(page.getByRole('row').filter({ hasText: 'Portable project' })).toBeVisible();
 });
 
 test('project deletion is confirmed in a dialog instead of window.confirm', async ({ page }) => {
 	await mockProjectApi(page);
 	await page.goto('/projects');
 
+	await page.getByRole('button', { name: 'New project' }).click();
 	await page.getByLabel('Project name').fill('Doomed project');
 	await page.getByLabel('Website URL').fill('https://doomed.example.com');
 	await page.getByRole('button', { name: 'Create and configure' }).click();
 	await expect(page).toHaveURL(/\/playground\?project=/);
 
 	await page.goto('/projects');
-	const card = page.getByRole('article').filter({ hasText: 'Doomed project' });
+	const card = page.getByRole('row').filter({ hasText: 'Doomed project' });
 	await expect(card).toBeVisible();
 
 	// Cancelling keeps the project (Cancel holds initial focus, Escape works too).
-	await card.getByRole('button', { name: 'Delete Doomed project' }).click();
+	await card.getByRole('button', { name: 'Actions for Doomed project' }).click();
+	await card.getByRole('button', { name: 'Delete' }).click();
 	const dialog = page.getByRole('dialog');
 	await expect(dialog.getByRole('heading', { name: 'Delete “Doomed project”?' })).toBeVisible();
 	await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
@@ -473,10 +489,11 @@ test('project deletion is confirmed in a dialog instead of window.confirm', asyn
 	await expect(card).toBeVisible();
 
 	// Confirming removes the card and its stored data.
-	await card.getByRole('button', { name: 'Delete Doomed project' }).click();
+	await card.getByRole('button', { name: 'Actions for Doomed project' }).click();
+	await card.getByRole('button', { name: 'Delete' }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Delete project' }).click();
 	await expect(page.getByRole('dialog')).toHaveCount(0);
-	await expect(page.getByRole('article').filter({ hasText: 'Doomed project' })).toHaveCount(0);
+	await expect(page.getByRole('row').filter({ hasText: 'Doomed project' })).toHaveCount(0);
 	await expect(page.getByText('No projects yet')).toBeVisible();
 });
 
@@ -537,18 +554,16 @@ test('legacy local runs migrate without loss and repeated imports do not overwri
 		};
 	}, report);
 	await page.goto('/projects');
-	await expect(
-		page.getByRole('article').filter({ hasText: 'Legacy portable history' })
-	).toHaveCount(1);
+	await expect(page.getByRole('row').filter({ hasText: 'Legacy portable history' })).toHaveCount(1);
 	for (let count = 2; count <= 3; count++) {
 		await page.locator('.project-import input[type="file"]').setInputFiles({
 			name: 'legacy.json',
 			mimeType: 'application/json',
 			buffer: Buffer.from(JSON.stringify(imported))
 		});
-		await expect(
-			page.getByRole('article').filter({ hasText: 'Legacy portable history' })
-		).toHaveCount(count);
+		await expect(page.getByRole('row').filter({ hasText: 'Legacy portable history' })).toHaveCount(
+			count
+		);
 	}
 	const snapshot = await page.evaluate(async () => {
 		const database = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -622,7 +637,7 @@ test('portable audit JSON imports into a new project with review notes and archi
 		mimeType: 'application/json',
 		buffer: Buffer.from(JSON.stringify(audit))
 	});
-	const card = page.getByRole('article').filter({ hasText: 'Imported audit:' });
+	const card = page.getByRole('row').filter({ hasText: 'Imported audit:' });
 	await expect(card).toHaveCount(1);
 	const importedSnapshot = await page.evaluate(async () => {
 		const database = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -647,13 +662,14 @@ test('portable audit JSON imports into a new project with review notes and archi
 	expect(importedSnapshot).toContain('Reviewed in the portable audit');
 	expect(importedSnapshot).toContain('"archived":true');
 	const downloadPromise = page.waitForEvent('download');
+	await card.getByRole('button', { name: /^Actions for/ }).click();
 	await card.getByRole('button', { name: 'Export' }).click();
 	const download = await downloadPromise;
 	const path = await download.path();
 	expect(path).toBeTruthy();
 	// Downloaded project JSON must preserve reviews and raw reports for reuse.
 	await page.locator('.project-import input[type="file"]').setInputFiles(path);
-	await expect(page.getByRole('article').filter({ hasText: 'Imported audit:' })).toHaveCount(2);
+	await expect(page.getByRole('row').filter({ hasText: 'Imported audit:' })).toHaveCount(2);
 });
 
 test('project review edits from two tabs preserve both notes', async ({ page, context }) => {
@@ -675,8 +691,8 @@ test('project review edits from two tabs preserve both notes', async ({ page, co
 		mimeType: 'application/json',
 		buffer: Buffer.from(JSON.stringify(audit))
 	});
-	const card = page.getByRole('article').filter({ hasText: 'Imported audit:' });
-	const reportPath = await card.getByRole('link', { name: 'Latest report' }).getAttribute('href');
+	const card = page.getByRole('row').filter({ hasText: 'Imported audit:' });
+	const reportPath = await card.getByRole('link', { name: /^Report/ }).getAttribute('href');
 	if (!reportPath) throw new Error('Expected imported report link');
 	const other = await context.newPage();
 	await mockProjectApi(other);
@@ -720,6 +736,7 @@ test('project workspace keeps reviewed pages, baseline and repeat-run navigation
 }) => {
 	await mockProjectApi(page);
 	await page.goto('/projects');
+	await page.getByRole('button', { name: 'New project' }).click();
 	await page.getByLabel('Project name').fill('Workspace preview');
 	await page.getByLabel('Website URL').fill('https://preview.example.com');
 	await expect(page.getByLabel('Assessment profile')).toHaveValue('staging');
@@ -759,13 +776,14 @@ test('project workspace keeps reviewed pages, baseline and repeat-run navigation
 		true
 	);
 	const downloadPromise = page.waitForEvent('download');
+	await page.getByRole('button', { name: 'More actions' }).click();
 	await page.getByRole('button', { name: 'Export project' }).click();
 	const download = await downloadPromise;
 	const exportPath = await download.path();
 	expect(exportPath).toBeTruthy();
-	await page.getByRole('link', { name: 'All projects', exact: true }).click();
+	await page.goto('/projects');
 	await page.locator('.project-import input[type="file"]').setInputFiles(exportPath);
-	await expect(page.getByRole('article').filter({ hasText: 'Workspace preview' })).toHaveCount(2);
+	await expect(page.getByRole('row').filter({ hasText: 'Workspace preview' })).toHaveCount(2);
 });
 
 test('workspace CLI imports are persistent, idempotent and preserve the baseline', async ({
@@ -826,7 +844,7 @@ test('workspace CLI imports are persistent, idempotent and preserve the baseline
 			})
 		)
 	});
-	await page.getByRole('link', { name: 'Open project', exact: true }).click();
+	await page.getByRole('link', { name: 'CLI project', exact: true }).click();
 	await expect(page).toHaveURL(/\/projects\/[^/]+$/);
 	const workspaceUrl = page.url();
 	const baselineHref = await page

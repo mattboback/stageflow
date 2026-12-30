@@ -116,8 +116,8 @@ describe('project workspace', () => {
 			}
 		]);
 		mount();
-		await screen.findByText(/Submitted — open to follow progress/);
-		expect(screen.getByText(/Failed — review scan details/)).toBeDefined();
+		await screen.findByText('Submitted');
+		expect(screen.getByText('Failed')).toBeDefined();
 		expect(
 			screen
 				.getAllByRole('link', { name: 'View progress' })
