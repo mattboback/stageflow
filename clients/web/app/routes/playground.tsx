@@ -1,18 +1,7 @@
 import { ZIP_UPLOAD_ENABLED, MAX_SCAN_PAGES } from '../lib/scan-policy';
 import { ScanProfileSelector } from '../components/ScanProfileSelector';
 import { Link, useSearchParams, type MetaFunction } from 'react-router';
-import {
-	CircleCheck,
-	Clock,
-	FileArchive,
-	FolderKanban,
-	Info,
-	KeyRound,
-	Layers,
-	Save,
-	Target,
-	X
-} from 'lucide-react';
+import { Check, FileArchive, FolderKanban, Save, X } from 'lucide-react';
 
 import { DiscoveryPreview } from '../components/DiscoveryPreview';
 import { AppShell } from '../components/AppShell';
@@ -32,31 +21,7 @@ export const meta: MetaFunction = () =>
 		path: '/playground'
 	});
 
-const CATEGORY_LABELS: Record<string, string> = {
-	seo: 'SEO',
-	custom: 'Custom',
-	accessibility: 'Accessibility',
-	performance: 'Performance',
-	'best-practices': 'Best Practices',
-	security: 'Security',
-	links: 'Links'
-};
-
-/* Lighthouse audits across categories; specialized SEO scanners carry crisp sub-domain pills. */
-const SCANNER_CATEGORY_OVERRIDES: Record<string, string[]> = {
-	lighthouse: ['Performance & Best Practices', 'SEO'],
-	'content-seo': ['Content & Link Graph', 'SEO'],
-	'marketing-seo': ['Local & SERP', 'SEO'],
-	'schema-seo': ['Schema.org', 'SEO'],
-	'sitemap-seo': ['XML & Image Sitemap', 'SEO']
-};
-
 const SEO_PICKER_ORDER = ['seo', 'content-seo', 'marketing-seo', 'schema-seo', 'sitemap-seo'];
-
-function categoryLabel(s: string): string {
-	if (CATEGORY_LABELS[s]) return CATEGORY_LABELS[s];
-	return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
-}
 
 interface PlaygroundSessionProps {
 	projectId: string | null;
@@ -166,9 +131,7 @@ function PlaygroundSession({ projectId, seedUrl }: PlaygroundSessionProps) {
 							<p className="page-head__lede">
 								{project
 									? 'Configure repeatable URL scans here. Credentials are prompted per run and never saved with the project.'
-									: ZIP_UPLOAD_ENABLED
-										? 'Point StageFlow at any public URL or a static-site archive, choose the scanners you need, and run. No account, no install.'
-										: `Scan up to ${MAX_SCAN_PAGES} public URLs, choose the scanners you need, and run. No account, no install.`}
+									: 'Choose what to scan and which checks to run. No account, no install.'}
 							</p>
 						</div>
 						<div className="page-head__actions">
@@ -206,12 +169,7 @@ function PlaygroundSession({ projectId, seedUrl }: PlaygroundSessionProps) {
 							<section className="panel">
 								<div className="panel__head">
 									<div className="panel__head-copy">
-										<h2>
-											<span className="stepno num" aria-hidden="true">
-												1
-											</span>
-											Target
-										</h2>
+										<h2>Target</h2>
 										<p className="panel__sub">
 											{ZIP_UPLOAD_ENABLED
 												? 'Add one or more URLs to scan, or upload a static-site archive.'
@@ -301,9 +259,6 @@ function PlaygroundSession({ projectId, seedUrl }: PlaygroundSessionProps) {
 												>
 													{discovering ? 'Finding pages…' : 'Find pages…'}
 												</button>
-												<p id="intake-discover-hint" className="intake__hint">
-													Then pick up to {MAX_SCAN_PAGES} to scan.
-												</p>
 											</div>
 											{discoveryPreview && (
 												<DiscoveryPreview
@@ -318,10 +273,9 @@ function PlaygroundSession({ projectId, seedUrl }: PlaygroundSessionProps) {
 													{discoverNotice}
 												</p>
 											)}
-											<p className="intake__note">
-												<Info size={15} aria-hidden="true" />
-												Each URL is scanned as its own page — add every page you want covered. Paste
-												a list to fill several rows at once.
+											<p id="intake-discover-hint" className="intake__note">
+												Only the pages listed here are scanned. Paste a list to fill several rows,
+												or find pages and pick up to {MAX_SCAN_PAGES}.
 											</p>
 										</>
 									) : (
@@ -353,13 +307,7 @@ function PlaygroundSession({ projectId, seedUrl }: PlaygroundSessionProps) {
 							<section className="panel">
 								<div className="panel__head">
 									<div className="panel__head-copy">
-										<h2>
-											<span className="stepno num" aria-hidden="true">
-												2
-											</span>
-											Scanners
-										</h2>
-										<p className="panel__sub">Choose the scanners you want to run.</p>
+										<h2>Scanners</h2>
 									</div>
 									<div className="chanhead__meta">
 										<span className="chanhead__count num">
@@ -409,7 +357,6 @@ function PlaygroundSession({ projectId, seedUrl }: PlaygroundSessionProps) {
 												const renderRow = (scanner: (typeof catalog)[number]) => {
 													const on = enabledById.get(scanner.id) ?? false;
 													const meta = SCANNER_META[scanner.id];
-													const Icon = meta?.icon ?? Layers;
 													return (
 														<button
 															type="button"
@@ -419,34 +366,15 @@ function PlaygroundSession({ projectId, seedUrl }: PlaygroundSessionProps) {
 															key={scanner.id}
 															onClick={() => toggleScanner(scanner.id)}
 														>
-															<span className="chan__icon" aria-hidden="true">
-																<Icon size={17} />
+															<span className="chan__box" aria-hidden="true">
+																<Check size={13} strokeWidth={3} />
 															</span>
-															<span className="chan__main">
-																<span className="chan__name">
-																	{scannerLabel(scanner.id, scanner.name)}
-																</span>
-																<span
-																	className="chan__desc"
-																	title={scanner.description || meta?.description || undefined}
-																>
-																	{scanner.description || meta?.description || ''}
-																</span>
+															<span className="chan__name">
+																{scannerLabel(scanner.id, scanner.name)}
 															</span>
-															<span className="chan__cats">
-																{(
-																	SCANNER_CATEGORY_OVERRIDES[scanner.id] ??
-																	scanner.categories.map((c) => categoryLabel(c))
-																).map((label) => (
-																	<span className="chan__cat" key={label}>
-																		{label}
-																	</span>
-																))}
+															<span className="chan__desc">
+																{scanner.description || meta?.description || ''}
 															</span>
-															<span
-																className={on ? 'toggle toggle--on' : 'toggle'}
-																aria-hidden="true"
-															/>
 														</button>
 													);
 												};
@@ -461,7 +389,7 @@ function PlaygroundSession({ projectId, seedUrl }: PlaygroundSessionProps) {
 															aria-labelledby="scanner-group-core"
 														>
 															<h3 id="scanner-group-core" className="rack__group-title">
-																Accessibility, Performance, Links &amp; Security
+																Accessibility, performance, links and security
 															</h3>
 															{coreScanners.map(renderRow)}
 														</div>
@@ -471,7 +399,7 @@ function PlaygroundSession({ projectId, seedUrl }: PlaygroundSessionProps) {
 															aria-labelledby="scanner-group-seo"
 														>
 															<h3 id="scanner-group-seo" className="rack__group-title">
-																Search, Rich Results &amp; Sitemap SEO
+																Search and social
 															</h3>
 															{seoScanners.map(renderRow)}
 														</div>
@@ -496,81 +424,38 @@ function PlaygroundSession({ projectId, seedUrl }: PlaygroundSessionProps) {
 						<aside className="dock" aria-label="Scan summary">
 							<div className="panel">
 								<div className="panel__head">
-									<h2>Review & run</h2>
+									<h2>Summary</h2>
 								</div>
 								<div className="panel__body">
-									<div
-										className={ready ? 'readybox readybox--go' : 'readybox'}
-										role="status"
-										aria-live="polite"
-									>
-										<CircleCheck size={19} aria-hidden="true" />
-										<span>
-											<b>{ready ? 'Ready to run' : 'Almost there'}</b>
-											{readyDetail}
-										</span>
-									</div>
-									<ul className="sumlist">
-										<li>
-											<span className="sumlist__icon" aria-hidden="true">
-												<Target size={16} />
-											</span>
-											<span className="sumlist__lab">
-												Targets
-												<small>{mode === 'url' ? 'Pages to scan' : 'Static-site archive'}</small>
-											</span>
-											<b className="num">
-												{mode === 'url'
-													? `${targetCount} ${targetCount === 1 ? 'URL' : 'URLs'}`
-													: file
-														? '1 archive'
-														: 'None'}
-											</b>
-										</li>
-										<li>
-											<span className="sumlist__icon" aria-hidden="true">
-												<Layers size={16} />
-											</span>
-											<span className="sumlist__lab">
-												Scanners
-												<small>{armed === total ? 'All enabled' : 'Partial selection'}</small>
-											</span>
-											<b className="num">
+									<dl className="sumlist">
+										<div>
+											<dt>{mode === 'url' ? 'Pages' : 'Archive'}</dt>
+											<dd>{mode === 'url' ? targetCount : file ? '1' : 'None'}</dd>
+										</div>
+										<div>
+											<dt>Scanners</dt>
+											<dd>
 												{armed} of {total || 9}
-											</b>
-										</li>
-										{mode === 'url' && (
-											<li>
-												<span className="sumlist__icon" aria-hidden="true">
-													<KeyRound size={16} />
-												</span>
-												<span className="sumlist__lab">
-													Authentication
-													<small>
-														{authConfig.enabled
-															? isAuthValid
-																? 'Form login before scanning'
-																: 'Required fields missing'
-															: 'Scanning public pages'}
-													</small>
-												</span>
-												<b>{authConfig.enabled ? (isAuthValid ? 'On' : 'Incomplete') : 'Off'}</b>
-											</li>
+											</dd>
+										</div>
+										{mode === 'url' && authConfig.enabled && (
+											<div>
+												<dt>Login</dt>
+												<dd>{isAuthValid ? 'On' : 'Incomplete'}</dd>
+											</div>
 										)}
-										<li>
-											<span className="sumlist__icon" aria-hidden="true">
-												<Clock size={16} />
-											</span>
-											<span className="sumlist__lab">
-												Estimated runtime
-												<small>{runtimeEstimate.detail}</small>
-											</span>
-											<b className="num">{runtimeEstimate.label}</b>
-										</li>
-									</ul>
+										<div>
+											<dt>Estimated time</dt>
+											<dd>{runtimeEstimate.label}</dd>
+										</div>
+									</dl>
+									{/* Always mounted, so what is still missing is announced. */}
+									<p className="dock__status" role="status">
+										{ready ? '' : readyDetail}
+									</p>
 									<button
 										type="button"
-										className="btn btn--primary btn--lg run"
+										className="btn btn--primary btn--lg dock__run"
 										onClick={() => {
 											void runScan();
 										}}
@@ -583,7 +468,6 @@ function PlaygroundSession({ projectId, seedUrl }: PlaygroundSessionProps) {
 											</span>
 										)}
 									</button>
-									<p className="runhint">No account required · Free to use</p>
 								</div>
 							</div>
 							{error && (
@@ -603,13 +487,15 @@ function PlaygroundSession({ projectId, seedUrl }: PlaygroundSessionProps) {
 				<div className="stickyrun">
 					<span className="stickyrun__sum num">
 						{mode === 'url'
-							? `${targetCount} ${targetCount === 1 ? 'URL' : 'URLs'}`
+							? `${targetCount} ${targetCount === 1 ? 'page' : 'pages'}`
 							: file
 								? '1 archive'
 								: 'No archive'}{' '}
-						· {armed} of {total || 9} scanners · auth{' '}
-						{mode === 'url' && authConfig.enabled ? (isAuthValid ? 'on' : 'incomplete') : 'off'} ·{' '}
-						{runtimeEstimate.label}
+						· {armed} of {total || 9} scanners
+						{mode === 'url' && authConfig.enabled
+							? ` · login ${isAuthValid ? 'on' : 'incomplete'}`
+							: ''}{' '}
+						· {runtimeEstimate.label}
 					</span>
 					<button
 						type="button"

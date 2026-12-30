@@ -1,15 +1,8 @@
-/* ---- page-local: playground (Daylight Gauge) ---- */
+/* ---- page-local: scan setup ---- */
 
 .console {
-	padding-block: clamp(2rem, 4vw, 3rem) 4rem;
-	background: var(--ground);
+	padding-block: var(--sp-5) var(--sp-6);
 }
-
-/* No local cap on the shell wrap. Capping it re-centred the whole block inside
-   the 96rem app shell, so past ~1370px the page h1 drifted ~96px inboard of the
-   header brand -- breaking the one left edge every other surface shares. The
-   readable measure the cap was reaching for lives on .console__grid instead,
-   which already centres its own tracks. */
 
 /* page head: shared .page-head from instrument.css; the console only adds
    its clearance from the grid below */
@@ -33,10 +26,10 @@
 	border: 0;
 	border-bottom: 1px solid transparent;
 	background: transparent;
-	font-size: var(--fs-9);
+	font-size: var(--fs-8);
 	font-weight: 600;
 	letter-spacing: var(--track-display);
-	line-height: 1.1;
+	line-height: 1.2;
 	color: var(--ink-strong);
 }
 
@@ -53,41 +46,21 @@
 	font-weight: 600;
 }
 
-/* configure row: readable form width + sticky review column, centered in
-   the app shell instead of stranding the right third of the viewport */
+/* A readable form beside a sticky summary, both on the page's left edge. */
 .console__grid {
 	display: grid;
-	grid-template-columns: minmax(0, 58rem) minmax(21rem, 24rem);
-	gap: var(--sp-6);
+	grid-template-columns: minmax(0, 56rem) 18rem;
+	gap: var(--sp-4);
 	align-items: start;
-	justify-content: center;
 }
 .console__main {
 	display: grid;
-	gap: var(--sp-5);
+	gap: var(--sp-4);
 	min-width: 0;
 }
 
-/* step numeral in card headings */
-.stepno {
-	display: inline-grid;
-	place-items: center;
-	width: 1.6rem;
-	height: 1.6rem;
-	margin-right: var(--sp-2);
-	border-radius: 50%;
-	border: 1.5px solid var(--signal-edge);
-	background: var(--signal-wash);
-	color: var(--signal-ink);
-	font-family: var(--sans);
-	font-size: var(--fs-3);
-	font-weight: 600;
-	vertical-align: -0.22em;
-}
-
 .console .panel__head {
-	padding: 0.9rem 1.15rem;
-	gap: 0.85rem;
+	padding-block: var(--sp-3);
 }
 /* On a narrow screen the controls drop below the copy instead of squeezing
    it to a word per line. */
@@ -96,13 +69,12 @@
 	min-width: 0;
 }
 .panel__head-copy h2 {
-	font-size: var(--fs-6);
 	margin: 0;
 }
 .panel__sub {
-	font-size: var(--fs-4);
+	font-size: var(--fs-3);
 	color: var(--ink-muted);
-	margin: 0.25rem 0 0;
+	margin: 0.1rem 0 0;
 	line-height: 1.45;
 }
 
@@ -156,36 +128,14 @@
 	align-items: center;
 	gap: var(--sp-2);
 }
-.intake__hint {
-	flex-basis: 100%;
-	margin: 0;
-	font-size: var(--fs-2);
-	line-height: 1.5;
-	color: var(--ink-muted);
-}
-/* a real secondary action, not minor text — a ghost button in signal ink */
 .addmore {
 	justify-self: start;
-	color: var(--signal-ink);
 }
-.addmore:hover {
-	border-color: var(--signal);
-	background: var(--signal-wash);
-}
-/* quiet caption — the add action outranks it */
 .intake__note {
-	display: flex;
-	align-items: flex-start;
-	gap: var(--sp-2);
 	margin: 0;
 	color: var(--ink-muted);
 	font-size: var(--fs-3);
 	line-height: 1.45;
-}
-.intake__note svg {
-	flex-shrink: 0;
-	margin-top: 0.14rem;
-	color: var(--ink-faint);
 }
 
 /* zip dropzone */
@@ -230,113 +180,73 @@
 	flex-shrink: 0;
 }
 .chanhead__count {
-	font-size: var(--fs-4);
-	font-weight: 600;
+	font-size: var(--fs-3);
 	color: var(--ink-muted);
 }
-/* bulk toggle is a secondary shortcut: .btn--quiet at the small size */
 
-/* scanner rack */
-.rack {
-	display: grid;
-}
-.rack__group {
-	display: grid;
-}
+/* Scanners: grouped checkbox rows, with names and descriptions in columns so
+   the list can be read down either one. */
 .rack__group + .rack__group {
 	border-top: 1px solid var(--line);
 }
 .rack__group-title {
 	margin: 0;
-	padding: 0.5rem 1.15rem;
+	padding: var(--sp-3) var(--sp-4) var(--sp-1);
 	font-size: var(--fs-2);
-	font-weight: 600;
-	letter-spacing: 0.01em;
-	color: var(--ink);
-	background: var(--surface-sunk);
-	border-bottom: 1px solid var(--line);
+	font-weight: 500;
+	color: var(--ink-muted);
+}
+.rack__group:last-child,
+.rack > .chan:last-child {
+	margin-bottom: var(--sp-2);
 }
 .chan {
 	display: grid;
-	grid-template-columns: auto minmax(0, 1fr) auto auto;
-	align-items: center;
-	gap: 0.85rem;
-	padding: 0.85rem 1.15rem;
-	background: var(--surface);
+	grid-template-columns: 1rem 11.5rem minmax(0, 1fr);
+	align-items: start;
+	gap: 0 var(--sp-3);
+	width: 100%;
+	padding: 0.45rem var(--sp-4);
 	border: 0;
-	border-top: 1px solid var(--line);
+	background: none;
+	font: inherit;
+	font-size: var(--fs-4);
+	line-height: 1.45;
+	text-align: left;
 	cursor: pointer;
 	transition: background var(--dur-1) var(--ease);
-	width: 100%;
-	text-align: left;
-	font: inherit;
-}
-.chan:first-child,
-.rack__group-title + .chan {
-	border-top: 0;
-}
-.chan:last-child {
-	border-radius: 0 0 var(--r-md) var(--r-md);
-}
-.rack__group:not(:last-child) .chan:last-child {
-	border-radius: 0;
 }
 .chan:hover {
-	background: var(--ground);
+	background: var(--surface-sunk);
 }
-/* Documented exception to the global ring: the row butts against the rack's
-   rounded clip, so the ring is drawn inset to stay fully visible. */
+/* Drawn inset: the rows run edge to edge inside the panel. */
 .chan:focus-visible {
 	outline: 2.5px solid var(--signal);
 	outline-offset: -2.5px;
-	z-index: 1;
 }
-.chan__icon {
+.chan__box {
 	display: grid;
 	place-items: center;
-	color: var(--signal-ink);
+	width: 1rem;
+	height: 1rem;
+	margin-top: 0.12rem;
+	border: 1px solid var(--signal-strong);
+	border-radius: var(--r-xs);
+	background: var(--signal-strong);
+	color: var(--on-signal);
 }
-.chan[aria-checked='false'] .chan__icon {
-	color: var(--ink-faint);
-}
-.chan__main {
-	display: grid;
-	gap: 0.05rem;
-	min-width: 0;
+.chan[aria-checked='false'] .chan__box {
+	border-color: var(--line-strong);
+	background: var(--surface);
+	color: transparent;
 }
 .chan__name {
-	font-weight: 600;
+	font-weight: 500;
 	color: var(--ink-strong);
-	font-size: var(--fs-5);
 }
-/* Two lines per scanner, not one. Clipping to a single line hid 60% of the
-   longest catalog descriptions, and the title tooltip that was meant to carry
-   the rest is unreachable by touch and unreliable from the keyboard -- on a
-   control whose whole job is deciding which scanners to run. Two lines fits
-   every current description; the tooltip stays as a supplement. */
 .chan__desc {
-	font-size: var(--fs-4);
+	font-size: var(--fs-3);
 	color: var(--ink-muted);
-	line-height: 1.4;
-	overflow: hidden;
-	display: -webkit-box;
-	-webkit-line-clamp: 2;
-	-webkit-box-orient: vertical;
-}
-.chan__cats {
-	display: flex;
-	flex-wrap: wrap;
-	gap: var(--sp-1);
-	justify-content: flex-end;
-}
-.chan__cat {
-	font-size: var(--fs-2);
-	font-weight: 600;
-	color: var(--ink-muted);
-	background: var(--surface-sunk);
-	border-radius: var(--r-pill);
-	padding: 0.22rem 0.6rem;
-	white-space: nowrap;
 }
 .chan[aria-checked='false'] .chan__name {
 	color: var(--ink-muted);
@@ -351,97 +261,39 @@
 }
 .dock .panel__body {
 	display: grid;
-	gap: 1rem;
+	gap: var(--sp-3);
 }
-.readybox {
-	display: flex;
-	align-items: flex-start;
-	gap: 0.6rem;
-	padding: 0.85rem 0.95rem;
-	border-radius: var(--r-sm);
-	background: var(--surface-sunk);
-	color: var(--ink-muted);
-	font-size: var(--fs-4);
-	line-height: 1.45;
-}
-.readybox b {
-	display: block;
-	font-size: var(--fs-5);
-	color: var(--ink-strong);
-	margin-bottom: 0.1rem;
-}
-.readybox svg {
-	flex-shrink: 0;
-	margin-top: 0.15rem;
-}
-.readybox--go {
-	background: var(--sev-pass-wash);
-	color: var(--sev-pass-ink);
-}
-.readybox--go b {
-	color: var(--sev-pass-ink-strong);
-}
-.readybox--go svg {
-	color: var(--sev-pass);
-}
-
 .sumlist {
-	list-style: none;
+	display: grid;
+	gap: var(--sp-2);
 	margin: 0;
-	padding: 0;
-	display: grid;
 }
-.sumlist li {
-	display: grid;
-	grid-template-columns: auto minmax(0, 1fr) auto;
-	align-items: center;
-	gap: 0.7rem;
-	padding: 0.7rem 0.1rem;
-	border-top: 1px solid var(--line);
+.sumlist > div {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--sp-3);
 }
-.sumlist li:first-child {
-	border-top: 0;
-	padding-top: 0.15rem;
-}
-.sumlist__icon {
-	display: grid;
-	place-items: center;
-	width: 1.9rem;
-	height: 1.9rem;
-	border-radius: 50%;
-	background: var(--surface-sunk);
+.sumlist dt {
 	color: var(--ink-muted);
 }
-.sumlist__lab {
-	font-size: var(--fs-4);
+.sumlist dd {
+	margin: 0;
 	font-weight: 600;
+	font-variant-numeric: tabular-nums;
 	color: var(--ink-strong);
-	min-width: 0;
-	line-height: 1.45;
+	text-align: right;
 }
-.sumlist__lab small {
-	display: block;
+.dock__status {
+	margin: 0;
 	font-size: var(--fs-3);
-	font-weight: 400;
 	color: var(--ink-muted);
-	margin-top: 0.08rem;
 }
-.sumlist b {
-	font-size: var(--fs-5);
-	font-weight: 600;
-	color: var(--ink-strong);
-	white-space: nowrap;
+.dock__status:empty {
+	display: none;
 }
-
-.run {
+.dock__run {
 	width: 100%;
-}
-.runhint {
-	font-size: var(--fs-3);
-	color: var(--ink-muted);
-	text-align: center;
-	line-height: 1.45;
-	margin: -0.2rem 0 0;
 }
 
 /* mobile sticky action bar — the single Run on small screens */
@@ -450,6 +302,17 @@
 }
 
 /* .note / .note--err / .note--inset live in instrument.css */
+
+/* Name over description where two columns would squeeze both. */
+@media (max-width: 640px) {
+	.chan {
+		grid-template-columns: 1rem minmax(0, 1fr);
+		min-height: 44px;
+	}
+	.chan__desc {
+		grid-column: 2;
+	}
+}
 
 @media (max-width: 880px) {
 	.console {
@@ -467,14 +330,7 @@
 		position: static;
 	}
 	/* the sticky bar is the one Run on mobile */
-	.dock .run,
-	.runhint {
-		display: none;
-	}
-	.chan {
-		grid-template-columns: auto minmax(0, 1fr) auto;
-	}
-	.chan__cats {
+	.dock__run {
 		display: none;
 	}
 	.stickyrun {
@@ -505,60 +361,36 @@
 	}
 }
 
-.pauth {
-	background: var(--surface);
-	border: 1px solid var(--line);
-	border-radius: var(--r-md);
-	padding: 1.1rem 1.15rem;
-	display: grid;
-	gap: 0.95rem;
-}
 .pauth__head {
 	display: flex;
-	align-items: flex-start;
-	gap: 0.75rem;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--sp-2) var(--sp-3);
+	padding: var(--sp-3) var(--sp-4);
 }
 .pauth:has(.pauth__body) .pauth__head {
-	padding-bottom: 0.85rem;
 	border-bottom: 1px solid var(--line);
 }
 .pauth__head > div:first-child {
-	flex: 1;
+	flex: 1 1 16rem;
 	min-width: 0;
 }
-/* On a narrow screen the state and its action drop below the copy instead
-   of squeezing it to a word per line. */
-.pauth__head {
-	flex-wrap: wrap;
-}
-.pauth__head > div:first-child {
-	flex-basis: 16rem;
-}
 .pauth__title {
-	font-size: var(--fs-6);
+	font-size: var(--fs-5);
 	font-weight: 600;
 	color: var(--ink-strong);
 	margin: 0;
 }
 .pauth__sub {
-	font-size: var(--fs-4);
+	font-size: var(--fs-3);
 	color: var(--ink-muted);
-	margin: 0.25rem 0 0;
+	margin: 0.1rem 0 0;
 	line-height: 1.45;
 }
-/* Incomplete form warning */
 .pauth__warn {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.35rem;
-	padding: 0.3rem 0.65rem;
-	border: 1px solid var(--sev-serious-edge);
-	border-radius: var(--r-pill);
-	background: var(--sev-serious-wash);
-	font-size: var(--fs-2);
-	font-weight: 600;
-	color: var(--sev-serious);
-	flex-shrink: 0;
+	font-size: var(--fs-3);
+	font-weight: 500;
+	color: var(--sev-serious-ink);
 }
 /* auth step state: status + the action that moves it forward */
 .pauth__state {
@@ -571,19 +403,11 @@
 }
 .pauth__status {
 	font-size: var(--fs-3);
-	font-weight: 600;
 	color: var(--ink-muted);
 }
 .pauth__ok {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.35rem;
-	padding: 0.3rem 0.65rem;
-	border: 1px solid var(--sev-pass-edge);
-	border-radius: var(--r-pill);
-	background: var(--sev-pass-wash);
-	font-size: var(--fs-2);
-	font-weight: 600;
+	font-size: var(--fs-3);
+	font-weight: 500;
 	color: var(--sev-pass-ink);
 }
 .pauth__remove {
@@ -604,7 +428,8 @@
 
 .pauth__body {
 	display: grid;
-	gap: 0.85rem;
+	gap: var(--sp-3);
+	padding: var(--sp-4);
 }
 .sensitive-data-warning {
 	padding: 0.8rem 0.9rem;

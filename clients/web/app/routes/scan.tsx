@@ -121,8 +121,7 @@ export default function Scan() {
 								: 'Complete',
 							scanner.total_pages > 0
 								? `${scanner.pages_scanned} of ${scanner.total_pages} pages`
-								: null,
-							`${scanner.violations} ${scanner.violations === 1 ? 'issue' : 'issues'}`
+								: null
 						]
 							.filter(Boolean)
 							.join(' · ')
@@ -163,8 +162,7 @@ export default function Scan() {
 	/* Set only while the job waits for a free slot; claiming the job clears it. */
 	const queuePosition = result?.state === 'PENDING' ? result.queue_position : undefined;
 
-	const artifacts = result?.artifacts;
-	const shots = artifacts?.screenshots?.length ?? 0;
+	const shots = result?.artifacts?.screenshots?.length ?? 0;
 	const lastLogLine = logs.length > 0 ? logs[logs.length - 1] : null;
 
 	const statusPill = isComplete ? (
@@ -215,66 +213,59 @@ export default function Scan() {
 			}
 		>
 			<main id="main" className="run">
-				<div className="wrap wrap--app">
+				<div className="wrap wrap--app run__stack">
 					{/* status header: the one progress model */}
-					<div className={`shead${isFailed ? ' shead--failed' : ''}`}>
-						<div className="shead__main">
-							<div className="shead__id">
-								<h1>{heading}</h1>
-								{statusPill}
-							</div>
-							<div className="shead__meta-row">
-								<span className="shead__url mono" title={id}>
-									job {id}
-								</span>
-								{isRunning && (
-									<span className="shead__leave">
-										Safe to leave — this page reconnects to the run.
-									</span>
-								)}
-							</div>
-							{IS_HOSTED_DEMO && (
-								<p className="shead__leave">
-									On the hosted demo, this report stays available for 24 hours. Save it to a local
-									project if you want to come back later.
-								</p>
-							)}
-							<div
-								className="meter"
-								role="progressbar"
-								aria-valuenow={pct}
-								aria-valuemin={0}
-								aria-valuemax={100}
-								aria-label="Overall scan progress"
-							>
-								<i
-									className={isRunning ? 'live' : undefined}
-									style={{ transform: `scaleX(${pct / 100})` }}
-								/>
-							</div>
-							<p className="shead__progress num">
-								{totalCount > 0
-									? `${settledCount} of ${totalCount} scanners settled · ${doneCount} successful${failedCount > 0 ? ` · ${failedCount} failed` : ''}`
-									: `${pct}%`}
-							</p>
-						</div>
-						<div className="shead__meta">
-							<div className="timer">
-								<b>{fmtElapsed(elapsed)}</b>
-								<small>elapsed</small>
-							</div>
+					<div className={`panel shead${isFailed ? ' shead--failed' : ''}`}>
+						<div className="shead__top">
+							<h1>{heading}</h1>
+							{statusPill}
+							<span className="shead__time">
+								<b className="num">{fmtElapsed(elapsed)}</b> elapsed
+							</span>
 							{isComplete && (
 								<Link
-									className="btn btn--primary"
+									className="btn btn--primary btn--sm"
 									to={`/scan/${encodeURIComponent(id)}/report${projectQuery}`}
 								>
-									View report{' '}
-									<span className="ar" aria-hidden="true">
-										→
-									</span>
+									View report
 								</Link>
 							)}
 						</div>
+						<div
+							className="meter"
+							role="progressbar"
+							aria-valuenow={pct}
+							aria-valuemin={0}
+							aria-valuemax={100}
+							aria-label="Overall scan progress"
+						>
+							<i
+								className={isRunning ? 'live' : undefined}
+								style={{ transform: `scaleX(${pct / 100})` }}
+							/>
+						</div>
+						<div className="shead__meta">
+							<span className="num">
+								{totalCount > 0
+									? `${settledCount} of ${totalCount} scanners finished${failedCount > 0 ? ` · ${failedCount} failed` : ''}`
+									: `${pct}%`}
+							</span>
+							{shots > 0 && (
+								<span className="num">
+									{shots} page {shots === 1 ? 'screenshot' : 'screenshots'}
+								</span>
+							)}
+							<span className="mono shead__job" title={id}>
+								job {id}
+							</span>
+						</div>
+						{(isRunning || IS_HOSTED_DEMO) && (
+							<p className="shead__leave">
+								{isRunning && 'Safe to leave — this page reconnects to the run. '}
+								{IS_HOSTED_DEMO &&
+									'On the hosted demo, this report stays available for 24 hours. Save it to a local project if you want to come back later.'}
+							</p>
+						)}
 					</div>
 
 					{isFailed && (
@@ -286,7 +277,7 @@ export default function Scan() {
 								<span>{error ?? 'The scan did not complete. Check the stream for details.'}</span>
 								<div className="note__actions">
 									<Link className="btn btn--ghost btn--sm" to={playgroundPath}>
-										Back to playground
+										Back to scan setup
 									</Link>
 									{id && (
 										<button type="button" className="btn btn--ghost btn--sm" onClick={retry}>
@@ -307,116 +298,98 @@ export default function Scan() {
 								<span>This scan was cancelled before completion.</span>
 								<div className="note__actions">
 									<Link className="btn btn--ghost btn--sm" to={playgroundPath}>
-										Back to playground
+										Back to scan setup
 									</Link>
 								</div>
 							</div>
 						</div>
 					)}
 
-					<div className="grid">
-						<div className="grid__main">
-							<section className="panel" aria-label="Scanners">
-								<div className="panel__head">
-									<h2>
-										Scanners
-										{totalCount > 0 && (
-											<span className="ch-summary num">
-												{doneCount} of {totalCount} done
-											</span>
-										)}
-									</h2>
-									<span
-										className={`transport${transport === 'streaming' ? ' transport--live' : ''}`}
-									>
-										{transportLabel}
-									</span>
+					<section className="panel" aria-labelledby="scan-scanners">
+						<div className="panel__head">
+							<h2 id="scan-scanners">Scanners</h2>
+							<span className={`transport${transport === 'streaming' ? ' transport--live' : ''}`}>
+								{transportLabel}
+							</span>
+						</div>
+						{queuePosition !== undefined ? (
+							<div className="chwait">
+								<span className="ch__led" aria-hidden="true" />
+								<div>
+									<strong>{queueLabel(queuePosition)}</strong>
+									<p>Scans run one at a time.</p>
 								</div>
-								<div className="panel__body panel__body--flush">
-									{queuePosition !== undefined ? (
-										<div className="ch ch--prep">
-											<span className="ch__led" aria-hidden="true" />
-											<div>
-												<div className="ch__name">{queueLabel(queuePosition)}</div>
-												<div className="ch__sub">Scans run one at a time.</div>
-											</div>
-										</div>
-									) : channels.length === 0 ? (
-										<div className="ch">
-											<span className="ch__led" aria-hidden="true" />
-											<div>
-												<div className="ch__name">Waiting for the orchestrator…</div>
-												<div className="ch__sub">Scheduling containers</div>
-											</div>
-										</div>
-									) : (
-										channels.map((ch) => (
-											<div className={`ch ch--${ch.state}`} key={ch.id}>
-												<span className="ch__led" aria-hidden="true" />
-												<div>
-													<div className="ch__name">{scannerLabel(ch.id)}</div>
-													<div className="ch__sub">{ch.detail}</div>
+							</div>
+						) : channels.length === 0 ? (
+							<div className="chwait">
+								<span className="ch__led" aria-hidden="true" />
+								<div>
+									<strong>Waiting for the orchestrator…</strong>
+									<p>Scheduling containers</p>
+								</div>
+							</div>
+						) : (
+							<table className="table table--stack chtable" aria-labelledby="scan-scanners">
+								<thead>
+									<tr>
+										<th scope="col">Scanner</th>
+										<th scope="col">Progress</th>
+										<th scope="col" className="table__num">
+											Issues
+										</th>
+										<th scope="col">Status</th>
+									</tr>
+								</thead>
+								<tbody>
+									{channels.map((ch) => (
+										<tr className={`ch ch--${ch.state}`} key={ch.id}>
+											<th scope="row">{scannerLabel(ch.id)}</th>
+											<td data-label="Progress">
+												<span className="ch__detail">
+													{ch.detail}
 													{/* Track mounted in every state so row height is constant;
 													    done fills fully, queued stays empty. */}
 													<span className="ch__bar" aria-hidden="true">
 														<i style={{ transform: `scaleX(${ch.fraction})` }} />
 													</span>
-												</div>
-												<div className="ch__right">
-													{ch.state === 'done' && ch.violations !== undefined && (
-														<span className="ch__issues num">
-															{ch.violations} {ch.violations === 1 ? 'issue' : 'issues'}
-														</span>
-													)}
-													<span className="ch__tag">{TAG_LABEL[ch.state]}</span>
-												</div>
-											</div>
-										))
-									)}
+												</span>
+											</td>
+											<td className="table__num" data-label="Issues">
+												{ch.state === 'done' && ch.violations !== undefined ? ch.violations : '—'}
+											</td>
+											<td data-label="Status">
+												<span className="ch__tag">
+													<span className="ch__led" aria-hidden="true" /> {TAG_LABEL[ch.state]}
+												</span>
+											</td>
+										</tr>
+									))}
+								</tbody>
+							</table>
+						)}
+					</section>
+
+					{/* Diagnostic detail: collapsed by default, never the main event */}
+					<details className="log">
+						<summary className="log__summary">
+							<span className="log__summary-title">Technical log</span>
+							{lastLogLine && <span className="log__summary-last mono">{lastLogLine}</span>}
+							<span className="log__summary-toggle" aria-hidden="true" />
+						</summary>
+						<div className="log__body" ref={logBodyRef} aria-live="polite">
+							{logs.length === 0 ? (
+								<div className="log__line">
+									<span className="log__m log__empty">waiting for output…</span>
 								</div>
-							</section>
+							) : (
+								logs.map((line, i) => (
+									<div className="log__line" key={i}>
+										<span className="log__m">{line}</span>
+									</div>
+								))
+							)}
 						</div>
-
-						<aside className="side" aria-label="Run summary">
-							<div className="panel">
-								<div className="panel__head">
-									<h2>Artifacts</h2>
-								</div>
-								<div className="panel__body panel__body--tight">
-									<div className={`artifact${shots > 0 ? '' : ' pending'}`}>
-										<span className="ic">PNG</span>
-										{shots > 0 ? `${shots} page screenshots` : 'Page screenshots · pending'}
-									</div>
-									<div className={`artifact${artifacts?.report_json ? '' : ' pending'}`}>
-										<span className="ic">JSON</span>
-										Unified report{artifacts?.report_json ? '' : ' · pending'}
-									</div>
-								</div>
-							</div>
-						</aside>
-
-						{/* Diagnostic detail: collapsed by default, never the main event */}
-						<details className="log">
-							<summary className="log__summary">
-								<span className="log__summary-title">Technical log</span>
-								{lastLogLine && <span className="log__summary-last mono">{lastLogLine}</span>}
-								<span className="log__summary-toggle" aria-hidden="true" />
-							</summary>
-							<div className="log__body" ref={logBodyRef} aria-live="polite">
-								{logs.length === 0 ? (
-									<div className="log__line">
-										<span className="log__m log__empty">waiting for output…</span>
-									</div>
-								) : (
-									logs.map((line, i) => (
-										<div className="log__line" key={i}>
-											<span className="log__m">{line}</span>
-										</div>
-									))
-								)}
-							</div>
-						</details>
-					</div>
+					</details>
 				</div>
 			</main>
 		</AppShell>

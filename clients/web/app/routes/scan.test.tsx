@@ -79,7 +79,7 @@ describe('completed scanner rows', () => {
 			lighthouse: { state: 'running', pages_scanned: 1, total_pages: 12, violations: 0 }
 		});
 		expect(channel(scannerLabel('axe')).getByText(/Complete in 17\.7s/)).toBeTruthy();
-		expect(channel(scannerLabel('axe')).getAllByText('60 issues').length).toBeGreaterThan(0);
+		expect(channel(scannerLabel('axe')).getByRole('cell', { name: '60' })).toBeTruthy();
 	});
 });
 
@@ -150,6 +150,6 @@ describe('cancelled scan', () => {
 		expect(screen.getByRole('heading', { name: 'Scan cancelled' })).toBeTruthy();
 		expect(screen.getByText('Cancelled')).toBeTruthy();
 		expect(screen.queryByText('Running')).toBeNull();
-		expect(screen.getByRole('link', { name: 'Back to playground' })).toBeTruthy();
+		expect(screen.getByRole('link', { name: 'Back to scan setup' })).toBeTruthy();
 	});
 });

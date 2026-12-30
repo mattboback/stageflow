@@ -216,11 +216,9 @@ describe('9-scanner identity, verification, homepage & playground', () => {
 		const PlaygroundStub = createRoutesStub([{ path: '/playground', Component: Playground }]);
 		render(<PlaygroundStub initialEntries={['/playground']} />);
 		await screen.findByText('9 scanners enabled');
-		expect(
-			screen.getByRole('heading', { name: /Search, Rich Results & Sitemap SEO/ })
-		).toBeTruthy();
+		const seoGroup = screen.getByRole('group', { name: 'Search and social' });
+		expect(within(seoGroup).getAllByRole('checkbox')).toHaveLength(5);
 		expect(screen.getByRole('checkbox', { name: /Content & Link Graph SEO/ })).toBeTruthy();
-		expect(screen.getByText('Content & Link Graph')).toBeTruthy();
 		expect(screen.getByRole('checkbox', { name: /Local & Marketing SEO/ })).toBeTruthy();
 		expect(screen.getByRole('checkbox', { name: /Rich Results & Schema/ })).toBeTruthy();
 		expect(screen.getByRole('checkbox', { name: /Sitemap & Image SEO/ })).toBeTruthy();

@@ -1,87 +1,66 @@
-/* ---- page-local: live scan status (Daylight Gauge) ---- */
+/* ---- page-local: live scan status ---- */
 
 .run {
-	padding-block: clamp(1.5rem, 3vw, 2.25rem) 4rem;
-	background: var(--ground);
+	padding-block: var(--sp-5) var(--sp-6);
 }
-/* The status page shares the app shell rather than capping itself: a 66rem cap
-   on the narrower plain .wrap gutter put this page's h1 further inboard of the
-   header brand than any other surface. */
+.run__stack {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--sp-4);
+}
 
 /* status header */
 .shead {
 	display: grid;
-	grid-template-columns: 1fr auto;
-	gap: 1.15rem 1.5rem;
-	align-items: center;
-	padding: 1.15rem 1.35rem;
-	border: 1px solid var(--line);
-	border-radius: var(--r-lg);
-	background: var(--surface);
+	gap: var(--sp-3);
+	padding: var(--sp-4);
 }
 .shead--failed {
 	border-color: var(--sev-critical-edge);
 }
-.shead__id {
+.shead__top {
 	display: flex;
-	align-items: center;
-	gap: 0.75rem;
 	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--sp-2) var(--sp-3);
 }
-.shead__id h1 {
-	font-size: var(--fs-7);
+.shead__top h1 {
 	margin: 0;
+	font-size: var(--fs-7);
 	line-height: 1.2;
 }
-.shead__meta-row {
-	margin-top: 0.4rem;
-	display: flex;
-	gap: 1rem 1.25rem;
-	flex-wrap: wrap;
-	align-items: center;
-}
-.shead__url {
-	font-size: var(--fs-2);
-	color: var(--ink-muted);
-	overflow-wrap: anywhere;
-}
-.shead__leave {
-	font-size: var(--fs-2);
+.shead__time {
+	margin-left: auto;
 	color: var(--ink-muted);
 }
-.shead__progress {
-	margin: 0.5rem 0 0;
-	font-size: var(--fs-4);
+.shead__time b {
+	font-size: var(--fs-6);
 	font-weight: 600;
 	color: var(--ink-strong);
 }
 .shead__meta {
 	display: flex;
-	gap: 1.75rem;
-	align-items: center;
-}
-.timer {
-	text-align: right;
-}
-.timer b {
-	font-weight: 600;
-	font-size: var(--fs-8);
-	color: var(--ink-strong);
-	line-height: 1;
-	font-variant-numeric: tabular-nums;
-}
-.timer small {
-	display: block;
-	font-size: var(--fs-2);
-	font-weight: 500;
+	flex-wrap: wrap;
+	gap: var(--sp-1) var(--sp-5);
+	font-size: var(--fs-3);
 	color: var(--ink-muted);
-	margin-top: 0.25rem;
+}
+.shead__meta > :first-child {
+	color: var(--ink-strong);
+}
+.shead__job {
+	font-size: var(--fs-2);
+	overflow-wrap: anywhere;
+}
+.shead__leave {
+	margin: 0;
+	font-size: var(--fs-3);
+	color: var(--ink-muted);
 }
 
 /* overall progress meter */
 .meter {
-	margin-top: 0.9rem;
-	height: 8px;
+	height: 6px;
 	border-radius: var(--r-pill);
 	background: var(--surface-sunk);
 	overflow: hidden;
@@ -110,32 +89,6 @@
 	}
 }
 
-/* fail note: base in instrument.css; the run page sets it smaller and clear
-   of the meter above it */
-.run .note {
-	font-size: var(--fs-3);
-	margin-top: 1rem;
-}
-
-.grid {
-	display: grid;
-	grid-template-columns: 1fr 19.5rem;
-	gap: 1.15rem;
-	align-items: start;
-	margin-top: 1.25rem;
-}
-.grid__main {
-	display: grid;
-	gap: 1.1rem;
-	min-width: 0;
-}
-
-.ch-summary {
-	font-size: var(--fs-2);
-	color: var(--ink-muted);
-	font-weight: 500;
-	margin-left: 0.55rem;
-}
 .transport {
 	font-size: var(--fs-2);
 	font-weight: 500;
@@ -145,46 +98,48 @@
 	color: var(--signal-ink);
 }
 
-/* scanner rows */
-.ch {
-	display: grid;
-	grid-template-columns: 1rem 1fr auto;
-	gap: 0.75rem;
-	align-items: center;
-	padding: 0.8rem 1.15rem;
-	border-top: 1px solid var(--line);
-	background: var(--surface);
-	transition: background var(--dur-1) var(--ease);
+/* scanner table */
+.chtable th:first-child {
+	width: 30%;
 }
-.ch:first-child {
-	border-top: 0;
+.chtable th:last-child,
+.chtable td:last-child {
+	width: 8rem;
 }
-.ch:last-child {
-	border-radius: 0 0 var(--r-md) var(--r-md);
+.chwait {
+	display: flex;
+	align-items: baseline;
+	gap: var(--sp-3);
+	padding: var(--sp-4);
 }
-.ch__led {
-	width: 9px;
-	height: 9px;
-	border-radius: 50%;
-	justify-self: center;
-	flex-shrink: 0;
-}
-.ch__name {
+.chwait strong {
 	font-weight: 600;
 	color: var(--ink-strong);
-	font-size: var(--fs-4);
 }
-.ch__sub {
-	font-size: var(--fs-2);
+.chwait p {
+	margin: 0;
+	font-size: var(--fs-3);
 	color: var(--ink-muted);
-	margin-top: 0.1rem;
 }
-/* A running scanner's page progress, under the text that gives the number. */
+.ch__led {
+	display: inline-block;
+	width: 8px;
+	height: 8px;
+	flex-shrink: 0;
+	border-radius: 50%;
+	background: var(--line-strong);
+}
+.ch__detail {
+	font-size: var(--fs-3);
+	color: var(--ink-muted);
+	font-variant-numeric: tabular-nums;
+}
+/* A scanner's page progress, under the text that gives the number. */
 .ch__bar {
 	display: block;
-	max-width: 12rem;
-	height: 4px;
-	margin-top: 0.4rem;
+	max-width: 14rem;
+	height: 3px;
+	margin-top: 0.3rem;
 	border-radius: var(--r-pill);
 	background: var(--line);
 	overflow: hidden;
@@ -196,40 +151,38 @@
 	transform-origin: left center;
 	transition: transform 0.55s var(--ease);
 }
-.ch__right {
-	justify-self: end;
-	display: flex;
+.ch__tag {
+	display: inline-flex;
 	align-items: center;
-	gap: 0.6rem;
+	gap: var(--sp-2);
+	font-size: var(--fs-3);
+	font-weight: 500;
+	color: var(--ink-muted);
 }
-.ch--done .ch__led {
-	background: var(--sev-pass);
-}
+.ch--done .ch__led,
 .ch--done .ch__bar > i {
 	background: var(--sev-pass);
 }
-/* Completed rows keep the same height and title weight as active rows. */
-.ch--done .ch__name {
-	font-weight: 600;
-	color: var(--ink-strong);
-	font-size: var(--fs-4);
+.ch--done .ch__tag {
+	color: var(--sev-pass-ink);
 }
-.ch--run {
-	background: var(--signal-wash);
+.ch--run .ch__tag {
+	color: var(--signal-ink);
 }
 .ch--run .ch__led {
 	background: var(--signal);
+}
+.ch--run .ch__led,
+.chwait .ch__led {
 	animation: pulse 1.4s var(--ease) infinite;
 }
-.ch--queue .ch__led,
-.ch--prep .ch__led {
-	background: var(--line-strong);
-}
-.ch--prep .ch__led {
-	animation: pulse 1.4s var(--ease) infinite;
-}
-.ch--err .ch__led {
+.ch--err .ch__led,
+.ch--err .ch__bar > i {
 	background: var(--sev-critical);
+}
+.ch--err .ch__tag,
+.ch--err .ch__detail {
+	color: var(--sev-critical-ink);
 }
 @keyframes pulse {
 	0% {
@@ -240,38 +193,8 @@
 		box-shadow: 0 0 0 6px var(--signal-ring-fade);
 	}
 }
-.ch__issues {
-	font-size: var(--fs-1);
-	font-weight: 600;
-	padding: 0.15rem 0.55rem;
-	border-radius: var(--r-pill);
-	background: var(--surface-sunk);
-	color: var(--ink-muted);
-	white-space: nowrap;
-}
-.ch__tag {
-	font-size: var(--fs-2);
-	font-weight: 600;
-}
-.ch--done .ch__tag {
-	color: var(--sev-pass-ink);
-}
-.ch--run .ch__tag {
-	color: var(--signal-ink);
-}
-.ch--err .ch__tag {
-	color: var(--sev-critical);
-}
-.ch--queue .ch__tag {
-	color: var(--ink-muted);
-}
-.ch--queue .ch__name {
-	font-weight: 600;
-}
-
 /* log readout — diagnostic detail, collapsed by default */
 .log {
-	grid-column: 1 / -1;
 	border: 1px solid var(--line);
 	border-radius: var(--r-md);
 	background: var(--surface);
@@ -347,78 +270,20 @@
 	color: var(--terminal-ink-faint);
 }
 
-/* sidebar */
-.side {
-	display: grid;
-	gap: 1rem;
-	position: sticky;
-	top: calc(var(--chrome-top) + 1rem);
-	align-self: start;
-}
-.artifact {
-	display: flex;
-	align-items: center;
-	gap: 0.6rem;
-	padding: 0.55rem 0;
-	font-size: var(--fs-3);
-	color: var(--ink-muted);
-	border-top: 1px solid var(--line);
-}
-.artifact:first-child {
-	border-top: 0;
-}
-.artifact .ic {
-	font-size: var(--fs-1);
-	font-weight: 600;
-	letter-spacing: 0.03em;
-	color: var(--ink-muted);
-	border: 1px solid var(--line);
-	border-radius: var(--r-xs);
-	padding: 0.14rem 0.4rem;
-	background: var(--surface-sunk);
-}
-.artifact.pending {
-	opacity: 0.55;
-}
-.artifact:not(.pending) {
-	color: var(--ink);
-}
-.artifact:not(.pending) .ic {
-	color: var(--signal-ink);
-	border-color: var(--signal-edge);
-	background: var(--signal-wash);
-}
-.side .panel__body--tight {
-	padding-block: 0.35rem 0.55rem;
-}
-
-@media (max-width: 880px) {
-	.grid {
-		grid-template-columns: 1fr;
+@media (max-width: 640px) {
+	.shead__time {
+		flex-basis: 100%;
+		margin-left: 0;
 	}
-	.side {
-		position: static;
+	.ch__detail {
+		text-align: right;
 	}
-	/* The timer sits beside the title instead of in a row of its own, and the
-	   rest of the header runs full width underneath. */
-	.shead {
-		grid-template-columns: minmax(0, 1fr) auto;
-		row-gap: 0;
+	.ch__bar {
+		margin-left: auto;
+		width: 9rem;
 	}
-	.shead__main {
-		display: contents;
-	}
-	.shead__main > :not(.shead__id) {
-		grid-column: 1 / -1;
-	}
-	.shead__meta {
-		grid-row: 1;
-		grid-column: 2;
-		flex-wrap: wrap;
-		justify-content: flex-end;
-	}
-	.timer b {
-		font-size: var(--fs-7);
+	.chtable tbody :is(th, td):is(:first-child, :last-child) {
+		width: auto;
 	}
 }
 
@@ -428,7 +293,8 @@
 		transition: none;
 	}
 	.meter > i.live::after,
-	.ch--run .ch__led {
+	.ch--run .ch__led,
+	.chwait .ch__led {
 		animation: none;
 	}
 }

@@ -20,34 +20,25 @@ export function PlaygroundAuthConfig({ config, isValid, onConfigChange }: Props)
 	};
 
 	return (
-		<section className="pauth">
+		<section className="panel pauth">
 			<header className="pauth__head">
 				<div>
-					<h2 className="pauth__title">
-						<span className="stepno num" aria-hidden="true">
-							3
-						</span>
-						Authentication
-					</h2>
+					<h2 className="pauth__title">Authentication</h2>
 					<p className="pauth__sub">
-						Log in before scanning protected pages — the scan browser replays a form login with the
-						credentials you provide.
+						Optional. Signs in through a login form before scanning protected pages.
 					</p>
 				</div>
 				{/* Auth is a configuration step, not an on/off preference: show its
 				    state and the action that moves it forward. */}
 				{!config.enabled ? (
 					<div className="pauth__state">
-						<span className="pauth__status">Not configured</span>
+						<span className="pauth__status">Off</span>
 						<button
 							type="button"
 							className="btn btn--ghost btn--sm"
 							onClick={() => update({ enabled: true })}
 						>
-							Set up{' '}
-							<span className="ar" aria-hidden="true">
-								→
-							</span>
+							Set up
 						</button>
 					</div>
 				) : (

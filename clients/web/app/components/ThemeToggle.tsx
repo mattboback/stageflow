@@ -11,14 +11,9 @@ const ICONS: Record<Theme, typeof Sun> = {
 };
 
 /*
- * A native radio group, not the .toggle switch.
- *
- * Light / dark / system is three states, and aria-checked cannot say that
- * honestly. The existing .toggle is also a bare <button> with no name
- * mechanism, so using it here would trip axe's aria-toggle-field-name at
- * serious impact on every surface the header appears on. Radios give the
- * accessible name from <legend>, roving arrow-key focus, and correct group
- * semantics with no ARIA at all.
+ * A native radio group: light, dark and system is three states, which
+ * aria-checked on a switch cannot say. Radios give the accessible name from
+ * <legend>, arrow-key focus and group semantics with no ARIA at all.
  */
 export function ThemeToggle({ compact = false }: { compact?: boolean }) {
 	const { theme, setTheme } = useTheme();

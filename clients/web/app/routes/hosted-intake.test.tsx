@@ -24,16 +24,11 @@ it('hides ZIP upload from hosted configuration', async () => {
 	// With URL the only target type, there is no toggle to show.
 	expect(screen.queryByRole('group', { name: 'Target type' })).toBeNull();
 	expect(screen.queryByLabelText(/ZIP archive/i)).toBeNull();
-	expect(
-		screen.getByText(
-			'Scan up to 100 public URLs, choose the scanners you need, and run. No account, no install.'
-		)
-	).toBeTruthy();
 	expect(screen.getByText('Add up to 100 public URLs to scan.')).toBeTruthy();
 	expect(
 		screen.getByRole('button', {
 			name: 'Find pages on this site to scan',
-			description: 'Then pick up to 100 to scan.'
+			description: /pick up to 100\.$/
 		})
 	).toBeTruthy();
 });
