@@ -21,7 +21,7 @@ export default function Privacy() {
 		<>
 			<SiteHeader />
 			<main id="main" className="privacy">
-				<div className="wrap wrap--app">
+				<div className="wrap">
 					<p className="eyebrow">Data handling</p>
 					<h1>Hosted demo privacy</h1>
 					<p className="lede">

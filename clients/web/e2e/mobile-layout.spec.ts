@@ -63,7 +63,7 @@ for (const width of [360, 390, 412]) {
 			await page.keyboard.press('Escape');
 			await expect(page.getByRole('button', { name: 'Menu', exact: true })).toBeFocused();
 			await page.getByRole('button', { name: 'Menu', exact: true }).click();
-			await page.locator('.navmenu__panel').getByRole('link', { name: 'Demo report' }).click();
+			await page.locator('.navmenu__panel').getByRole('link', { name: 'Sample report' }).click();
 			await expect(page).toHaveURL(/\/demo$/);
 			await expect(page.locator('.navmenu__panel')).toHaveCount(0);
 			await expectViewportFits(page, width);
@@ -140,7 +140,7 @@ for (const width of [360, 390, 412]) {
 			await expect(dialog).toHaveCount(0);
 		});
 
-		test('scan/report app header fits with its additional back button', async ({ page }) => {
+		test('the report top bar fits and its menu holds the theme choice', async ({ page }) => {
 			const report = loadReportFixture();
 			const jobId = report.meta.jobId;
 			await page.route(`**/api/v1/jobs/${jobId}`, (route) =>
@@ -164,10 +164,10 @@ for (const width of [360, 390, 412]) {
 			await page.goto(`/scan/${jobId}/report`);
 			await expect(page.getByRole('tab', { name: /Findings/ })).toBeVisible();
 			const header = page.locator('.site-header');
-			await expectControlsFit(
-				header,
-				header.locator('.navlink--back, .navmenu__trigger, .themepick__opt')
-			);
+			await expectControlsFit(header, header.locator('.topbar__actions .btn, .navmenu__trigger'));
+			await header.getByRole('button', { name: 'Menu', exact: true }).click();
+			const panel = page.locator('.navmenu__panel');
+			await expectControlsFit(panel, panel.locator('.themepick__opt'));
 			await expectViewportFits(page, width);
 		});
 	});

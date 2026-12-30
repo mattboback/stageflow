@@ -6,8 +6,7 @@ import {
 	type MetaFunction
 } from 'react-router';
 
-import { SiteHeader } from '../components/SiteHeader';
-import { SiteFooter } from '../components/SiteFooter';
+import { AppShell } from '../components/AppShell';
 import { RouteFault } from '../components/RouteFault';
 import { DemoArtifactsPanel } from '../components/report/DemoArtifactsPanel';
 import { ReportView } from '../components/report/ReportView';
@@ -44,8 +43,7 @@ const comparison = computeProjectDiff('demo-baseline', baseline, 'demo', report)
 export default function Demo() {
 	const openIssue = useOpenIssue();
 	return (
-		<>
-			<SiteHeader current="demo" />
+		<AppShell section="sample" breadcrumbs={[{ label: 'Sample report' }]}>
 			<ReportView
 				sourceUrlMode="label"
 				jobId="demo"
@@ -64,8 +62,7 @@ export default function Demo() {
 				}
 				artifactsPanel={<DemoArtifactsPanel />}
 			/>
-			<SiteFooter slim />
-		</>
+		</AppShell>
 	);
 }
 
@@ -75,8 +72,7 @@ export function ErrorBoundary() {
 	const status = isRouteErrorResponse(routeError) ? routeError.status : 500;
 
 	return (
-		<>
-			<SiteHeader current="demo" />
+		<AppShell section="sample" breadcrumbs={[{ label: 'Sample report' }]}>
 			<RouteFault
 				status={status}
 				title="The demo report can't be shown."
@@ -86,7 +82,7 @@ export function ErrorBoundary() {
 				actions={
 					<>
 						<Link className="btn btn--primary" to="/playground">
-							Configure a scan{' '}
+							New scan{' '}
 							<span className="ar" aria-hidden="true">
 								→
 							</span>
@@ -97,7 +93,6 @@ export function ErrorBoundary() {
 					</>
 				}
 			/>
-			<SiteFooter slim />
-		</>
+		</AppShell>
 	);
 }

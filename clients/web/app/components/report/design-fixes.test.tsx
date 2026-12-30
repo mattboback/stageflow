@@ -1,9 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { createRoutesStub } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { IssueDetail, IssueGroup, PageSummary } from '../../lib/types/unified-report';
-import { SiteHeader } from '../SiteHeader';
 import { ElementCrop } from './ElementCrop';
 import { IssueDetailModal } from './IssueDetailModal';
 import { IssueGroupRow } from './IssueGroupRow';
@@ -25,21 +23,6 @@ function finding(overrides: Partial<IssueDetail> = {}): IssueDetail {
 }
 
 describe('design fixes', () => {
-	it('keeps primary navigation on app (scan/report) routes', () => {
-		const Stub = createRoutesStub([
-			{
-				path: '/',
-				Component: () => (
-					<SiteHeader app={{ backTo: '/playground', backLabel: 'New scan', section: 'Report' }} />
-				)
-			}
-		]);
-		render(<Stub />);
-		expect(screen.getByRole('link', { name: 'Projects' })).toBeTruthy();
-		expect(screen.getByRole('link', { name: 'Configure a scan' })).toBeTruthy();
-		expect(screen.getByRole('link', { name: /New scan/ })).toBeTruthy();
-	});
-
 	it('distinguishes identical-page occurrence rows by selector and number', () => {
 		const page: PageSummary = {
 			id: 'page-1',

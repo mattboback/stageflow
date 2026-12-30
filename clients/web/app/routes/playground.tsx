@@ -15,8 +15,7 @@ import {
 } from 'lucide-react';
 
 import { DiscoveryPreview } from '../components/DiscoveryPreview';
-import { SiteHeader } from '../components/SiteHeader';
-import { SiteFooter } from '../components/SiteFooter';
+import { AppShell } from '../components/AppShell';
 import { Pill } from '../components/Pill';
 import { PlaygroundAuthConfig } from '../components/playground/PlaygroundAuthConfig';
 import { usePlaygroundSession } from '../lib/hooks/usePlaygroundSession';
@@ -128,11 +127,16 @@ function PlaygroundSession({ projectId, seedUrl }: PlaygroundSessionProps) {
 		readyDetail,
 		runtimeEstimate
 	} = usePlaygroundSession({ projectId, seedUrl });
+	const breadcrumbs = project
+		? [
+				{ label: 'Projects', to: '/projects' },
+				{ label: project.name, to: `/projects/${encodeURIComponent(project.id)}` },
+				{ label: 'New scan' }
+			]
+		: [{ label: 'New scan' }];
 
 	return (
-		<>
-			<SiteHeader current="playground" />
-
+		<AppShell section="new" breadcrumbs={breadcrumbs}>
 			<main id="main" className="console">
 				<div className="wrap wrap--app">
 					<div className="page-head console__head">
@@ -141,7 +145,7 @@ function PlaygroundSession({ projectId, seedUrl }: PlaygroundSessionProps) {
 								<>
 									{/* The editable name replaces the visible h1, but the page
 									    still needs one for heading order and landmarks. */}
-									<h1 className="sr-only">{projectName || 'Configure a scan'}</h1>
+									<h1 className="sr-only">{projectName || 'New scan'}</h1>
 									<span className="console__project-label">
 										<FolderKanban size={16} aria-hidden="true" /> Local project
 									</span>
@@ -157,7 +161,7 @@ function PlaygroundSession({ projectId, seedUrl }: PlaygroundSessionProps) {
 									/>
 								</>
 							) : (
-								<h1>Configure a scan</h1>
+								<h1>New scan</h1>
 							)}
 							<p className="page-head__lede">
 								{project
@@ -624,8 +628,6 @@ function PlaygroundSession({ projectId, seedUrl }: PlaygroundSessionProps) {
 					</button>
 				</div>
 			</main>
-
-			<SiteFooter />
-		</>
+		</AppShell>
 	);
 }

@@ -8,6 +8,7 @@ import {
 	type LinksFunction
 } from 'react-router';
 
+import { AppShell } from './components/AppShell';
 import { SiteHeader } from './components/SiteHeader';
 import { SiteFooter } from './components/SiteFooter';
 import { RouteFault } from './components/RouteFault';
@@ -15,6 +16,7 @@ import { Pill } from './components/Pill';
 import { THEME_INIT_SCRIPT } from './lib/theme';
 
 import './styles/instrument.css';
+import './styles/shell.css';
 import './styles/fault.css';
 import './styles/print.css';
 
@@ -74,8 +76,8 @@ export default function Root() {
 
 export function HydrateFallback() {
 	return (
-		<>
-			<SiteHeader />
+		// Only /scan/* and /projects/:id reach this; every other page is prerendered.
+		<AppShell breadcrumbs={[{ label: 'Loading…' }]}>
 			<main id="main" className="hydrate-fallback" role="status" aria-live="polite">
 				<div className="hydrate-fallback__panel">
 					<Pill variant="queued">Loading</Pill>
@@ -83,8 +85,7 @@ export function HydrateFallback() {
 					<p>Fetching this page.</p>
 				</div>
 			</main>
-			<SiteFooter slim />
-		</>
+		</AppShell>
 	);
 }
 

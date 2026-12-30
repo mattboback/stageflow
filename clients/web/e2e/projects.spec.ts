@@ -359,7 +359,7 @@ test('SPA project query changes discard project association and execution-only s
 
 	const releaseBetaCatalog = api.holdNextCatalog();
 	await navigateWithinApp(page, `/playground?project=${betaProjectId}`);
-	await expect(page.getByRole('heading', { name: 'Configure a scan' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'New scan' })).toBeVisible();
 	releaseBetaCatalog();
 	await expect(page.getByLabel('Project name')).toHaveValue('Beta project');
 	await expect(page.getByRole('button', { name: /Set up/ })).toBeVisible();
@@ -368,7 +368,7 @@ test('SPA project query changes discard project association and execution-only s
 	);
 
 	await navigateWithinApp(page, '/playground');
-	await expect(page.getByRole('heading', { name: 'Configure a scan' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'New scan' })).toBeVisible();
 	await expect(page.getByLabel('Project name')).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'ZIP upload' })).toBeEnabled();
 	await expect(page.getByRole('textbox', { name: 'URL 1', exact: true })).toHaveValue(

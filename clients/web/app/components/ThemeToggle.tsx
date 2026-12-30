@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { Monitor, Moon, Sun } from 'lucide-react';
 
 import { useTheme } from '../lib/hooks/useTheme';
@@ -19,20 +20,27 @@ const ICONS: Record<Theme, typeof Sun> = {
  * accessible name from <legend>, roving arrow-key focus, and correct group
  * semantics with no ARIA at all.
  */
-export function ThemeToggle() {
+export function ThemeToggle({ compact = false }: { compact?: boolean }) {
 	const { theme, setTheme } = useTheme();
+	// Unique per instance: radios sharing a name are one group document-wide, and
+	// the sidebar's control stays mounted while the phone menu shows a second.
+	const name = useId();
 
 	return (
-		<fieldset className="themepick">
+		<fieldset className={compact ? 'themepick themepick--compact' : 'themepick'}>
 			<legend className="sr-only">Color theme</legend>
 			{THEMES.map((option) => {
 				const Icon = ICONS[option];
 				return (
-					<label className="themepick__opt" key={option}>
+					<label
+						className="themepick__opt"
+						key={option}
+						title={compact ? THEME_LABELS[option] : undefined}
+					>
 						<input
 							className="themepick__input"
 							type="radio"
-							name="theme"
+							name={name}
 							value={option}
 							checked={theme === option}
 							onChange={() => {

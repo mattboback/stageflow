@@ -352,7 +352,7 @@
 	display: grid;
 	gap: 1rem;
 	position: sticky;
-	top: calc(64px + 1rem);
+	top: calc(var(--chrome-top) + 1rem);
 	align-self: start;
 }
 .artifact {

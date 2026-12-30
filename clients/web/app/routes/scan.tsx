@@ -9,8 +9,7 @@ import {
 	useSearchParams,
 	type MetaFunction
 } from 'react-router';
-import { SiteHeader } from '../components/SiteHeader';
-import { SiteFooter } from '../components/SiteFooter';
+import { AppShell } from '../components/AppShell';
 import { Pill } from '../components/Pill';
 import { RouteFault } from '../components/RouteFault';
 import { useScanStatus } from '../lib/hooks/useScanMonitor';
@@ -204,15 +203,17 @@ export default function Scan() {
 						: 'Scan in progress';
 
 	return (
-		<>
-			<SiteHeader
-				app={{
-					backTo: playgroundPath,
-					backLabel: projectId ? 'Project' : 'New scan',
-					section: 'Scan run'
-				}}
-			/>
-
+		<AppShell
+			breadcrumbs={
+				projectId
+					? [
+							{ label: 'Projects', to: '/projects' },
+							{ label: 'Project', to: `/projects/${encodeURIComponent(projectId)}` },
+							{ label: 'Scan' }
+						]
+					: [{ label: 'New scan', to: playgroundPath }, { label: 'Scan' }]
+			}
+		>
 			<main id="main" className="run">
 				<div className="wrap wrap--app">
 					{/* status header: the one progress model */}
@@ -418,9 +419,7 @@ export default function Scan() {
 					</div>
 				</div>
 			</main>
-
-			<SiteFooter slim />
-		</>
+		</AppShell>
 	);
 }
 
@@ -430,8 +429,7 @@ export function ErrorBoundary() {
 	const status = isRouteErrorResponse(error) ? error.status : 500;
 
 	return (
-		<>
-			<SiteHeader app={{ backTo: '/playground', backLabel: 'New scan', section: 'Scan run' }} />
+		<AppShell breadcrumbs={[{ label: 'Scan' }]}>
 			<RouteFault
 				status={status}
 				title="This scan can't be shown."
@@ -441,7 +439,7 @@ export function ErrorBoundary() {
 				actions={
 					<>
 						<Link className="btn btn--primary" to="/playground">
-							Configure a scan{' '}
+							New scan{' '}
 							<span className="ar" aria-hidden="true">
 								→
 							</span>
@@ -452,7 +450,6 @@ export function ErrorBoundary() {
 					</>
 				}
 			/>
-			<SiteFooter slim />
-		</>
+		</AppShell>
 	);
 }

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, type MetaFunction } from 'react-router';
-import { SiteHeader } from '../components/SiteHeader';
-import { SiteFooter } from '../components/SiteFooter';
+import { AppShell } from '../components/AppShell';
 import { ScoreHistory } from '../components/ScoreHistory';
 import { BaselineDiffSummary } from '../components/report/BaselineDiffSummary';
 import {
@@ -159,8 +158,10 @@ function ProjectSession({ projectId }: { projectId: string }) {
 		.reverse();
 	const baselineScore = baseline ? (shownSiteScore(baseline.report) ?? undefined) : undefined;
 	return (
-		<>
-			<SiteHeader current="projects" />
+		<AppShell
+			section="projects"
+			breadcrumbs={[{ label: 'Projects', to: '/projects' }, { label: project?.name ?? 'Project' }]}
+		>
 			<main id="main" className="projects-page">
 				<div className="wrap wrap--app projects-page__wrap">
 					<Link to="/projects">All projects</Link>
@@ -425,7 +426,6 @@ function ProjectSession({ projectId }: { projectId: string }) {
 					)}
 				</div>
 			</main>
-			<SiteFooter />
-		</>
+		</AppShell>
 	);
 }

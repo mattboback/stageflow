@@ -471,14 +471,14 @@ pre {
 	top: 0;
 	z-index: var(--z-sticky);
 	background: var(--surface-glass);
-	backdrop-filter: saturate(1.3) blur(10px);
+	backdrop-filter: blur(10px);
 	border-bottom: 1px solid var(--line);
 }
 .site-header__bar {
 	display: flex;
 	align-items: center;
 	gap: 1.5rem;
-	height: 64px;
+	height: 60px;
 }
 .brand {
 	display: inline-flex;
@@ -519,8 +519,8 @@ pre {
 	}
 }
 .brand__name {
-	font-weight: 700;
-	font-size: var(--fs-6);
+	font-weight: 600;
+	font-size: var(--fs-5);
 	color: var(--ink-strong);
 	letter-spacing: var(--track-display);
 }
@@ -574,11 +574,20 @@ pre {
 .navmenu__panel .navlink:hover {
 	background: var(--surface-sunk);
 }
+.navmenu__theme {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	min-height: 56px;
+	margin-top: var(--sp-2);
+	padding-inline: clamp(1.25rem, 3vw, 2.75rem);
+	border-top: 1px solid var(--line);
+}
 .nav a.navlink {
-	font-size: var(--fs-5);
+	font-size: var(--fs-4);
 	font-weight: 500;
-	color: var(--ink);
-	padding: 0.45rem 0.75rem;
+	color: var(--ink-muted);
+	padding: 0.4rem 0.7rem;
 	border-radius: var(--r-sm);
 	transition:
 		color var(--dur-1) var(--ease),
@@ -586,42 +595,13 @@ pre {
 }
 .nav a.navlink:hover {
 	color: var(--ink-strong);
-	background: var(--ground);
 }
-.nav a.navlink[aria-current='page'] {
-	color: var(--signal-ink);
-	background: var(--signal-wash);
-	font-weight: 600;
-}
-/* Keep action buttons visually apart from the nav links */
 .nav .btn {
 	margin-left: var(--sp-2);
 }
 
-/* App-bar variant: workflow chrome, one stable height at every breakpoint */
-.site-header__section {
-	font-weight: 600;
-	font-size: var(--fs-4);
-	color: var(--ink-muted);
-	padding-left: var(--sp-3);
-	border-left: 1px solid var(--line);
-	white-space: nowrap;
-}
-.navlink--back {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.4rem;
-	min-height: 44px;
-	white-space: nowrap;
-}
-
-/* Nav layout, on its own breakpoint. The inline row is brand + five links +
-   the three-label theme control + the GitHub button, none of which shrink or
-   wrap, and together they need ~950px. Swapping at 640px left the whole
-   641-950px band overflowing sideways -- every tablet, iPad portrait included.
-   The links move into the disclosure panel rather than disappearing: before
-   the panel existed they were hidden with nothing in their place, so a narrow
-   screen had no route to Projects, Configure a scan, Scanners or Docs at all. */
+/* Nav layout, on its own breakpoint, shared with the app shell's. The links move
+   into the menu panel rather than disappearing. */
 @media (max-width: 960px) {
 	.nav {
 		gap: 0.4rem;
@@ -629,13 +609,8 @@ pre {
 	.navlinks {
 		display: none;
 	}
-	/* Specificity must beat .btn (defined later) or the GitHub button returns. */
-	.site-header .navgh {
-		display: none;
-	}
-	/* App routes add a back link + menu trigger beside the theme pick; the
-	   section label is the one element the page heading already repeats. */
-	.site-header--app .site-header__section {
+	/* Specificity must beat .btn (defined later) or the button returns. */
+	.site-header .navapp {
 		display: none;
 	}
 	.navmenu__trigger {
@@ -662,19 +637,6 @@ pre {
 		padding-block: 0.85rem;
 		min-height: 44px;
 	}
-	/* Drop the words, keep the icons and the hit area. The group still has its
-	   accessible name from the legend, and each radio from its value. */
-	.themepick__label {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		padding: 0;
-		margin: -1px;
-		overflow: hidden;
-		clip: rect(0, 0, 0, 0);
-		white-space: nowrap;
-		border: 0;
-	}
 	.themepick .themepick__opt {
 		min-width: 44px;
 		min-height: 44px;
@@ -685,36 +647,6 @@ pre {
 		min-width: 44px;
 		min-height: 44px;
 		justify-content: center;
-	}
-	/* The page heading already names the screen; reserve phone header space
-	   for the brand, back action, and all three theme choices. */
-	.site-header__section {
-		display: none;
-	}
-}
-
-@media (max-width: 480px) {
-	/* Scan/report chrome also carries a back button. Keep all four controls
-	   inside the viewport in the 381–480px band, not just on the tiniest phones. */
-	.site-header--app .brand__name {
-		display: none;
-	}
-	.nav a.navlink--back {
-		min-width: 44px;
-		padding-inline: 0;
-		justify-content: center;
-	}
-	/* Keep the back link's accessible name while showing its existing arrow. */
-	.navlink--back .navlink__label {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		padding: 0;
-		margin: -1px;
-		overflow: hidden;
-		clip: rect(0, 0, 0, 0);
-		white-space: nowrap;
-		border: 0;
 	}
 }
 
@@ -1420,6 +1352,19 @@ pre {
 	transition:
 		color var(--dur-1) var(--ease),
 		background var(--dur-1) var(--ease);
+}
+/* Icons only; the words stay as the radios' names. */
+.themepick--compact .themepick__label {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	margin: -1px;
+	overflow: hidden;
+	clip: rect(0, 0, 0, 0);
+	white-space: nowrap;
+}
+.themepick--compact .themepick__opt {
+	padding: 0.35rem 0.5rem;
 }
 .themepick__opt svg {
 	flex: none;

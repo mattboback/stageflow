@@ -24,8 +24,7 @@ import {
 	type MetaFunction
 } from 'react-router';
 
-import { SiteHeader } from '../components/SiteHeader';
-import { SiteFooter } from '../components/SiteFooter';
+import { AppShell } from '../components/AppShell';
 import { RouteFault } from '../components/RouteFault';
 import { ArtifactsView } from '../components/report/ArtifactsView';
 import { LocalBaselineComparison } from '../components/report/LocalBaselineComparison';
@@ -417,19 +416,18 @@ function ScanReportSession({ id, requestedProjectId }: ScanReportSessionProps) {
 				onOpenIssue={openIssue}
 			/>
 		) : null;
+	const breadcrumbs = localProject
+		? [
+				{ label: 'Projects', to: '/projects' },
+				{ label: localProject.name, to: `/projects/${encodeURIComponent(localProject.id)}` },
+				{ label: 'Report' }
+			]
+		: report
+			? [{ label: 'Report' }]
+			: [{ label: 'Scan status', to: `/scan/${encodeURIComponent(id)}` }, { label: 'Report' }];
 
 	return (
-		<>
-			<SiteHeader
-				app={{
-					backTo:
-						archivedWithoutReport && localProject
-							? `/projects/${encodeURIComponent(localProject.id)}`
-							: `/scan/${encodeURIComponent(id)}${localProject ? `?project=${encodeURIComponent(localProject.id)}` : ''}`,
-					backLabel: archivedWithoutReport ? 'Project' : 'Scan status',
-					section: 'Report'
-				}}
-			/>
+		<AppShell {...(localProject ? { section: 'projects' as const } : {})} breadcrumbs={breadcrumbs}>
 			{!archivedWithoutReport && (
 				<VerificationResultBanner
 					report={report}
@@ -521,8 +519,7 @@ function ScanReportSession({ id, requestedProjectId }: ScanReportSessionProps) {
 					onClose={() => setVerificationIssue(null)}
 				/>
 			)}
-			<SiteFooter slim />
-		</>
+		</AppShell>
 	);
 }
 
@@ -554,8 +551,7 @@ export function ErrorBoundary() {
 	const status = isRouteErrorResponse(error) ? error.status : 500;
 
 	return (
-		<>
-			<SiteHeader app={{ backTo: '/playground', backLabel: 'New scan', section: 'Report' }} />
+		<AppShell breadcrumbs={[{ label: 'Report' }]}>
 			<RouteFault
 				status={status}
 				title="This report can't be shown."
@@ -565,7 +561,7 @@ export function ErrorBoundary() {
 				actions={
 					<>
 						<Link className="btn btn--primary" to="/playground">
-							Configure a scan{' '}
+							New scan{' '}
 							<span className="ar" aria-hidden="true">
 								→
 							</span>
@@ -576,7 +572,6 @@ export function ErrorBoundary() {
 					</>
 				}
 			/>
-			<SiteFooter slim />
-		</>
+		</AppShell>
 	);
 }

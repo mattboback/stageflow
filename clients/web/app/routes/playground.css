@@ -344,7 +344,7 @@
 /* scan summary dock (sticky) */
 .dock {
 	position: sticky;
-	top: calc(64px + 1rem);
+	top: calc(var(--chrome-top) + 1rem);
 	display: grid;
 	gap: 0.85rem;
 	align-self: start;

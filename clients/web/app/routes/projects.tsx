@@ -6,8 +6,7 @@ import { ArrowRight, FolderPlus, Gauge, LockKeyhole, Trash2, Upload } from 'luci
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Delta } from '../components/Delta';
 import { ScoreHistory } from '../components/ScoreHistory';
-import { SiteFooter } from '../components/SiteFooter';
-import { SiteHeader } from '../components/SiteHeader';
+import { AppShell } from '../components/AppShell';
 import {
 	createLocalProject,
 	deleteLocalProject,
@@ -178,8 +177,7 @@ export default function Projects() {
 	}
 
 	return (
-		<>
-			<SiteHeader current="projects" />
+		<AppShell section="projects" breadcrumbs={[{ label: 'Projects' }]}>
 			<main id="main" className="projects-page">
 				<div className="wrap wrap--app projects-page__wrap">
 					<header className="page-head">
@@ -470,7 +468,6 @@ export default function Projects() {
 					onCancel={() => setPendingDelete(null)}
 				/>
 			)}
-			<SiteFooter />
-		</>
+		</AppShell>
 	);
 }

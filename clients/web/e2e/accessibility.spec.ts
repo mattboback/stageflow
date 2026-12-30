@@ -34,10 +34,17 @@ const SURFACES: Surface[] = [
 	{ name: 'home', path: '/' },
 	{ name: 'projects', path: '/projects' },
 	{
+		name: 'projects',
+		path: '/projects',
+		ready: async (page) => {
+			await expect(page.getByText('No projects yet')).toBeVisible();
+		}
+	},
+	{
 		name: 'playground',
 		path: '/playground',
 		ready: async (page) => {
-			await expect(page.getByRole('heading', { name: 'Configure a scan' })).toBeVisible();
+			await expect(page.getByRole('heading', { name: 'New scan' })).toBeVisible();
 		}
 	},
 	{
@@ -181,7 +188,7 @@ for (const viewport of [
 	test(`${viewport.name} product surfaces pass serious accessibility checks in both themes`, async ({
 		page
 	}) => {
-		/* Six surfaces × two themes = twelve axe runs in one body; under parallel
+		/* Every surface × two themes in one body; under parallel
 		   workers that legitimately brushes the default 30s and flakes. */
 		test.slow();
 		await page.setViewportSize(viewport);
@@ -249,12 +256,14 @@ test.describe('the narrow-screen menu', () => {
 		const trigger = page.getByRole('button', { name: 'Menu' });
 		await expect(trigger).toHaveAttribute('aria-expanded', 'false');
 		// The inline row is hidden at this width, so the menu is the only way through.
-		await expect(header.getByRole('link', { name: 'Configure a scan' })).toBeHidden();
+		await expect(header.getByRole('link', { name: 'Open app' })).toBeHidden();
 
 		await trigger.click();
 		await expect(trigger).toHaveAttribute('aria-expanded', 'true');
-		await expect(header.getByRole('link', { name: 'Configure a scan' })).toBeVisible();
-		await expect(header.getByRole('link', { name: 'Demo report' })).toBeVisible();
+		await expect(header.getByRole('link', { name: 'New scan' })).toBeVisible();
+		await expect(
+			page.locator('.navmenu__panel').getByRole('link', { name: 'Sample report' })
+		).toBeVisible();
 
 		await expectNoSeriousViolations(page, 'mobile menu (light)');
 		await switchToDarkTheme(page);
@@ -280,8 +289,8 @@ test.describe('the narrow-screen menu', () => {
 		await header.getByRole('link', { name: 'Projects' }).click();
 		await expect(page).toHaveURL(/\/projects$/);
 
-		// /projects keeps the marketing header, so the trigger is still there and
-		// the panel must not have survived the navigation.
+		// The app shell's top bar carries the same menu, and the panel must not
+		// have survived the navigation.
 		await expect(page.getByRole('button', { name: 'Menu' })).toHaveAttribute(
 			'aria-expanded',
 			'false'
@@ -313,7 +322,7 @@ test.describe('the nav swap band', () => {
 
 			const header = page.locator('.site-header');
 			await expect(page.getByRole('button', { name: 'Menu' })).toBeVisible();
-			await expect(header.getByRole('link', { name: 'Configure a scan' })).toBeHidden();
+			await expect(header.getByRole('link', { name: 'Open app' })).toBeHidden();
 			expect(await horizontalOverflow(page)).toBe(0);
 		});
 	}
@@ -323,8 +332,52 @@ test.describe('the nav swap band', () => {
 		await page.goto('/');
 
 		const header = page.locator('.site-header');
-		await expect(header.getByRole('link', { name: 'Configure a scan' })).toBeVisible();
+		await expect(header.getByRole('link', { name: 'Open app' })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Menu' })).toBeHidden();
 		expect(await horizontalOverflow(page)).toBe(0);
 	});
+});
+
+/*
+ * The app shell's three layouts. A labelled sidebar, an icon rail whose links
+ * keep their names, and on narrow screens the menu; never two at once, and
+ * never a page that scrolls sideways.
+ */
+test.describe('the app shell', () => {
+	for (const { width, layout } of [
+		{ width: 1440, layout: 'sidebar' },
+		{ width: 1280, layout: 'sidebar' },
+		{ width: 1279, layout: 'rail' },
+		{ width: 1024, layout: 'rail' },
+		{ width: 961, layout: 'rail' },
+		{ width: 960, layout: 'menu' },
+		{ width: 390, layout: 'menu' }
+	] as const) {
+		test(`at ${width}px the navigation is a ${layout}`, async ({ page }) => {
+			await page.setViewportSize({ width, height: 900 });
+			await page.goto('/projects');
+			const sidebar = page.getByRole('complementary', { name: 'Application' });
+			const menu = page.getByRole('button', { name: 'Menu', exact: true });
+			if (layout === 'menu') {
+				await expect(sidebar).toBeHidden();
+				await menu.click();
+				await expect(page.locator('.navmenu__panel')).toBeVisible();
+			} else {
+				await expect(menu).toBeHidden();
+				const box = await sidebar.boundingBox();
+				expect(box?.width).toBe(layout === 'sidebar' ? 240 : 56);
+				await expect(sidebar.getByRole('link', { name: 'Projects' })).toHaveAttribute(
+					'aria-current',
+					'page'
+				);
+				await sidebar.getByRole('link', { name: 'Sample report' }).click();
+				await expect(page).toHaveURL(/\/demo$/);
+			}
+			expect(
+				await page.evaluate(
+					() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+				)
+			).toBe(0);
+		});
+	}
 });

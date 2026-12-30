@@ -55,9 +55,9 @@
 /* ---- filter sidebar ---- */
 .isidebar {
 	position: sticky;
-	/* Clears the app bar (64px) and the sticky section tabs beneath it, which
+	/* Clears the top bar and the sticky section tabs beneath it, which
 	   the filters would otherwise slide under. */
-	top: 136px;
+	top: calc(var(--chrome-top) + 60px);
 	display: grid;
 	gap: var(--sp-5);
 }

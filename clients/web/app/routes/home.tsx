@@ -187,12 +187,12 @@ export default function Home() {
 
 	return (
 		<>
-			<SiteHeader current="home" />
+			<SiteHeader />
 
 			<main id="main">
 				{/* HERO — URL in, regression report out */}
 				<section className="hero" aria-labelledby="hero-heading">
-					<div className="wrap wrap--app hero__grid">
+					<div className="wrap hero__grid">
 						<div className="hero__copy">
 							<h1 id="hero-heading">
 								Find what to fix. See what your <span className="verdict">deployment changed</span>.
@@ -288,7 +288,7 @@ export default function Home() {
 									: 'No account, no install. Save a local project after the first report if you want a baseline.'}
 							</p>
 							<p className="hero__note muted">
-								<Link to="/playground">Configure a scan</Link> ·{' '}
+								<Link to="/playground">Set up a scan</Link> ·{' '}
 								<Link to="/projects">Compare releases in a local project</Link>
 							</p>
 						</div>
@@ -384,7 +384,7 @@ export default function Home() {
 				{/* HOW IT WORKS — the sample's real scores carry the steps; the review
 				    step carries the weight */}
 				<section className="section section--band" aria-labelledby="how-heading">
-					<div className="wrap wrap--app baseline">
+					<div className="wrap baseline">
 						<div className="baseline__intro">
 							<h2 id="how-heading">How it works</h2>
 							<p>
@@ -415,7 +415,7 @@ export default function Home() {
 						</ol>
 						<div className="baseline__actions">
 							<Link className="btn btn--primary" to="/playground">
-								Configure a scan{' '}
+								New scan{' '}
 								<span className="ar" aria-hidden="true">
 									→
 								</span>
@@ -429,7 +429,7 @@ export default function Home() {
 
 				{/* SCANNERS — the list the /#scanners anchor has always promised */}
 				<section className="section" id="scanners" aria-labelledby="scanners-heading">
-					<div className="wrap wrap--app">
+					<div className="wrap">
 						<div className="scansum">
 							<div className="scansum__copy">
 								<h2 id="scanners-heading">Nine scanners, one merged report</h2>
@@ -469,7 +469,7 @@ export default function Home() {
 
 				{/* CLI island + self-host */}
 				<section className="section section--foot" aria-labelledby="cli-heading">
-					<div className="wrap wrap--app foot">
+					<div className="wrap foot">
 						<div className="terminal">
 							<h2 id="cli-heading" className="sr-only">
 								CLI

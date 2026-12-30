@@ -2,7 +2,7 @@
    Imported statically from root.tsx so the styles are available even when a
    route module fails before its own links() stylesheets apply. */
 .fault {
-	min-height: calc(100dvh - 61px);
+	min-height: min(100dvh - 8rem, 48rem);
 	display: grid;
 	place-items: center;
 	padding: 3rem 1.5rem;
@@ -80,7 +80,7 @@
 /* ---- hydrate fallback: shown while the SPA shell fetches route modules ----
    Imported statically from root.tsx for the same reason as the fault styles. */
 .hydrate-fallback {
-	min-height: calc(100dvh - 61px);
+	min-height: min(100dvh - 8rem, 48rem);
 	display: grid;
 	place-items: center;
 	padding: 3rem 1.5rem;

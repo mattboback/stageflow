@@ -6,10 +6,8 @@ import { cycleTabFocus, focusableWithin } from '../lib/utils/focus-trap';
 /*
  * The narrow-viewport primary nav.
  *
- * Below 960px the marketing links were simply `display: none` with nothing in
- * their place, so a phone had no route to Projects, Configure a scan, Scanners or
- * Docs at all -- the brand mark and a GitHub button were the entire nav. This
- * is that navigation, not an extra affordance.
+ * At 960px and below the sidebar and the public pages' inline links are both
+ * `display: none`. This is that navigation, not an extra affordance.
  *
  * A disclosure rather than a dialog: it is a menu of links, not a modal task,
  * and aria-expanded on a button that controls a panel is the honest pairing.
@@ -79,10 +77,12 @@ export function MobileNav({ children }: { children: ReactNode }) {
 					id={panelId}
 					ref={panelRef}
 					className="navmenu__panel"
-					/* Any activation inside closes the menu. Every child is a link, so
-					   listening once here beats threading a callback into each one --
-					   and it keeps this component agnostic about what it contains. */
-					onClick={() => setOpen(false)}
+					/* Following a link closes the menu; the theme choice does not, so its
+					   effect can be seen before leaving. Listening once here keeps this
+					   component agnostic about what it contains. */
+					onClick={(event) => {
+						if ((event.target as Element).closest('a')) setOpen(false);
+					}}
 				>
 					{children}
 				</div>

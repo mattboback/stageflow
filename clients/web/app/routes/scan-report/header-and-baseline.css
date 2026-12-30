@@ -614,7 +614,7 @@ button.rhead__scanner:hover {
 	   700px on a local-project report, which put the tabs below the fold and
 	   left them there for the whole length of an issue list. */
 	position: sticky;
-	top: 64px; /* the app bar's height; cf. .isidebar's 64 + 24 breathing room */
+	top: var(--chrome-top);
 	/* One below --z-sticky on purpose: .site-header carries that value and this
 	   comes later in the document, so an equal z-index would paint the tabs over
 	   the header they are supposed to sit beneath. */

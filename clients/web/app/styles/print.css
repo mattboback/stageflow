@@ -38,6 +38,7 @@
 
 	/* Hide interactive navigation, toolbars, filter sidebars, and footer chrome */
 	.skip-link,
+	.sidebar,
 	.site-header,
 	.site-footer,
 	.report-job-actions,
@@ -56,6 +57,11 @@
 	.imodal__foot,
 	.local-baseline__actions {
 		display: none !important;
+	}
+
+	.shell,
+	.shell__main {
+		display: block !important;
 	}
 
 	.wrap,

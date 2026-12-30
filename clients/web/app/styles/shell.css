@@ -1,0 +1,293 @@
+/* ---- the app shell: sidebar + top bar (AppShell.tsx) ----
+   Imported from root.tsx beside instrument.css. Three layouts, all CSS:
+   1280px and up, a labelled sidebar; 961-1279px, an icon rail; 960px and below,
+   no sidebar and the menu button in the top bar. */
+.shell {
+	display: grid;
+	grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+	min-height: 100dvh;
+}
+.shell__main {
+	--chrome-top: var(--topbar-h);
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+.shell__content {
+	flex: 1;
+	min-width: 0;
+}
+.shell .site-footer--slim {
+	border-top: 0;
+	background: none;
+}
+
+/* ---------------------------------------------------------------- sidebar */
+.sidebar {
+	position: sticky;
+	top: 0;
+	height: 100dvh;
+	display: flex;
+	flex-direction: column;
+	gap: var(--sp-2);
+	padding: 0 var(--sp-3) var(--sp-3);
+	border-right: 1px solid var(--line);
+	background: var(--surface-sunk);
+	overflow-y: auto;
+}
+.sidebar__brand {
+	flex: none;
+	height: var(--topbar-h);
+	padding-inline: var(--sp-2);
+}
+.sidebar__nav,
+.sidebar__foot {
+	display: grid;
+	gap: 2px;
+}
+.sidebar__foot {
+	margin-top: auto;
+}
+.sidebar__new {
+	justify-content: flex-start;
+	margin-bottom: var(--sp-2);
+	padding-inline: var(--sp-2);
+}
+.sidebar__new[aria-current='page'] {
+	border-color: var(--signal);
+	color: var(--signal-ink);
+}
+.sidebar__link {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	min-height: 32px;
+	padding: 0 calc(var(--sp-2) + 1px);
+	border-radius: var(--r-sm);
+	font-weight: 500;
+	color: var(--ink-muted);
+	transition:
+		color var(--dur-1) var(--ease),
+		background var(--dur-1) var(--ease);
+}
+.sidebar__link svg {
+	flex: none;
+}
+.sidebar__link:hover {
+	color: var(--ink-strong);
+	background: var(--ground-deep);
+}
+.sidebar__link[aria-current='page'] {
+	color: var(--ink-strong);
+	background: var(--ground-deep);
+}
+.sidebar__link[aria-current='page'] svg {
+	color: var(--signal-ink);
+}
+.sidebar .themepick {
+	margin-top: var(--sp-2);
+	justify-self: start;
+}
+
+@media (max-width: 1279px) {
+	.shell {
+		grid-template-columns: var(--rail-w) minmax(0, 1fr);
+	}
+	.sidebar {
+		padding-inline: var(--sp-2);
+		align-items: stretch;
+	}
+	.sidebar__brand {
+		justify-content: center;
+		padding-inline: 0;
+	}
+	.sidebar__new,
+	.sidebar__link {
+		justify-content: center;
+		min-height: 36px;
+		padding-inline: 0;
+	}
+	/* Out of sight, still the link's name; the title attribute shows it on hover. */
+	.sidebar .brand__name,
+	.sidebar__label {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		margin: -1px;
+		overflow: hidden;
+		clip: rect(0, 0, 0, 0);
+		white-space: nowrap;
+	}
+	.sidebar .themepick {
+		flex-direction: column;
+		justify-self: center;
+	}
+}
+
+/* ---------------------------------------------------------------- top bar */
+.topbar {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-3);
+	height: var(--topbar-h);
+	padding-inline: clamp(1rem, 2.2vw, 2rem);
+}
+.topbar__brand {
+	display: none;
+}
+.crumbs {
+	flex: 1;
+	min-width: 0;
+}
+.crumbs ol {
+	display: flex;
+	align-items: center;
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	white-space: nowrap;
+}
+.crumbs li {
+	display: flex;
+	align-items: center;
+	min-width: 0;
+	color: var(--ink-muted);
+}
+.crumbs li:not(:first-child)::before {
+	content: '/';
+	margin-inline: var(--sp-2);
+	color: var(--ink-faint);
+}
+.crumbs li > * {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.crumbs a:hover {
+	color: var(--ink-strong);
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+.crumbs .crumbs__here {
+	flex: 0 1 auto;
+	font-weight: 500;
+	color: var(--ink-strong);
+}
+.topbar__actions {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	flex: none;
+}
+
+@media (max-width: 960px) {
+	.shell {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.sidebar {
+		display: none;
+	}
+	.topbar__brand {
+		display: inline-flex;
+	}
+	/* Only the page itself; the menu has the way back up. */
+	.crumbs li:not(.crumbs__here) {
+		display: none;
+	}
+	.crumbs li.crumbs__here::before {
+		content: none;
+	}
+}
+@media (max-width: 640px) {
+	.shell__main {
+		--topbar-h: 56px;
+	}
+	.topbar {
+		gap: var(--sp-1);
+		padding-right: var(--sp-2);
+	}
+	.topbar__actions {
+		gap: var(--sp-1);
+	}
+	/* Labelled top-bar actions keep their icon and their name. */
+	.topbar__actions .btn__label {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		margin: -1px;
+		overflow: hidden;
+		clip: rect(0, 0, 0, 0);
+		white-space: nowrap;
+	}
+	.topbar__actions .btn {
+		min-width: 44px;
+	}
+}
+
+/* ------------------------------------------------------------ action menu */
+.amenu {
+	position: relative;
+	display: inline-flex;
+}
+.amenu__panel {
+	position: absolute;
+	top: calc(100% + 4px);
+	right: 0;
+	z-index: var(--z-dropdown);
+	display: grid;
+	min-width: 12rem;
+	max-width: calc(100vw - 2rem);
+	padding: var(--sp-1);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--surface);
+	box-shadow: var(--shadow-md);
+	text-align: left;
+	white-space: normal;
+}
+.amenu__item {
+	display: flex;
+	align-items: center;
+	gap: var(--sp-2);
+	width: 100%;
+	min-height: 32px;
+	padding: 0 var(--sp-2);
+	border-radius: var(--r-xs);
+	font-size: var(--fs-4);
+	font-weight: 400;
+	color: var(--ink);
+	text-align: left;
+	white-space: nowrap;
+}
+.amenu__item svg {
+	flex: none;
+	color: var(--ink-muted);
+}
+.amenu__item:hover:not(:disabled),
+.amenu__item:focus-visible {
+	background: var(--surface-sunk);
+	color: var(--ink-strong);
+}
+.amenu__item:focus-visible {
+	outline-offset: -2px;
+}
+.amenu__item:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+.amenu__item--danger,
+.amenu__item--danger svg,
+.amenu__item--danger:hover:not(:disabled) {
+	color: var(--sev-critical-ink);
+}
+.amenu__sep {
+	height: 1px;
+	margin: var(--sp-1) 0;
+	border: 0;
+	background: var(--line);
+}
+@media (max-width: 640px) {
+	.amenu__item {
+		min-height: 44px;
+	}
+}
