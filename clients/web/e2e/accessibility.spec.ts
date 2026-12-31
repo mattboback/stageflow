@@ -32,7 +32,6 @@ interface Surface {
 
 const SURFACES: Surface[] = [
 	{ name: 'home', path: '/' },
-	{ name: 'projects', path: '/projects' },
 	{
 		name: 'projects',
 		path: '/projects',
@@ -156,7 +155,7 @@ async function expectNoSeriousViolations(page: Page, surface: string) {
  *
  * axe only grades the colors actually painted at the moment it runs, so a
  * theme it never sees is a theme nobody checks. Flipping the attribute in
- * place rather than reloading keeps navigations at 10 while doubling the
+ * place rather than reloading avoids a second navigation and doubles the
  * audits -- navigation dominates the wall clock here, not analysis.
  *
  * The attribute is set directly instead of through the toggle: this asserts
