@@ -18,15 +18,9 @@ import { basename, dirname, join } from 'node:path';
 import sharp from 'sharp';
 
 import type { AxeScanner } from '../scanners/axe';
-import type { ContentSEOScanner } from '../scanners/content-seo';
-import type { LinkCheckerScanner } from '../scanners/link-checker';
 import type { LinkCheckResult } from '../scanners/link-checker/types';
-import type { MarketingSEOScanner } from '../scanners/marketing-seo';
-import type { SchemaSEOScanner } from '../scanners/schema-seo';
-import type { SecurityHeadersScanner } from '../scanners/security-headers';
 import type { SEOScanner } from '../scanners/seo';
 import type { FetchedBoundedResource } from '../scanners/seo/shared/crawler-http';
-import type { SitemapSEOScanner } from '../scanners/sitemap-seo';
 import { loadAxeScreenshotConfig } from '../screenshots/axe/config';
 import { saveScreenshot } from '../screenshots/axe/image';
 import {
@@ -181,9 +175,24 @@ export interface DomSuiteRunResult {
 	durationMs: number;
 }
 
+// Registry entries share the base API, but only some expose suite hooks.
+// Check the required hooks by scanner ID rather than casting to concrete classes.
+interface SuiteScanner extends Pick<ScannerBase, 'metadata'> {
+	scanPage(
+		context: ScanContext,
+		options?: { skipSettle?: boolean; skipScreenshots?: boolean }
+	): Promise<PageScanResult>;
+	configureOptions?: AxeScanner['configureOptions'];
+	scanPageWithViolations?: AxeScanner['scanPageWithViolations'];
+	resetState?: SEOScanner['resetState'];
+	setSharedLinkCache?: SEOScanner['setSharedLinkCache'];
+	setSharedCrawlerFileCache?: SEOScanner['setSharedCrawlerFileCache'];
+	finalizePageResults?: SEOScanner['finalizePageResults'];
+}
+
 interface ActiveScannerState {
 	id: DomSuiteScannerId;
-	scanner: ScannerBase;
+	scanner: SuiteScanner;
 	config: ScannerConfig;
 	outputDir: string;
 	files: ScannerFiles;
@@ -255,41 +264,31 @@ export class DomSuiteRunner {
 				...(item.options !== undefined ? { options: item.options } : {})
 			};
 
+			const scanner: SuiteScanner = item.scanner;
 			if (item.id === 'axe') {
-				(item.scanner as AxeScanner).configureOptions(item.options);
-			} else if (item.id === 'content-seo') {
-				const contentScanner = item.scanner as ContentSEOScanner;
-				contentScanner.resetState();
-				contentScanner.setSharedLinkCache(sharedLinkCache);
-			} else if (item.id === 'link-checker') {
-				const linkScanner = item.scanner as LinkCheckerScanner;
-				if (typeof linkScanner.resetState === 'function') {
-					linkScanner.resetState();
+				if (!scanner.configureOptions) {
+					throw new Error('Missing axe configureOptions hook');
 				}
-				linkScanner.setSharedLinkCache(sharedLinkCache);
-			} else if (item.id === 'seo') {
-				const seoScanner = item.scanner as SEOScanner;
-				seoScanner.resetState();
-				seoScanner.setSharedLinkCache(sharedLinkCache);
-				if (typeof seoScanner.setSharedCrawlerFileCache === 'function') {
-					seoScanner.setSharedCrawlerFileCache(sharedCrawlerFileCache);
+				scanner.configureOptions(item.options);
+			} else if (item.id !== 'security-headers') {
+				if (!scanner.resetState && item.id !== 'link-checker') {
+					throw new Error(`Missing ${item.id} resetState hook`);
 				}
-			} else if (item.id === 'schema-seo') {
-				(item.scanner as SchemaSEOScanner).resetState();
-			} else if (item.id === 'marketing-seo') {
-				(item.scanner as MarketingSEOScanner).resetState();
-			} else if (item.id === 'sitemap-seo') {
-				const sitemapScanner = item.scanner as SitemapSEOScanner;
-				sitemapScanner.resetState();
-				sitemapScanner.setSharedLinkCache(sharedLinkCache);
-				if (typeof sitemapScanner.setSharedCrawlerFileCache === 'function') {
-					sitemapScanner.setSharedCrawlerFileCache(sharedCrawlerFileCache);
+				scanner.resetState?.();
+				if (item.id !== 'schema-seo' && item.id !== 'marketing-seo') {
+					if (!scanner.setSharedLinkCache) {
+						throw new Error(`Missing ${item.id} setSharedLinkCache hook`);
+					}
+					scanner.setSharedLinkCache(sharedLinkCache);
+				}
+				if (item.id === 'seo' || item.id === 'sitemap-seo') {
+					scanner.setSharedCrawlerFileCache?.(sharedCrawlerFileCache);
 				}
 			}
 
 			states.set(item.id, {
 				id: item.id,
-				scanner: item.scanner,
+				scanner,
 				config: scannerConfig,
 				outputDir,
 				files: new ScannerFiles(outputDir, this.logger),
@@ -337,12 +336,7 @@ export class DomSuiteRunner {
 					if (!state) {
 						return;
 					}
-					const finalizer = state.scanner as unknown as {
-						finalizePageResults?: (
-							prov: Provenance,
-							pages: PageScanResult[]
-						) => Promise<PageScanResult[]>;
-					};
+					const finalizer = state.scanner;
 					if (typeof finalizer.finalizePageResults !== 'function') {
 						return;
 					}
@@ -937,46 +931,27 @@ export class DomSuiteRunner {
 		try {
 			let res: PageScanResult;
 			if (scannerId === 'axe') {
-				const axeOut = await (state.scanner as AxeScanner).scanPageWithViolations(scanContext, {
+				if (!state.scanner.scanPageWithViolations) {
+					throw new Error('Missing axe scanPageWithViolations hook');
+				}
+				const axeOut = await state.scanner.scanPageWithViolations(scanContext, {
 					skipSettle: true,
 					skipScreenshots: true
 				});
 				res = axeOut.result;
 				scannerViolations.set('axe', axeOut.overviewViolations);
-			} else if (scannerId === 'seo') {
-				res = await (state.scanner as SEOScanner).scanPage(scanContext, {
-					skipSettle: true
-				});
-				scannerViolations.set('seo', issuesToPageOverviewViolations(res.issues));
-			} else if (scannerId === 'content-seo') {
-				res = await (state.scanner as ContentSEOScanner).scanPage(scanContext, {
-					skipSettle: true
-				});
-				scannerViolations.set('content-seo', issuesToPageOverviewViolations(res.issues));
-			} else if (scannerId === 'schema-seo') {
-				res = await (state.scanner as SchemaSEOScanner).scanPage(scanContext, {
-					skipSettle: true
-				});
-				scannerViolations.set('schema-seo', issuesToPageOverviewViolations(res.issues));
-			} else if (scannerId === 'marketing-seo') {
-				res = await (state.scanner as MarketingSEOScanner).scanPage(scanContext, {
-					skipSettle: true
-				});
-				scannerViolations.set('marketing-seo', issuesToPageOverviewViolations(res.issues));
-			} else if (scannerId === 'sitemap-seo') {
-				res = await (state.scanner as SitemapSEOScanner).scanPage(scanContext, {
-					skipSettle: true
-				});
-				scannerViolations.set('sitemap-seo', issuesToPageOverviewViolations(res.issues));
-			} else if (scannerId === 'security-headers') {
-				res = await (state.scanner as SecurityHeadersScanner).scanPage(scanContext);
-				scannerViolations.set('security-headers', issuesToPageOverviewViolations(res.issues));
 			} else {
-				res = await (state.scanner as LinkCheckerScanner).scanPage(scanContext, {
-					skipSettle: true,
-					skipScreenshots: true
-				});
-				scannerViolations.set('link-checker', issuesToPageOverviewViolations(res.issues));
+				if (scannerId === 'security-headers') {
+					res = await state.scanner.scanPage(scanContext);
+				} else if (scannerId === 'link-checker') {
+					res = await state.scanner.scanPage(scanContext, {
+						skipSettle: true,
+						skipScreenshots: true
+					});
+				} else {
+					res = await state.scanner.scanPage(scanContext, { skipSettle: true });
+				}
+				scannerViolations.set(scannerId, issuesToPageOverviewViolations(res.issues));
 			}
 
 			if (navigationStatus !== undefined && navigationStatus >= 400) {
