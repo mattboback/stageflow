@@ -241,7 +241,7 @@ func TestAuthCaptureNPXArgsPinsPlaywrightVersion(t *testing.T) {
 	args := authCaptureNPXArgs("/tmp/state.json", "https://app.example.com/login", []string{"--browser=chromium"})
 	want := []string{
 		"--yes",
-		"playwright@1.64.1",
+		"playwright@1.66.1",
 		"open",
 		"--save-storage=/tmp/state.json",
 		"--browser=chromium",

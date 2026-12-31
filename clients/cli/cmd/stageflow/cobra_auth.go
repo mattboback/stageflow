@@ -33,7 +33,7 @@ type authCaptureRunner func(cmd *cobra.Command, url, output string, extraArgs []
 // pinnedPlaywrightPackage matches the exact Playwright version pinned in
 // services/scanner-runner/package.json so `npx --yes` does not pull an unpinned
 // release.
-const pinnedPlaywrightPackage = "playwright@1.64.1"
+const pinnedPlaywrightPackage = "playwright@1.66.1"
 
 func newAuthCmd(_ *rootOptions) *cobra.Command {
 	cmd := &cobra.Command{
